@@ -1,0 +1,20 @@
+{
+  "mapper_settings": {
+    "method": "afir_ts",
+    "max_iterations": 6,
+    "rng_seed": 42
+  },
+  "step1_settings": {
+    "othersoft": "gfn1xtb"
+  },
+  "step3_settings": {
+    "calc_exact_hess": 5
+  },
+  "step4_settings": {
+    "intrinsic_reaction_coordinates": [
+      "0.5",
+      "200",
+      "lqa"
+    ]
+  }
+}

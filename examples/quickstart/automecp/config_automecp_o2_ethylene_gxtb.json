@@ -1,0 +1,29 @@
+{
+  "manual_AFIR": [
+    "150",
+    "1,2",
+    "7,8"
+  ],
+  "state2": [
+    0,
+    1
+  ],
+  "step1_settings": {
+    "othersoft": "gxtb",
+    "NSTEP": 300
+  },
+  "step2_settings": {
+    "tight_convergence_criteria": true,
+    "NSTEP": 300
+  },
+  "step3_settings": {
+    "NSTEP": 300,
+    "intrinsic_reaction_coordinates": [
+      "0.1",
+      "300",
+      "lqa"
+    ],
+    "tight_convergence_criteria": true,
+    "mode_kill": true
+  }
+}

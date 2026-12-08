@@ -1,0 +1,8 @@
+{
+  "mapper_settings": {"method": "addf", "max_iterations": 12, "rng_seed": 1},
+  "step1_settings": {"othersoft": "six_hump_camel", "NSTEP": 300},
+  "step2_settings": {},
+  "step3_settings": {"tight_convergence_criteria": true, "calc_exact_hess": 1, "NSTEP": 300},
+  "step4_settings": {"tight_convergence_criteria": true, "NSTEP": 300,
+                     "intrinsic_reaction_coordinates": ["0.05", "400", "lqa"]}
+}

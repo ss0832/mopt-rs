@@ -1,0 +1,929 @@
+{
+ "description": "Restricted open-shell high-spin g-xTB (RO: the ROKS minimum of the UHF functional). No per-term breakdown or Mulliken charges: not offered by gxtb-rs.",
+ "program": "gxtb-rs 0.5.2",
+ "program_note": "gxtb-rs (independent Rust implementation of g-xTB v2.0.1 preliminary), Python wheel gxtb-rs-python (gxtb_rs.gxtb_native, standard embedded parameters); the release CLI of the same version as a cross-check",
+ "generator": "tools/golden/gxtb_reference.py",
+ "units": {
+  "positions": "Bohr",
+  "energy": "Hartree",
+  "gradient": "Hartree/Bohr",
+  "hessian": "Hartree/Bohr^2 (3N x 3N, row-major)",
+  "charges": "e (Mulliken / EEQ-BC, positive = electron deficient)",
+  "magnetization": "electron (per-shell vectors <sigma>; per atom = sum over its shells)",
+  "dipole": "e*Bohr"
+ },
+ "bohr_per_angstrom": 1.8897261246204404,
+ "scf": {
+  "scf_energy_tol": 1e-12,
+  "scf_density_tol": 1e-10,
+  "scf_residual_tol": 1e-09,
+  "scf_max_cycles": 1000,
+  "scf_max_cycles_gks": 8000,
+  "roks_tolerance": 1e-10,
+  "etemp_kelvin": 0.0,
+  "mixer": "gxtb-rs default",
+  "fallback_mixers_energy_only_files": [
+   "soscf",
+   "gdm"
+  ]
+ },
+ "scf_note": "keywords of gxtb_native (scf_energy_tol, scf_density_tol, scf_residual_tol, scf_max_cycles; scf_max_cycles_gks for gks, whose spinor SCF is damped and slow; roks_tolerance is roks(tolerance=), the max |orbital gradient| of the ROKS minimization; etemp=0). Reached residuals: R/U `cli_check.scf_last_cycle` (dE, dP, residual of the last cycle printed by the CLI with --scf-verbose, the same SCF), RO `roks_gradient_max`, G only `converged` (the spinor SCF met all three tolerances). In the charge/multiplicity, size-consistency and official files a calculation whose SCF fails with the default mixer is repeated with the fallback mixers in turn (record keys mixer_used, default_mixer_error); a different mixer can reach a different SCF solution.",
+ "reference_kind": "RO",
+ "api_call": "gxtb_native.roks(numbers, positions, charge=Q, uhf=M-1, tolerance=roks_tolerance, etemp=0, scf_*=...)",
+ "api_call_hessian": "gxtb_native.roks(..., hessian=True)",
+ "cases": [
+  {
+   "name": "CH2_triplet",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 3,
+   "unpaired_electrons": 2,
+   "forced_unrestricted": false,
+   "symbols": [
+    "C",
+    "H",
+    "H"
+   ],
+   "numbers": [
+    6,
+    1,
+    1
+   ],
+   "positions_bohr": [
+    -0.00898625528027852,
+    -0.002367792028101307,
+    0.01367156025902847,
+    0.036742946905107134,
+    1.8991640676563235,
+    0.7963200629546823,
+    0.014401882575578034,
+    -1.897228894345554,
+    0.7837062652546899
+   ],
+   "api_call": "gxtb_native.roks(numbers, positions, charge=Q, uhf=M-1, tolerance=roks_tolerance, etemp=0, scf_*=...); Hessian: gxtb_native.roks(..., hessian=True)",
+   "cli_command": "gxtb-rs roks INPUT.xyz --bohr --charge 0 --multiplicity 3 --scf-energy-tol 1e-12 --scf-density-tol 1e-10 --scf-residual-tol 1e-09 --scf-max-cycles 1000",
+   "cli_command_hessian": "gxtb-rs roks INPUT.xyz --bohr --charge Q --multiplicity M --roks-hessian",
+   "eeq_bc_charges": [
+    -0.21385908192633069,
+    0.1050286027101114,
+    0.10883047921621929
+   ],
+   "eeq_bc_charges_are_the_eeq_solution": true,
+   "energy": -39.14514799795611,
+   "gradient": [
+    -0.0007846491295925018,
+    -0.0033820791857265236,
+    -0.01720036007470946,
+    0.0005194078134048772,
+    0.01817167313108367,
+    0.0093314432309268,
+    0.00026524131618762344,
+    -0.01478959394535656,
+    0.007868916843782756
+   ],
+   "converged": true,
+   "energy_electronic": -4.277717185252651,
+   "uhf_energy_electronic": -4.28882704898855,
+   "n_closed": 2,
+   "n_open": 2,
+   "roks_cycles": 6,
+   "roks_gradient_max": 4.334262115879284e-12,
+   "roks_multiplier_asymmetry": 2.167113710704882e-12,
+   "s_squared_exact": 2.0,
+   "hessian": {
+    "api": "gxtb_native.roks(..., hessian=True)",
+    "matrix": [
+     0.02241176543690515,
+     0.0028948184822238246,
+     0.00570142461458914,
+     -0.012128061373672783,
+     -0.005636288405052369,
+     -0.003451595648411392,
+     -0.010283704063223958,
+     0.002741469923827903,
+     -0.0022498289667986877,
+     0.0028948184811750746,
+     0.562963229075494,
+     -0.004672301607312108,
+     -0.006325218327719824,
+     -0.2750863984763245,
+     -0.10823889667601164,
+     0.0034303998466308815,
+     -0.2878768305991844,
+     0.11291119828368942,
+     0.005701424614407511,
+     -0.004672301610050629,
+     0.15089433241369174,
+     -0.0033627582883012687,
+     -0.09275388909169534,
+     -0.0755659457567706,
+     -0.002338666326072685,
+     0.0974261906993167,
+     -0.0753283866563115,
+     -0.012128061373537113,
+     -0.006325218324585538,
+     -0.0033627582883897804,
+     0.010914749463588586,
+     0.006090940471656108,
+     0.002981626904889673,
+     0.0012133119100637834,
+     0.00023427785610819938,
+     0.00038113138373571296,
+     -0.005636288404951969,
+     -0.27508639847576455,
+     -0.0927538890919638,
+     0.00609094047160806,
+     0.292254164156257,
+     0.10060518121344603,
+     -0.00045465206672262623,
+     -0.017167765679922602,
+     -0.007851292122047911,
+     -0.003451595648210896,
+     -0.1082388966748419,
+     -0.0755659457574613,
+     0.002981626904769495,
+     0.1006051812135874,
+     0.06479186089071215,
+     0.00046996874345407106,
+     0.00763371546234857,
+     0.010774084866158988,
+     -0.010283704063368128,
+     0.0034303998423616845,
+     -0.002338666326199354,
+     0.0012133119100841746,
+     -0.0004546520666036824,
+     0.00046996874352174436,
+     0.009070392153160155,
+     -0.002975747779936133,
+     0.001868697583062988,
+     0.002741469923776894,
+     -0.2878768305997291,
+     0.09742619069927604,
+     0.00023427785611176207,
+     -0.017167765679932282,
+     0.007633715462565825,
+     -0.0029757477799082573,
+     0.30504459627910674,
+     -0.10505990616164158,
+     -0.00224982896619659,
+     0.11291119828489253,
+     -0.07532838665623028,
+     0.0003811313835317861,
+     -0.00785129212189179,
+     0.010774084866058329,
+     0.0018686975826186186,
+     -0.10505990616166527,
+     0.06455430179015238
+    ],
+    "symmetrized_by_program": false,
+    "asymmetry": 4.269196975104084e-12,
+    "max_orbital_response_residual": 1.2618116873849757e-11
+   },
+   "cli_check": {
+    "exit": 0,
+    "energy": -39.145147998,
+    "energy_difference": -4.389022478790139e-11,
+    "gradient_max_difference": 4.5356560521292444e-11
+   },
+   "fd_gradient": {
+    "step_bohr": 0.001,
+    "half_step_bohr": 0.0005,
+    "directions": "2 random unit vectors",
+    "note": "abs_error: central difference at step_bohr (O(h^2) truncation included); abs_error_richardson: (4 D(h/2) - D(h)) / 3",
+    "results": [
+     {
+      "analytic": -0.010810184748122708,
+      "central_difference": -0.01081018665161082,
+      "abs_error": 1.9034881119234237e-09,
+      "central_difference_half_step": -0.010810185209209067,
+      "richardson": -0.010810184728408482,
+      "abs_error_richardson": 1.9714226778821953e-11
+     },
+     {
+      "analytic": 0.005405816561938528,
+      "central_difference": 0.00540581353547509,
+      "abs_error": 3.0264634374999044e-09,
+      "central_difference_half_step": 0.005405815798553704,
+      "richardson": 0.005405816552913241,
+      "abs_error_richardson": 9.02528659446622e-12
+     }
+    ]
+   },
+   "fd_hessian": {
+    "step_bohr": 0.001,
+    "directions": "the 2 of fd_gradient",
+    "results": [
+     {
+      "max_abs_error": 6.113256789674892e-08,
+      "max_abs_error_richardson": 1.9244425497610962e-11,
+      "max_abs_H_d": 0.15504860757775352
+     },
+     {
+      "max_abs_error": 5.4679063110629755e-08,
+      "max_abs_error_richardson": 1.7355205814140184e-11,
+      "max_abs_H_d": 0.15121269726383876
+     }
+    ],
+    "max_asymmetry_of_stored_matrix": 4.269196975104084e-12
+   }
+  },
+  {
+   "name": "O2_triplet",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 3,
+   "unpaired_electrons": 2,
+   "forced_unrestricted": false,
+   "symbols": [
+    "O",
+    "O"
+   ],
+   "numbers": [
+    8,
+    8
+   ],
+   "positions_bohr": [
+    -0.01402921416421221,
+    -0.004199511742597524,
+    -0.031020992005270604,
+    0.034091110420003054,
+    0.017552892888438806,
+    2.318547042385851
+   ],
+   "api_call": "gxtb_native.roks(numbers, positions, charge=Q, uhf=M-1, tolerance=roks_tolerance, etemp=0, scf_*=...); Hessian: gxtb_native.roks(..., hessian=True)",
+   "cli_command": "gxtb-rs roks INPUT.xyz --bohr --charge 0 --multiplicity 3 --scf-energy-tol 1e-12 --scf-density-tol 1e-10 --scf-residual-tol 1e-09 --scf-max-cycles 1000",
+   "cli_command_hessian": "gxtb-rs roks INPUT.xyz --bohr --charge Q --multiplicity M --roks-hessian",
+   "eeq_bc_charges": [
+    0.0,
+    0.0
+   ],
+   "eeq_bc_charges_are_the_eeq_solution": true,
+   "energy": -150.33809791105992,
+   "gradient": [
+    -0.0012742361187845514,
+    -0.0005760081606011073,
+    -0.062217046099161344,
+    0.0012742361187845497,
+    0.0005760081606011073,
+    0.06221704609916129
+   ],
+   "converged": true,
+   "energy_electronic": -11.48326346965992,
+   "uhf_energy_electronic": -11.483438262590324,
+   "n_closed": 5,
+   "n_open": 2,
+   "roks_cycles": 5,
+   "roks_gradient_max": 2.4652046896889157e-16,
+   "roks_multiplier_asymmetry": 2.714977765175264e-16,
+   "s_squared_exact": 2.0,
+   "hessian": {
+    "api": "gxtb_native.roks(..., hessian=True)",
+    "matrix": [
+     0.026738978941709263,
+     0.0001169761178534348,
+     0.012635078831855964,
+     -0.026738978941709346,
+     -0.00011697611785341328,
+     -0.012635078831855969,
+     0.00011697611785345752,
+     0.026533084339400076,
+     0.0057115854822336175,
+     -0.000116976117853457,
+     -0.02653308433939991,
+     -0.005711585482233619,
+     0.012635078831855943,
+     0.005711585482233659,
+     0.643412398433434,
+     -0.012635078831855951,
+     -0.005711585482233625,
+     -0.6434123984334337,
+     -0.026738978941709346,
+     -0.00011697611785343407,
+     -0.01263507883185595,
+     0.026738978941709263,
+     0.00011697611785341258,
+     0.01263507883185595,
+     -0.00011697611785345836,
+     -0.026533084339400076,
+     -0.005711585482233611,
+     0.00011697611785345787,
+     0.02653308433939991,
+     0.005711585482233614,
+     -0.012635078831855943,
+     -0.0057115854822336574,
+     -0.6434123984334339,
+     0.012635078831855948,
+     0.005711585482233625,
+     0.6434123984334337
+    ],
+    "symmetrized_by_program": false,
+    "asymmetry": 2.220446049250313e-16,
+    "max_orbital_response_residual": 3.543713496204982e-15
+   },
+   "cli_check": {
+    "exit": 0,
+    "energy": -150.3380979111,
+    "energy_difference": -4.007461029686965e-11,
+    "gradient_max_difference": 3.939889267699087e-11
+   },
+   "fd_gradient": {
+    "step_bohr": 0.001,
+    "half_step_bohr": 0.0005,
+    "directions": "2 random unit vectors",
+    "note": "abs_error: central difference at step_bohr (O(h^2) truncation included); abs_error_richardson: (4 D(h/2) - D(h)) / 3",
+    "results": [
+     {
+      "analytic": -0.03158128646006457,
+      "central_difference": -0.03158125524294064,
+      "abs_error": 3.1217123927507195e-08,
+      "central_difference_half_step": -0.03158127864821836,
+      "richardson": -0.0315812864499776,
+      "abs_error_richardson": 1.0086972923595283e-11
+     },
+     {
+      "analytic": -0.01943216228339493,
+      "central_difference": -0.01943216496158584,
+      "abs_error": 2.6781909120976444e-09,
+      "central_difference_half_step": -0.019432162957855326,
+      "richardson": -0.019432162289945154,
+      "abs_error_richardson": 6.550225639667673e-12
+     }
+    ]
+   },
+   "fd_hessian": {
+    "step_bohr": 0.001,
+    "directions": "the 2 of fd_gradient",
+    "results": [
+     {
+      "max_abs_error": 7.353940826779204e-08,
+      "max_abs_error_richardson": 1.4994117059075052e-12,
+      "max_abs_H_d": 0.3262772110127216
+     },
+     {
+      "max_abs_error": 3.374312448900518e-08,
+      "max_abs_error_richardson": 1.7074119895710282e-12,
+      "max_abs_H_d": 0.2006513505425129
+     }
+    ],
+    "max_asymmetry_of_stored_matrix": 2.220446049250313e-16
+   }
+  },
+  {
+   "name": "CH3",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 2,
+   "unpaired_electrons": 1,
+   "forced_unrestricted": false,
+   "symbols": [
+    "C",
+    "H",
+    "H",
+    "H"
+   ],
+   "numbers": [
+    6,
+    1,
+    1,
+    1
+   ],
+   "positions_bohr": [
+    -0.008776086819097384,
+    -0.03231803123456134,
+    -0.018294402967939914,
+    2.035993392692483,
+    0.016594124442337897,
+    -0.00817569779760338,
+    -1.0251665172444058,
+    1.7495502597752892,
+    -0.015381642968676125,
+    -1.041718898492062,
+    -1.7335530790354714,
+    0.009698901834008655
+   ],
+   "api_call": "gxtb_native.roks(numbers, positions, charge=Q, uhf=M-1, tolerance=roks_tolerance, etemp=0, scf_*=...); Hessian: gxtb_native.roks(..., hessian=True)",
+   "cli_command": "gxtb-rs roks INPUT.xyz --bohr --charge 0 --multiplicity 2 --scf-energy-tol 1e-12 --scf-density-tol 1e-10 --scf-residual-tol 1e-09 --scf-max-cycles 1000",
+   "cli_command_hessian": "gxtb-rs roks INPUT.xyz --bohr --charge Q --multiplicity M --roks-hessian",
+   "eeq_bc_charges": [
+    -0.18865616356137552,
+    0.057384449015660456,
+    0.054876342564789134,
+    0.07639537198092594
+   ],
+   "eeq_bc_charges_are_the_eeq_solution": true,
+   "energy": -39.81481061239631,
+   "gradient": [
+    -0.0076879903785061045,
+    -0.023308348415002598,
+    -0.0003547225593049869,
+    0.008119142962452003,
+    0.0031173924807784865,
+    0.00017697596618990999,
+    -0.004443552765225872,
+    0.008156952721708327,
+    0.00019692415987632487,
+    0.00401240018128006,
+    0.012034003212515645,
+    -1.917756676124904e-05
+   ],
+   "converged": true,
+   "energy_electronic": -4.947387643268436,
+   "uhf_energy_electronic": -4.953194411560335,
+   "n_closed": 3,
+   "n_open": 1,
+   "roks_cycles": 6,
+   "roks_gradient_max": 8.344019919448442e-16,
+   "roks_multiplier_asymmetry": 3.903127820947816e-16,
+   "s_squared_exact": 0.75,
+   "hessian": {
+    "api": "gxtb_native.roks(..., hessian=True)",
+    "matrix": [
+     0.598102442923186,
+     0.050351091478237596,
+     -0.0016369189697595697,
+     -0.3298060626006454,
+     -0.007038392406960751,
+     -0.001853623336321105,
+     -0.12385579559329885,
+     0.11248182114540196,
+     0.0005524117642148433,
+     -0.14444058472891375,
+     -0.15579452021886855,
+     0.002938130543962748,
+     0.05035109148089421,
+     0.6232296284246643,
+     -0.004864726079562301,
+     -0.006140034857400902,
+     -0.05808852907830459,
+     0.0002926007592137554,
+     0.11297130552911804,
+     -0.25766485962394153,
+     -0.0005245041148668686,
+     -0.15718236215400028,
+     -0.30747623972268345,
+     0.005096629439851704,
+     -0.0016369189752838329,
+     -0.004864726089625189,
+     0.03841203786279919,
+     -0.001186249956828507,
+     0.00029736112262247554,
+     -0.015274383724528953,
+     0.00021597316426043246,
+     6.964253164637815e-05,
+     -0.017741281159663662,
+     0.0026071957678441937,
+     0.004497722448799169,
+     -0.005396372979249747,
+     -0.3298060626009244,
+     -0.00614003485584667,
+     -0.0011862499576542544,
+     0.34823171326631946,
+     0.005531229498364,
+     0.0013993882837898832,
+     -0.009918886229930729,
+     0.001933262266753567,
+     -0.00011671241673188754,
+     -0.00850676443569333,
+     -0.0013244569084117832,
+     -9.642591172531704e-05,
+     -0.007038392405876338,
+     -0.05808852907800063,
+     0.0002973611148423261,
+     0.005531229497686714,
+     0.04774599014314834,
+     -0.0002585344006980419,
+     0.023313564604997585,
+     0.00500903711510028,
+     0.00011961637725612615,
+     -0.02180640169585412,
+     0.005333501819180372,
+     -0.00015844309355994706,
+     -0.0018536233332844812,
+     0.00029260076102714116,
+     -0.015274383724581835,
+     0.0013993882839305229,
+     -0.0002585344066910893,
+     0.007748686088382688,
+     6.0364451216911484e-05,
+     -3.644220883071208e-05,
+     0.004461168944085556,
+     0.0003938705982632584,
+     2.3758515610138324e-06,
+     0.0030645286917507326,
+     -0.1238557955939334,
+     0.11297130552976951,
+     0.00021597316126589953,
+     -0.009918886229434432,
+     0.02331356460468704,
+     6.0364449909852206e-05,
+     0.12132714424743894,
+     -0.12533816752066096,
+     -0.0002608820322870378,
+     0.012447537575731587,
+     -0.010946702613173697,
+     -1.545557864122932e-05,
+     0.11248182114437473,
+     -0.2576648596239482,
+     6.964252329791528e-05,
+     0.0019332622672756181,
+     0.00500903711545247,
+     -3.6442208215420845e-05,
+     -0.12533816752073865,
+     0.2699827171621905,
+     2.8830483126626982e-05,
+     0.010923084109076948,
+     -0.01732689465314085,
+     -6.203080109451746e-05,
+     0.0005524117639813161,
+     -0.0005245041096248945,
+     -0.017741281158697532,
+     -0.00011671241575376447,
+     0.00011961637522380701,
+     0.00446116894421543,
+     -0.0002608820347742548,
+     2.8830479863978665e-05,
+     0.00876895059151387,
+     -0.00017481731295976522,
+     0.00037605724820784036,
+     0.004511161623837905,
+     -0.1444405847283287,
+     -0.1571823621521604,
+     0.0026071957661479806,
+     -0.008506764436238781,
+     -0.02180640169609031,
+     0.0003938706026213812,
+     0.012447537575790623,
+     0.010923084108505572,
+     -0.00017481731519592428,
+     0.14049981158887556,
+     0.1680656797404541,
+     -0.0028262490535961764,
+     -0.15579452021939266,
+     -0.30747623972271604,
+     0.004497722441422045,
+     -0.0013244569075613714,
+     0.0053335018197038335,
+     2.375849699708213e-06,
+     -0.010946702613376698,
+     -0.01732689465334939,
+     0.00037605725448409223,
+     0.16806567974077743,
+     0.319469632556644,
+     -0.004876155545197225,
+     0.0029381305445870228,
+     0.005096629438222937,
+     -0.005396372979519941,
+     -9.642591134822865e-05,
+     -0.00015844309115519846,
+     0.0030645286919308637,
+     -1.5455580703072366e-05,
+     -6.203080267965264e-05,
+     0.004511161624063987,
+     -0.002826249053147666,
+     -0.004876155548568028,
+     -0.0021793173363388804
+    ],
+    "symmetrized_by_program": false,
+    "asymmetry": 1.0062888022854821e-11,
+    "max_orbital_response_residual": 2.4899977045522714e-11
+   },
+   "cli_check": {
+    "exit": 0,
+    "energy": -39.8148106124,
+    "energy_difference": -3.694822225952521e-12,
+    "gradient_max_difference": 4.069501311453061e-11
+   },
+   "fd_gradient": {
+    "step_bohr": 0.001,
+    "half_step_bohr": 0.0005,
+    "directions": "2 random unit vectors",
+    "note": "abs_error: central difference at step_bohr (O(h^2) truncation included); abs_error_richardson: (4 D(h/2) - D(h)) / 3",
+    "results": [
+     {
+      "analytic": 9.070364201066825e-05,
+      "central_difference": 9.071521134274008e-05,
+      "abs_error": 1.1569332071826861e-08,
+      "central_difference_half_step": 9.070654982679116e-05,
+      "richardson": 9.070366265480818e-05,
+      "abs_error_richardson": 2.064413993484865e-11
+     },
+     {
+      "analytic": -0.002882790992824802,
+      "central_difference": -0.0028828293920923898,
+      "abs_error": 3.839926758768958e-08,
+      "central_difference_half_step": -0.002882800586689882,
+      "richardson": -0.0028827909848890463,
+      "abs_error_richardson": 7.935755785143384e-12
+     }
+    ]
+   },
+   "fd_hessian": {
+    "step_bohr": 0.001,
+    "directions": "the 2 of fd_gradient",
+    "results": [
+     {
+      "max_abs_error": 3.836583393340698e-08,
+      "max_abs_error_richardson": 5.127707980445706e-11,
+      "max_abs_H_d": 0.11479990720331895
+     },
+     {
+      "max_abs_error": 7.908919663623948e-08,
+      "max_abs_error_richardson": 1.2697565221486684e-10,
+      "max_abs_H_d": 0.33804095788315286
+     }
+    ],
+    "max_asymmetry_of_stored_matrix": 1.0062888022854821e-11
+   }
+  },
+  {
+   "name": "OH",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 2,
+   "unpaired_electrons": 1,
+   "forced_unrestricted": false,
+   "symbols": [
+    "O",
+    "H"
+   ],
+   "numbers": [
+    8,
+    1
+   ],
+   "positions_bohr": [
+    -0.025553304978618886,
+    -0.0169866556744569,
+    0.02789472354377028,
+    0.0182404473989072,
+    0.01343653998640828,
+    1.830970483269989
+   ],
+   "api_call": "gxtb_native.roks(numbers, positions, charge=Q, uhf=M-1, tolerance=roks_tolerance, etemp=0, scf_*=...); Hessian: gxtb_native.roks(..., hessian=True)",
+   "cli_command": "gxtb-rs roks INPUT.xyz --bohr --charge 0 --multiplicity 2 --scf-energy-tol 1e-12 --scf-density-tol 1e-10 --scf-residual-tol 1e-09 --scf-max-cycles 1000",
+   "cli_command_hessian": "gxtb-rs roks INPUT.xyz --bohr --charge Q --multiplicity M --roks-hessian",
+   "eeq_bc_charges": [
+    -0.3098528970101107,
+    0.30985289701011065
+   ],
+   "eeq_bc_charges_are_the_eeq_solution": true,
+   "energy": -75.73556437630295,
+   "gradient": [
+    0.00026764760882634544,
+    0.00018593283597751397,
+    0.011019584051942949,
+    -0.00026764760882634544,
+    -0.0001859328359775144,
+    -0.011019584051942949
+   ],
+   "converged": true,
+   "energy_electronic": -6.30814715560294,
+   "uhf_energy_electronic": -6.310663274844908,
+   "n_closed": 3,
+   "n_open": 1,
+   "roks_cycles": 6,
+   "roks_gradient_max": 6.493496828623728e-11,
+   "roks_multiplier_asymmetry": 3.2467483821091393e-11,
+   "s_squared_exact": 0.75,
+   "hessian": {
+    "api": "gxtb_native.roks(..., hessian=True)",
+    "matrix": [
+     -0.005794440934490774,
+     0.00022029193118853,
+     0.013055927638712533,
+     0.005794440934490788,
+     -0.0002202919311885222,
+     -0.013055927638712536,
+     0.0002202919312969641,
+     -0.00595851282375677,
+     0.009069856321141155,
+     -0.00022029193129696062,
+     0.0059585128237567425,
+     -0.009069856321141158,
+     0.01305592764020662,
+     0.009069856317714566,
+     0.5314269222944498,
+     -0.013055927640206643,
+     -0.009069856317714592,
+     -0.5314269222944498,
+     0.005794440934490788,
+     -0.00022029193118852913,
+     -0.013055927638712552,
+     -0.005794440934490774,
+     0.00022029193118852132,
+     0.013055927638712557,
+     -0.0002202919312969641,
+     0.00595851282375677,
+     -0.00906985632114117,
+     0.00022029193129696062,
+     -0.005958512823756798,
+     0.009069856321141172,
+     -0.01305592764020662,
+     -0.00906985631771457,
+     -0.5314269222944498,
+     0.013055927640206643,
+     0.009069856317714592,
+     0.5314269222944499
+    ],
+    "symmetrized_by_program": false,
+    "asymmetry": 3.426588873756131e-12,
+    "max_orbital_response_residual": 7.951707379062271e-12
+   },
+   "cli_check": {
+    "exit": 0,
+    "energy": -75.7355643763,
+    "energy_difference": 2.9416469260468148e-12,
+    "gradient_max_difference": 4.805705139387939e-11
+   },
+   "fd_gradient": {
+    "step_bohr": 0.001,
+    "half_step_bohr": 0.0005,
+    "directions": "2 random unit vectors",
+    "note": "abs_error: central difference at step_bohr (O(h^2) truncation included); abs_error_richardson: (4 D(h/2) - D(h)) / 3",
+    "results": [
+     {
+      "analytic": -0.005109420038746783,
+      "central_difference": -0.005109350105669819,
+      "abs_error": 6.993307696389478e-08,
+      "central_difference_half_step": -0.005109402550829145,
+      "richardson": -0.005109420032548921,
+      "abs_error_richardson": 6.19786166833336e-12
+     },
+     {
+      "analytic": -0.0025285148371725842,
+      "central_difference": -0.0025285001399311113,
+      "abs_error": 1.4697241472894779e-08,
+      "central_difference_half_step": -0.002528511160448943,
+      "richardson": -0.002528514833954887,
+      "abs_error_richardson": 3.217697375906825e-12
+     }
+    ]
+   },
+   "fd_hessian": {
+    "step_bohr": 0.001,
+    "directions": "the 2 of fd_gradient",
+    "results": [
+     {
+      "max_abs_error": 3.3929760365203343e-07,
+      "max_abs_error_richardson": 1.5907398280556873e-09,
+      "max_abs_H_d": 0.24627418006378773
+     },
+     {
+      "max_abs_error": 6.800858018407574e-08,
+      "max_abs_error_richardson": 8.053467181329266e-09,
+      "max_abs_H_d": 0.1218740649241665
+     }
+    ],
+    "max_asymmetry_of_stored_matrix": 3.426588873756131e-12
+   }
+  },
+  {
+   "name": "NO",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 2,
+   "unpaired_electrons": 1,
+   "forced_unrestricted": false,
+   "symbols": [
+    "N",
+    "O"
+   ],
+   "numbers": [
+    7,
+    8
+   ],
+   "positions_bohr": [
+    0.0014803621663938423,
+    0.0010475287015230654,
+    0.0165144926831906,
+    -0.006541262511407432,
+    0.01775339728153013,
+    2.183347688770797
+   ],
+   "api_call": "gxtb_native.roks(numbers, positions, charge=Q, uhf=M-1, tolerance=roks_tolerance, etemp=0, scf_*=...)",
+   "cli_command": "gxtb-rs roks INPUT.xyz --bohr --charge 0 --multiplicity 2 --scf-energy-tol 1e-12 --scf-density-tol 1e-10 --scf-residual-tol 1e-09 --scf-max-cycles 1000",
+   "eeq_bc_charges": [
+    0.01844074546917649,
+    -0.01844074546917649
+   ],
+   "eeq_bc_charges_are_the_eeq_solution": true,
+   "energy": -129.89805683605877,
+   "gradient": [
+    1.8537664628302157e-05,
+    -3.860661667694828e-05,
+    -0.005007467777164154,
+    -1.8537664628302157e-05,
+    3.860661667694828e-05,
+    0.005007467777164154
+   ],
+   "converged": true,
+   "energy_electronic": -10.181399488858773,
+   "uhf_energy_electronic": -10.181460595837969,
+   "n_closed": 5,
+   "n_open": 1,
+   "roks_cycles": 7,
+   "roks_gradient_max": 2.3448436768658265e-11,
+   "roks_multiplier_asymmetry": 1.1724145092262273e-11,
+   "s_squared_exact": 0.75,
+   "cli_check": {
+    "exit": 0,
+    "energy": -129.8980568361,
+    "energy_difference": -4.1239900383516215e-11,
+    "gradient_max_difference": 3.537169784300514e-11
+   },
+   "fd_gradient": {
+    "step_bohr": 0.001,
+    "half_step_bohr": 0.0005,
+    "directions": "2 random unit vectors",
+    "note": "abs_error: central difference at step_bohr (O(h^2) truncation included); abs_error_richardson: (4 D(h/2) - D(h)) / 3",
+    "results": [
+     {
+      "analytic": -0.003631295503032914,
+      "central_difference": -0.0036311667912514167,
+      "abs_error": 1.2871178149730447e-07,
+      "central_difference_half_step": -0.0036312633540092065,
+      "richardson": -0.0036312955415951365,
+      "abs_error_richardson": 3.856222242568097e-11
+     },
+     {
+      "analytic": -0.0039023845276212692,
+      "central_difference": -0.0039021550435336394,
+      "abs_error": 2.2948408762981862e-07,
+      "central_difference_half_step": -0.00390232716540595,
+      "richardson": -0.003902384539363387,
+      "abs_error_richardson": 1.174211769483513e-11
+     }
+    ]
+   }
+  },
+  {
+   "name": "N_quartet",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 4,
+   "unpaired_electrons": 3,
+   "forced_unrestricted": false,
+   "symbols": [
+    "N"
+   ],
+   "numbers": [
+    7
+   ],
+   "positions_bohr": [
+    0.0022964804011286174,
+    0.03502896133716914,
+    -0.018152484247219314
+   ],
+   "api_call": "gxtb_native.roks(numbers, positions, charge=Q, uhf=M-1, tolerance=roks_tolerance, etemp=0, scf_*=...)",
+   "cli_command": "gxtb-rs roks INPUT.xyz --bohr --charge 0 --multiplicity 4 --scf-energy-tol 1e-12 --scf-density-tol 1e-10 --scf-residual-tol 1e-09 --scf-max-cycles 1000",
+   "eeq_bc_charges": [
+    0.0
+   ],
+   "eeq_bc_charges_are_the_eeq_solution": true,
+   "energy": -54.5946210126998,
+   "gradient": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "converged": true,
+   "energy_electronic": -4.3053808861997895,
+   "uhf_energy_electronic": -4.30538088619979,
+   "n_closed": 1,
+   "n_open": 3,
+   "roks_cycles": 1,
+   "roks_gradient_max": 8.64863604881693e-18,
+   "roks_multiplier_asymmetry": 1.405566472673786e-17,
+   "s_squared_exact": 3.75,
+   "cli_check": {
+    "exit": 0,
+    "energy": -54.5946210127,
+    "energy_difference": -2.0605739337042905e-13,
+    "gradient_max_difference": 0.0
+   },
+   "fd_gradient": {
+    "step_bohr": 0.001,
+    "half_step_bohr": 0.0005,
+    "directions": "2 random unit vectors",
+    "note": "abs_error: central difference at step_bohr (O(h^2) truncation included); abs_error_richardson: (4 D(h/2) - D(h)) / 3",
+    "results": [
+     {
+      "analytic": 0.0,
+      "central_difference": 0.0,
+      "abs_error": 0.0,
+      "central_difference_half_step": -7.105427357601002e-12,
+      "richardson": -9.473903143468002e-12,
+      "abs_error_richardson": 9.473903143468002e-12
+     },
+     {
+      "analytic": 0.0,
+      "central_difference": -3.552713678800501e-12,
+      "abs_error": 3.552713678800501e-12,
+      "central_difference_half_step": 7.105427357601002e-12,
+      "richardson": 1.0658141036401503e-11,
+      "abs_error_richardson": 1.0658141036401503e-11
+     }
+    ]
+   }
+  }
+ ]
+}

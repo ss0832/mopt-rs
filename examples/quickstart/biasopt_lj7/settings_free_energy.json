@@ -1,0 +1,86 @@
+{
+  "optmain": [
+    "-os",
+    "lj",
+    "-tcc",
+    "-fc",
+    "1",
+    "-ns",
+    "300",
+    "-temp",
+    "30"
+  ],
+  "structures": {
+    "eq0": "eq0.xyz",
+    "eq1": "eq1.xyz",
+    "eq3": "eq3.xyz",
+    "ts01": {
+      "file": "ts01.xyz",
+      "saddle_order": 1
+    },
+    "ts03": {
+      "file": "ts03.xyz",
+      "saddle_order": 1
+    },
+    "ts13": {
+      "file": "ts13.xyz",
+      "saddle_order": 1
+    }
+  },
+  "bias": [
+    "-rp",
+    "{e13}",
+    "3.8",
+    "1",
+    "3",
+    "value",
+    "{e25}",
+    "3.8",
+    "2",
+    "5",
+    "value"
+  ],
+  "parameters": {
+    "e13": {
+      "value": 0.2,
+      "lower": 0.01,
+      "upper": 1.0
+    },
+    "e25": {
+      "value": 0.2,
+      "lower": 0.01,
+      "upper": 1.0
+    }
+  },
+  "kinetics": {
+    "temperature": 30.0,
+    "time": 1e-09,
+    "start": "eq0",
+    "solver": "expm",
+    "steps": [
+      {
+        "ts": "ts01",
+        "between": [
+          "eq0",
+          "eq1"
+        ]
+      },
+      {
+        "ts": "ts03",
+        "between": [
+          "eq0",
+          "eq3"
+        ]
+      },
+      {
+        "ts": "ts13",
+        "between": [
+          "eq1",
+          "eq3"
+        ]
+      }
+    ]
+  },
+  "objective": "(ln(pop_eq3 / pop_eq1) - ln(3))^2",
+  "free_energy": true
+}

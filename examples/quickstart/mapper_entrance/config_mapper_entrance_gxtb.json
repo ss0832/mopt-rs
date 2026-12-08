@@ -1,0 +1,25 @@
+{
+  "mapper_settings": {
+    "method": "afir_ts",
+    "entrance_structures": 30,
+    "max_iterations": 20,
+    "rng_seed": 42
+  },
+  "step1_settings": {
+    "othersoft": "gxtb",
+    "NSTEP": 300
+  },
+  "step2_settings": {},
+  "step3_settings": {
+    "calc_exact_hess": 5
+  },
+  "step4_settings": {
+    "intrinsic_reaction_coordinates": [
+      "0.3",
+      "200",
+      "lqa"
+    ],
+    "tight_convergence_criteria": true,
+    "mode_kill": true
+  }
+}

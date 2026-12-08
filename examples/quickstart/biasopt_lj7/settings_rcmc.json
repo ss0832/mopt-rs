@@ -1,0 +1,125 @@
+{
+  "optmain": [
+    "-os",
+    "lj",
+    "-tcc",
+    "-fc",
+    "1",
+    "-ns",
+    "300"
+  ],
+  "structures": {
+    "eq0": "eq0.xyz",
+    "eq1": "eq1.xyz",
+    "eq3": "eq3.xyz",
+    "ts01": {
+      "file": "ts01.xyz",
+      "saddle_order": 1
+    },
+    "ts03": {
+      "file": "ts03.xyz",
+      "saddle_order": 1
+    },
+    "ts13": {
+      "file": "ts13.xyz",
+      "saddle_order": 1
+    }
+  },
+  "bias": [
+    "-rp",
+    "{e13}",
+    "3.8",
+    "1",
+    "3",
+    "value",
+    "{e25}",
+    "3.8",
+    "2",
+    "5",
+    "value"
+  ],
+  "parameters": {
+    "e13": {
+      "value": 0.2,
+      "lower": 0.01,
+      "upper": 1.0
+    },
+    "e25": {
+      "value": 0.2,
+      "lower": 0.01,
+      "upper": 1.0
+    }
+  },
+  "kinetics": {
+    "temperature": 30.0,
+    "time": 1e-09,
+    "start": "eq0",
+    "solver": "rcmc",
+    "steps": [
+      {
+        "ts": "ts01",
+        "between": [
+          "eq0",
+          "eq1"
+        ]
+      },
+      {
+        "ts": "ts03",
+        "between": [
+          "eq0",
+          "eq3"
+        ]
+      },
+      {
+        "ts": "ts13",
+        "between": [
+          "eq1",
+          "eq3"
+        ]
+      }
+    ]
+  },
+  "objective": "(ln(pop_eq3 / pop_eq0) - ln(0.5))^2",
+  "training": {
+    "species_a": {
+      "targets": [
+        {
+          "expression": "(E_eq1 - E_eq0)/kcalmol",
+          "value": 0.073257
+        },
+        {
+          "expression": "(E_eq3 - E_eq0)/kcalmol",
+          "value": 0.102274
+        }
+      ]
+    },
+    "species_b": {
+      "targets": [
+        {
+          "expression": "(E_eq1 - E_eq0)/kcalmol",
+          "value": 0.032772
+        },
+        {
+          "expression": "(E_eq3 - E_eq0)/kcalmol",
+          "value": -0.004505
+        }
+      ]
+    },
+    "species_c": {
+      "targets": [
+        {
+          "expression": "(E_eq1 - E_eq0)/kcalmol",
+          "value": 0.098441
+        },
+        {
+          "expression": "(E_eq3 - E_eq0)/kcalmol",
+          "value": 0.016941
+        }
+      ]
+    }
+  },
+  "match": {
+    "distance": "euclidean",
+    "scaling": "range"
+  }
+}

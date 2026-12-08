@@ -1,0 +1,15 @@
+# edit case<TAB>the SMILES writer of mopt-rs on the structure edited by mmff-rs 0.2.9
+replace-h-phenyl	C1(C=CC=CC=1)CCO
+replace-h-nitro	C1=CC(=CC=C1)N(=O)=O
+replace-h-tbu	CC(CC(=O)O)(C)C
+replace-methyl-cf3	C1C=CC=C(C=1)C(F)(F)F
+replace-cooh-cyano	C1C=CC(=CC=1)C#N
+replace-tbu-isopropyl	CC(C1=CC=CC=C1)C
+replace-h-methoxy	C1C=CN=C(OC)C=1
+insert-methylene	C(CCC)C
+insert-oxy	CCCOCC
+excise-ch2	C(C)CC
+contract-o-ch2	C(CCC)C
+resize-ethylene	CCCCCC
+delete-oh	CCC
+delete-cl	C1C=CC=CC=1

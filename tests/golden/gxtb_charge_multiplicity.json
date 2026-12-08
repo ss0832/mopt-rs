@@ -1,0 +1,1918 @@
+{
+ "description": "g-xTB energies (no gradient) for charges -2..+2 and every multiplicity from the lowest allowed up to 7, per reference kind: R and G (unrotated seed) for singlets, U, RO and G (unrotated seed) above. Failed calculations are kept with converged = false and the program's message. Geometries are not displaced.",
+ "program": "gxtb-rs 0.5.2",
+ "program_note": "gxtb-rs (independent Rust implementation of g-xTB v2.0.1 preliminary), Python wheel gxtb-rs-python (gxtb_rs.gxtb_native, standard embedded parameters); the release CLI of the same version as a cross-check",
+ "generator": "tools/golden/gxtb_reference.py",
+ "units": {
+  "positions": "Bohr",
+  "energy": "Hartree",
+  "gradient": "Hartree/Bohr",
+  "hessian": "Hartree/Bohr^2 (3N x 3N, row-major)",
+  "charges": "e (Mulliken / EEQ-BC, positive = electron deficient)",
+  "magnetization": "electron (per-shell vectors <sigma>; per atom = sum over its shells)",
+  "dipole": "e*Bohr"
+ },
+ "bohr_per_angstrom": 1.8897261246204404,
+ "scf": {
+  "scf_energy_tol": 1e-12,
+  "scf_density_tol": 1e-10,
+  "scf_residual_tol": 1e-09,
+  "scf_max_cycles": 1000,
+  "scf_max_cycles_gks": 8000,
+  "roks_tolerance": 1e-10,
+  "etemp_kelvin": 0.0,
+  "mixer": "gxtb-rs default",
+  "fallback_mixers_energy_only_files": [
+   "soscf",
+   "gdm"
+  ]
+ },
+ "scf_note": "keywords of gxtb_native (scf_energy_tol, scf_density_tol, scf_residual_tol, scf_max_cycles; scf_max_cycles_gks for gks, whose spinor SCF is damped and slow; roks_tolerance is roks(tolerance=), the max |orbital gradient| of the ROKS minimization; etemp=0). Reached residuals: R/U `cli_check.scf_last_cycle` (dE, dP, residual of the last cycle printed by the CLI with --scf-verbose, the same SCF), RO `roks_gradient_max`, G only `converged` (the spinor SCF met all three tolerances). In the charge/multiplicity, size-consistency and official files a calculation whose SCF fails with the default mixer is repeated with the fallback mixers in turn (record keys mixer_used, default_mixer_error); a different mixer can reach a different SCF solution.",
+ "geometries": {
+  "H2O": {
+   "symbols": [
+    "O",
+    "H",
+    "H"
+   ],
+   "positions_bohr": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.810357627386382,
+    1.752693465194635,
+    0.0,
+    -0.45327735008499115
+   ]
+  },
+  "O2": {
+   "symbols": [
+    "O",
+    "O"
+   ],
+   "positions_bohr": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    2.282789158541492
+   ]
+  },
+  "CH2": {
+   "symbols": [
+    "C",
+    "H",
+    "H"
+   ],
+   "positions_bohr": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.8808444118347243,
+    0.7800789442433178,
+    0.0,
+    -1.8808444118347243,
+    0.7800789442433178
+   ]
+  },
+  "Fe_atom": {
+   "symbols": [
+    "Fe"
+   ],
+   "positions_bohr": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "api_call": {
+  "R": "gxtb_native.single_point(numbers, positions, charge=Q, uhf=0, gradient=True, orbitals=True, etemp=0, scf_*=...)",
+  "U": "gxtb_native.single_point(numbers, positions, charge=Q, uhf=M-1, gradient=True, orbitals=True, unrestricted=<forced>, etemp=0, scf_*=...)",
+  "RO": "gxtb_native.roks(numbers, positions, charge=Q, uhf=M-1, tolerance=roks_tolerance, etemp=0, scf_*=...)",
+  "G": "gxtb_native.gks(numbers, positions, charge=Q, uhf=M-1, order=1, spin_rotations=..., spin_weights=True, etemp=0, scf_*=...)"
+ },
+ "entries": [
+  {
+   "system": "H2O",
+   "reference_kind": "R",
+   "charge": -2,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -75.07529003017856
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": -2,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -75.07529003017856,
+   "s_squared": 4.042339379894948e-15,
+   "scf_cycles": 2
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "U",
+   "charge": -2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -74.96207278524372
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "RO",
+   "charge": -2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -74.96207278524373,
+   "roks_gradient_max": 1.6554452253458862e-11
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": -2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -74.96207278522228,
+   "s_squared": 2.0000000000000013,
+   "scf_cycles": 2
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "U",
+   "charge": -2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -75.07090020793706
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "RO",
+   "charge": -2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -75.07090020793707,
+   "roks_gradient_max": 1.8443579996585413e-14
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": -2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -75.88135927711852,
+   "s_squared": 0.7521178996363642,
+   "scf_cycles": 133
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "U",
+   "charge": -2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -74.76889302367206
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "RO",
+   "charge": -2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -74.76889302367206,
+   "roks_gradient_max": 1.2842027788395605e-11
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": -2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -76.3374578975611,
+   "s_squared": 0.0,
+   "scf_cycles": 154
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "U",
+   "charge": -1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -75.958934231733,
+   "mixer_used": "soscf",
+   "default_mixer_error": "ValueError: invalid input: generated unrestricted SCF did not converge in 1000 cycles"
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "RO",
+   "charge": -1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -75.95793091139188,
+   "roks_gradient_max": 8.430756093247282e-16,
+   "mixer_used": "soscf",
+   "default_mixer_error": "ValueError: invalid input: generated unrestricted SCF did not converge in 1000 cycles"
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": -1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -75.958934231733,
+   "s_squared": 0.7528291309825559,
+   "scf_cycles": 2,
+   "mixer_used": "soscf",
+   "default_mixer_error": "ValueError: invalid input: generated unrestricted SCF did not converge in 8000 cycles"
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "U",
+   "charge": -1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -75.30324288688402
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "RO",
+   "charge": -1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -75.30324288688405,
+   "roks_gradient_max": 2.9101027143596525e-13
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": -1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -75.95893423170938,
+   "s_squared": 0.7528291309742668,
+   "scf_cycles": 140
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "U",
+   "charge": -1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -75.01685060768497
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "RO",
+   "charge": -1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -75.01685060768497,
+   "roks_gradient_max": 9.851258697679555e-12
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": -1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -76.39415630773304,
+   "s_squared": 0.0,
+   "scf_cycles": 162
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "R",
+   "charge": 0,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -76.43751895760285
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": 0,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -76.43751895760286,
+   "s_squared": 1.0512424264419451e-15,
+   "scf_cycles": 2
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -75.8433101144869
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -75.84307835754619,
+   "roks_gradient_max": 1.6330686802845662e-11
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": 0,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -76.43751895760286,
+   "s_squared": 3.5388358909926865e-16,
+   "scf_cycles": 166
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -75.21262503422012
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -75.21262503422014,
+   "roks_gradient_max": 1.8875648006427825e-11
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": 0,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -76.43751895760286,
+   "s_squared": 0.0,
+   "scf_cycles": 168
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -74.48347114153631
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -74.48347114153633,
+   "roks_gradient_max": 1.5560027225025586e-11
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": 0,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -75.93368320408626,
+   "s_squared": 0.7640211764985897,
+   "scf_cycles": 135
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "U",
+   "charge": 1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -75.96109181554084
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "RO",
+   "charge": 1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -75.95661353116935,
+   "roks_gradient_max": 2.1511403769380877e-12
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": 1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -75.96109181551493,
+   "s_squared": 0.7660792156437751,
+   "scf_cycles": 2
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "U",
+   "charge": 1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -75.343171481441
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "RO",
+   "charge": 1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -75.34307202904989,
+   "roks_gradient_max": 7.063488162428744e-11
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": 1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -75.9610918155658,
+   "s_squared": 0.7660792156683291,
+   "scf_cycles": 142
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "U",
+   "charge": 1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -74.6410659740908
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "RO",
+   "charge": 1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -74.64106597409076,
+   "roks_gradient_max": 1.6438048838773867e-11
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": 1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -75.9610918155636,
+   "s_squared": 0.7660792156656372,
+   "scf_cycles": 143
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "R",
+   "charge": 2,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -74.9371182934167
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": 2,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -74.93711829341672,
+   "s_squared": 0.0,
+   "scf_cycles": 2
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "U",
+   "charge": 2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -74.97682880642107
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "RO",
+   "charge": 2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -74.96932391580656,
+   "roks_gradient_max": 1.2975731600306517e-15
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": 2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -74.97682880639586,
+   "s_squared": 2.0218035679511748,
+   "scf_cycles": 2
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "U",
+   "charge": 2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -74.3131336972621
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "RO",
+   "charge": 2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -74.31300460293667,
+   "roks_gradient_max": 1.6583956430338276e-14
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": 2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -74.9768288064166,
+   "s_squared": 2.0218035679542457,
+   "scf_cycles": 134
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "U",
+   "charge": 2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -73.02979906261285
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "RO",
+   "charge": 2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -73.02979906261284,
+   "roks_gradient_max": 0.0
+  },
+  {
+   "system": "H2O",
+   "reference_kind": "G",
+   "charge": 2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -74.97682880643077,
+   "s_squared": 2.021803567992755,
+   "scf_cycles": 149
+  },
+  {
+   "system": "O2",
+   "reference_kind": "R",
+   "charge": -2,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -149.93626799478392
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": -2,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -149.93626799478392,
+   "s_squared": 5.809979233828379e-14,
+   "scf_cycles": 2
+  },
+  {
+   "system": "O2",
+   "reference_kind": "U",
+   "charge": -2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -149.46385293450172
+  },
+  {
+   "system": "O2",
+   "reference_kind": "RO",
+   "charge": -2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -149.46385293450166,
+   "roks_gradient_max": 3.538296742746733e-11
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": -2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -149.93626799476888,
+   "s_squared": 6.556105484889453e-14,
+   "scf_cycles": 131
+  },
+  {
+   "system": "O2",
+   "reference_kind": "U",
+   "charge": -2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -149.81487040288815
+  },
+  {
+   "system": "O2",
+   "reference_kind": "RO",
+   "charge": -2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -149.81487040288812,
+   "roks_gradient_max": 2.854275150172941e-11
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": -2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -150.22717033728563,
+   "s_squared": 0.7501346062372387,
+   "scf_cycles": 128
+  },
+  {
+   "system": "O2",
+   "reference_kind": "U",
+   "charge": -2,
+   "multiplicity": 7,
+   "converged": false,
+   "error": "ValueError: invalid input: generated unrestricted SCF did not converge in 1000 cycles"
+  },
+  {
+   "system": "O2",
+   "reference_kind": "RO",
+   "charge": -2,
+   "multiplicity": 7,
+   "converged": false,
+   "error": "ValueError: invalid input: generated unrestricted SCF did not converge in 1000 cycles"
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": -2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -150.20893781351572,
+   "s_squared": 2.0004701322288825,
+   "scf_cycles": 129
+  },
+  {
+   "system": "O2",
+   "reference_kind": "U",
+   "charge": -1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -150.3239810876852
+  },
+  {
+   "system": "O2",
+   "reference_kind": "RO",
+   "charge": -1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -150.3239237548712,
+   "roks_gradient_max": 4.718447854656915e-16
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": -1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -150.32398108774922,
+   "s_squared": 0.7501341252208045,
+   "scf_cycles": 2
+  },
+  {
+   "system": "O2",
+   "reference_kind": "U",
+   "charge": -1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -149.96177271625103
+  },
+  {
+   "system": "O2",
+   "reference_kind": "RO",
+   "charge": -1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -149.961772716251,
+   "roks_gradient_max": 3.115649390299856e-11
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": -1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -150.32398108766338,
+   "s_squared": 0.750134125221532,
+   "scf_cycles": 128
+  },
+  {
+   "system": "O2",
+   "reference_kind": "U",
+   "charge": -1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -149.48729322448742
+  },
+  {
+   "system": "O2",
+   "reference_kind": "RO",
+   "charge": -1,
+   "multiplicity": 6,
+   "converged": false,
+   "error": "ValueError: invalid input: generated unrestricted SCF did not converge in 1000 cycles"
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": -1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -150.2885380602881,
+   "s_squared": 2.0004608318108894,
+   "scf_cycles": 129
+  },
+  {
+   "system": "O2",
+   "reference_kind": "R",
+   "charge": 0,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -150.29317974217705
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": 0,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -150.29317974217707,
+   "s_squared": 7.200403467910671e-14,
+   "scf_cycles": 2
+  },
+  {
+   "system": "O2",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -150.34089558367077
+  },
+  {
+   "system": "O2",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -150.34070538940668,
+   "roks_gradient_max": 4.544975507059235e-16
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": 0,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -150.34089558374166,
+   "s_squared": 2.000442831189701,
+   "scf_cycles": 2
+  },
+  {
+   "system": "O2",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -149.82327055225562
+  },
+  {
+   "system": "O2",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -149.82327055225565,
+   "roks_gradient_max": 3.188203194055149e-11
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": 0,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -150.34089558363746,
+   "s_squared": 2.0004428311910933,
+   "scf_cycles": 124
+  },
+  {
+   "system": "O2",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -149.24172718598973
+  },
+  {
+   "system": "O2",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -149.24172718598973,
+   "roks_gradient_max": 6.908774073666191e-11
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": 0,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -149.7128874867284,
+   "s_squared": 3.7508919165335866,
+   "scf_cycles": 123
+  },
+  {
+   "system": "O2",
+   "reference_kind": "U",
+   "charge": 1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -149.85689177062582
+  },
+  {
+   "system": "O2",
+   "reference_kind": "RO",
+   "charge": 1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -149.85685173375964,
+   "roks_gradient_max": 5.977178301977387e-11
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": 1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -149.85689177054286,
+   "s_squared": 0.7500937690761144,
+   "scf_cycles": 2
+  },
+  {
+   "system": "O2",
+   "reference_kind": "U",
+   "charge": 1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -149.7094287225563
+  },
+  {
+   "system": "O2",
+   "reference_kind": "RO",
+   "charge": 1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -149.70926912805277,
+   "roks_gradient_max": 3.3668210580595215e-11
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": 1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -149.70942872254042,
+   "s_squared": 3.7503776315728437,
+   "scf_cycles": 2
+  },
+  {
+   "system": "O2",
+   "reference_kind": "U",
+   "charge": 1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -149.32093522412254
+  },
+  {
+   "system": "O2",
+   "reference_kind": "RO",
+   "charge": 1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -149.32093522412254,
+   "roks_gradient_max": 2.9187089205777835e-11
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": 1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -149.73710267405076,
+   "s_squared": 3.7508276995639607,
+   "scf_cycles": 122
+  },
+  {
+   "system": "O2",
+   "reference_kind": "R",
+   "charge": 2,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -148.92243195366603
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": 2,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -148.92243195366603,
+   "s_squared": 4.150109075840011e-15,
+   "scf_cycles": 2
+  },
+  {
+   "system": "O2",
+   "reference_kind": "U",
+   "charge": 2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -148.73965021336343
+  },
+  {
+   "system": "O2",
+   "reference_kind": "RO",
+   "charge": 2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -148.739621325492,
+   "roks_gradient_max": 3.522400426891892e-11
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": 2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -148.73965021342096,
+   "s_squared": 2.0000698778291905,
+   "scf_cycles": 2
+  },
+  {
+   "system": "O2",
+   "reference_kind": "U",
+   "charge": 2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -148.68326849292006
+  },
+  {
+   "system": "O2",
+   "reference_kind": "RO",
+   "charge": 2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -148.71692137153795,
+   "roks_gradient_max": 6.508460437260055e-12
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": 2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -148.68326849285765,
+   "s_squared": 6.000738487908058,
+   "scf_cycles": 2
+  },
+  {
+   "system": "O2",
+   "reference_kind": "U",
+   "charge": 2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -148.3890020800934
+  },
+  {
+   "system": "O2",
+   "reference_kind": "RO",
+   "charge": 2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -148.3890020800934,
+   "roks_gradient_max": 2.3999891511674995e-11
+  },
+  {
+   "system": "O2",
+   "reference_kind": "G",
+   "charge": 2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -148.71746766369554,
+   "s_squared": 6.0013186276286605,
+   "scf_cycles": 120
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "R",
+   "charge": -2,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -38.69981362843253
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "G",
+   "charge": -2,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -38.699813628432516,
+   "s_squared": 0.0,
+   "scf_cycles": 2
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "U",
+   "charge": -2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -38.25254435673453
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "RO",
+   "charge": -2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -38.25230968651161,
+   "roks_gradient_max": 5.689893001203927e-16
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "G",
+   "charge": -2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -38.6998136284325,
+   "s_squared": 0.0,
+   "scf_cycles": 182
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "U",
+   "charge": -2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -37.28172759454061
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "RO",
+   "charge": -2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -37.28172759454062,
+   "roks_gradient_max": 1.7862020890158092e-11
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "G",
+   "charge": -2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -38.69981362843253,
+   "s_squared": 0.0,
+   "scf_cycles": 186
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "U",
+   "charge": -2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -37.37243175335508
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "RO",
+   "charge": -2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -37.37243175335509,
+   "roks_gradient_max": 1.1745840411414576e-11
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "G",
+   "charge": -2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -39.051439687070854,
+   "s_squared": 0.7600255496289342,
+   "scf_cycles": 167
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "U",
+   "charge": -1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -39.10084303604074
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "RO",
+   "charge": -1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -39.09729663947196,
+   "roks_gradient_max": 3.711406182382859e-12
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "G",
+   "charge": -1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -39.10084303603027,
+   "s_squared": 0.7623999179345183,
+   "scf_cycles": 2
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "U",
+   "charge": -1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -38.67137831042581
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "RO",
+   "charge": -1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -38.66953036315002,
+   "roks_gradient_max": 3.433045514533717e-12
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "G",
+   "charge": -1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -39.10084303605736,
+   "s_squared": 0.7623999179630024,
+   "scf_cycles": 168
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "U",
+   "charge": -1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -37.72394616979712
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "RO",
+   "charge": -1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -37.72394616979712,
+   "roks_gradient_max": 1.0336347229522591e-11
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "G",
+   "charge": -1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -39.10084303603715,
+   "s_squared": 0.7623999179286451,
+   "scf_cycles": 156
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "R",
+   "charge": 0,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -39.117591396828715
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "G",
+   "charge": 0,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -39.117591396828715,
+   "s_squared": 0.0,
+   "scf_cycles": 2
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -39.156651655765614
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -39.14559360327624,
+   "roks_gradient_max": 9.810194323556232e-12
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "G",
+   "charge": 0,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -39.15665165576443,
+   "s_squared": 2.039035484186406,
+   "scf_cycles": 2
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -38.5954132684784
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -38.595413268478396,
+   "roks_gradient_max": 2.1301233346648907e-11
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "G",
+   "charge": 0,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -39.15665165574156,
+   "s_squared": 2.0390354841496356,
+   "scf_cycles": 189
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -37.57334084392922
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -37.57334084392922,
+   "roks_gradient_max": 0.0
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "G",
+   "charge": 0,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -39.156651655741385,
+   "s_squared": 2.039035484149349,
+   "scf_cycles": 159
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "U",
+   "charge": 1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -38.76138913289897
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "RO",
+   "charge": 1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -38.759094901964076,
+   "roks_gradient_max": 3.7470027081099033e-16
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "G",
+   "charge": 1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -38.76138913290112,
+   "s_squared": 0.7582525431404646,
+   "scf_cycles": 2
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "U",
+   "charge": 1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -38.668415171713065
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "RO",
+   "charge": 1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -38.666634759412695,
+   "roks_gradient_max": 4.8341382979932845e-12
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "G",
+   "charge": 1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -38.66841517171023,
+   "s_squared": 3.755759812986452,
+   "scf_cycles": 2
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "U",
+   "charge": 1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -37.935996048407944
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "RO",
+   "charge": 1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -37.93599604840795,
+   "roks_gradient_max": 5.562430615939362e-12
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "G",
+   "charge": 1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -38.66841517172289,
+   "s_squared": 3.755759813003217,
+   "scf_cycles": 171
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "R",
+   "charge": 2,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -37.93673392152013
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "G",
+   "charge": 2,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -37.93673392152013,
+   "s_squared": 5.870304242705513e-15,
+   "scf_cycles": 2
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "U",
+   "charge": 2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -37.84623397823838
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "RO",
+   "charge": 2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -37.84590632352012,
+   "roks_gradient_max": 2.636779683484747e-16
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "G",
+   "charge": 2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -37.8462339782371,
+   "s_squared": 2.001019839515272,
+   "scf_cycles": 2
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "U",
+   "charge": 2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -37.573302461490925
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "RO",
+   "charge": 2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -37.57330246149093,
+   "roks_gradient_max": 1.877279234840934e-11
+  },
+  {
+   "system": "CH2",
+   "reference_kind": "G",
+   "charge": 2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -37.846233978242694,
+   "s_squared": 2.001019839521355,
+   "scf_cycles": 161
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "R",
+   "charge": -2,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -1259.2717820778744,
+   "mixer_used": "soscf",
+   "default_mixer_error": "ValueError: invalid input: generated restricted SCF did not converge in 1000 cycles"
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": -2,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -1263.1625571723266,
+   "s_squared": 5.0081466751450366e-15,
+   "scf_cycles": 120,
+   "mixer_used": "soscf",
+   "default_mixer_error": "ValueError: invalid input: generated restricted SCF did not converge in 8000 cycles"
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "U",
+   "charge": -2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -1263.0635700222847
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "RO",
+   "charge": -2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -1263.0635700222847,
+   "roks_gradient_max": 0.0
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": -2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -1263.0635700222847,
+   "s_squared": 2.000000000000002,
+   "scf_cycles": 2
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "U",
+   "charge": -2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -1263.2932224445071
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "RO",
+   "charge": -2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -1263.2932224445071,
+   "roks_gradient_max": 0.0
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": -2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -1263.2932224445071,
+   "s_squared": 6.000000000000001,
+   "scf_cycles": 2
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "U",
+   "charge": -2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -1263.3221341223712
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "RO",
+   "charge": -2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -1263.3221341223712,
+   "roks_gradient_max": 0.0
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": -2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -1263.3221341223712,
+   "s_squared": 11.999999999999996,
+   "scf_cycles": 2
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "U",
+   "charge": -1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -1263.3679671386587
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "RO",
+   "charge": -1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -1263.3679671386587,
+   "roks_gradient_max": 4.5736048088875306e-17
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": -1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -1263.3679671386587,
+   "s_squared": 0.7500000000000472,
+   "scf_cycles": 2
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "U",
+   "charge": -1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -1263.5136471126393
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "RO",
+   "charge": -1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -1263.5136471126393,
+   "roks_gradient_max": 4.9844929577556576e-18
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": -1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -1263.5136471126393,
+   "s_squared": 3.750000000000008,
+   "scf_cycles": 2
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "U",
+   "charge": -1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -1263.551541544483
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "RO",
+   "charge": -1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -1263.551541544483,
+   "roks_gradient_max": 7.571704797201129e-17
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": -1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -1263.551541544483,
+   "s_squared": 8.750000000000002,
+   "scf_cycles": 2
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "R",
+   "charge": 0,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -1263.4189290518093
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": 0,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -1263.4189290518093,
+   "s_squared": 1.1596626436904955e-15,
+   "scf_cycles": 2
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -1263.4636804996321
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -1263.4636804996321,
+   "roks_gradient_max": 5.0324753753857214e-17
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": 0,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -1263.4636804996321,
+   "s_squared": 2.0000000000000058,
+   "scf_cycles": 2
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -1263.5979348431001
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -1263.5979348431001,
+   "roks_gradient_max": 5.471341040009494e-17
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": 0,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -1263.5979348431001,
+   "s_squared": 6.0000000000000115,
+   "scf_cycles": 2
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -1263.3884147279714
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "RO",
+   "charge": 0,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -1263.3884147279714,
+   "roks_gradient_max": 4.207595504660864e-17
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": 0,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -1263.5979348430972,
+   "s_squared": 6.0000000000000115,
+   "scf_cycles": 113
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "U",
+   "charge": 1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -1263.202945329984
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "RO",
+   "charge": 1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -1263.202945329984,
+   "roks_gradient_max": 1.6927412881099764e-16
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": 1,
+   "multiplicity": 2,
+   "converged": true,
+   "energy": -1263.202945329984,
+   "s_squared": 0.7500000000000009,
+   "scf_cycles": 2
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "U",
+   "charge": 1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -1263.2937460248795
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "RO",
+   "charge": 1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -1263.2937460248795,
+   "roks_gradient_max": 3.458041864491467e-17
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": 1,
+   "multiplicity": 4,
+   "converged": true,
+   "energy": -1263.2937460248795,
+   "s_squared": 3.750000000000001,
+   "scf_cycles": 2
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "U",
+   "charge": 1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -1263.2935575470055
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "RO",
+   "charge": 1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -1263.2935575470055,
+   "roks_gradient_max": 1.523140814119626e-17
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": 1,
+   "multiplicity": 6,
+   "converged": true,
+   "energy": -1263.2935575470055,
+   "s_squared": 8.749999999999998,
+   "scf_cycles": 2
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "R",
+   "charge": 2,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -1262.495564791447
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": 2,
+   "multiplicity": 1,
+   "converged": true,
+   "energy": -1262.495564791447,
+   "s_squared": 0.0,
+   "scf_cycles": 2
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "U",
+   "charge": 2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -1262.5403162392697
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "RO",
+   "charge": 2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -1262.5403162392697,
+   "roks_gradient_max": 6.384098527125834e-17
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": 2,
+   "multiplicity": 3,
+   "converged": true,
+   "energy": -1262.5403162392697,
+   "s_squared": 1.9999999999999993,
+   "scf_cycles": 2
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "U",
+   "charge": 2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -1262.6745705827377
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "RO",
+   "charge": 2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -1262.6745705827377,
+   "roks_gradient_max": 6.36248582821159e-17
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": 2,
+   "multiplicity": 5,
+   "converged": true,
+   "energy": -1262.6745705827377,
+   "s_squared": 5.999999999999999,
+   "scf_cycles": 2
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "U",
+   "charge": 2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -1262.543153508922
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "RO",
+   "charge": 2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -1262.543153508922,
+   "roks_gradient_max": 3.289908924678854e-17
+  },
+  {
+   "system": "Fe_atom",
+   "reference_kind": "G",
+   "charge": 2,
+   "multiplicity": 7,
+   "converged": true,
+   "energy": -1262.543153508922,
+   "s_squared": 11.999999999999998,
+   "scf_cycles": 2
+  }
+ ]
+}

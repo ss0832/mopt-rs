@@ -1,0 +1,1912 @@
+{
+ "description": "Unrestricted g-xTB (U): open shells at their multiplicity, and a broken-symmetry singlet with forced UHF.",
+ "program": "gxtb-rs 0.5.2",
+ "program_note": "gxtb-rs (independent Rust implementation of g-xTB v2.0.1 preliminary), Python wheel gxtb-rs-python (gxtb_rs.gxtb_native, standard embedded parameters); the release CLI of the same version as a cross-check",
+ "generator": "tools/golden/gxtb_reference.py",
+ "units": {
+  "positions": "Bohr",
+  "energy": "Hartree",
+  "gradient": "Hartree/Bohr",
+  "hessian": "Hartree/Bohr^2 (3N x 3N, row-major)",
+  "charges": "e (Mulliken / EEQ-BC, positive = electron deficient)",
+  "magnetization": "electron (per-shell vectors <sigma>; per atom = sum over its shells)",
+  "dipole": "e*Bohr"
+ },
+ "bohr_per_angstrom": 1.8897261246204404,
+ "scf": {
+  "scf_energy_tol": 1e-12,
+  "scf_density_tol": 1e-10,
+  "scf_residual_tol": 1e-09,
+  "scf_max_cycles": 1000,
+  "scf_max_cycles_gks": 8000,
+  "roks_tolerance": 1e-10,
+  "etemp_kelvin": 0.0,
+  "mixer": "gxtb-rs default",
+  "fallback_mixers_energy_only_files": [
+   "soscf",
+   "gdm"
+  ]
+ },
+ "scf_note": "keywords of gxtb_native (scf_energy_tol, scf_density_tol, scf_residual_tol, scf_max_cycles; scf_max_cycles_gks for gks, whose spinor SCF is damped and slow; roks_tolerance is roks(tolerance=), the max |orbital gradient| of the ROKS minimization; etemp=0). Reached residuals: R/U `cli_check.scf_last_cycle` (dE, dP, residual of the last cycle printed by the CLI with --scf-verbose, the same SCF), RO `roks_gradient_max`, G only `converged` (the spinor SCF met all three tolerances). In the charge/multiplicity, size-consistency and official files a calculation whose SCF fails with the default mixer is repeated with the fallback mixers in turn (record keys mixer_used, default_mixer_error); a different mixer can reach a different SCF solution.",
+ "reference_kind": "U",
+ "api_call": "gxtb_native.single_point(numbers, positions, charge=Q, uhf=M-1, gradient=True, orbitals=True, unrestricted=<forced>, etemp=0, scf_*=...)",
+ "api_call_hessian": "gxtb_native.hessian_report(numbers, positions, charge=Q, uhf=M-1, method='analytic', ...)",
+ "cases": [
+  {
+   "name": "H",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 2,
+   "unpaired_electrons": 1,
+   "forced_unrestricted": false,
+   "symbols": [
+    "H"
+   ],
+   "numbers": [
+    1
+   ],
+   "positions_bohr": [
+    -0.0061659408723201,
+    0.02237546566107952,
+    -0.0007895307253736695
+   ],
+   "api_call": "gxtb_native.single_point(numbers, positions, charge=Q, uhf=M-1, gradient=True, orbitals=True, unrestricted=<forced>, etemp=0, scf_*=...)",
+   "cli_command": "gxtb-rs energy INPUT.xyz --bohr --charge 0 --multiplicity 2 --scf-energy-tol 1e-12 --scf-density-tol 1e-10 --scf-residual-tol 1e-09 --scf-max-cycles 1000 --scf-verbose",
+   "eeq_bc_charges": [
+    0.0
+   ],
+   "eeq_bc_charges_are_the_eeq_solution": true,
+   "energy": -0.49626207699295766,
+   "free_energy": -0.49626207699295766,
+   "energy_breakdown": {
+    "increment": 0.0,
+    "repulsion": 0.0,
+    "eht_h0": -0.20897536841024622,
+    "acp": -0.13009211640692298,
+    "first_order_charge": -7.448711637492168e-17,
+    "second_order_charge": 2.480862214491082e-32,
+    "aes_multipole": 0.0,
+    "spin": 0.008142111944969992,
+    "third_order_charge": 2.063049794493803e-49,
+    "fourth_order_charge": 1.8459383697757048e-65,
+    "fock_mfx": -0.16533670412075843,
+    "onsite_ofx": 0.0,
+    "onsite_vsh": 0.0,
+    "d4srev": 0.0,
+    "dispersion": 0.0,
+    "external_field": 0.0,
+    "magnetic_orbital": 0.0,
+    "spin_zeeman": 0.0,
+    "solvation": 0.0
+   },
+   "gradient": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "mulliken_atomic_charges": [
+    3.3306690738754696e-16
+   ],
+   "dipole": [
+    -1.755248378231718e-18,
+    7.337953394579893e-18,
+    -2.7457904958174524e-19
+   ],
+   "warnings": [],
+   "converged": true,
+   "s_squared": 0.7499999999999997,
+   "alpha_electrons": 0.9999999999999997,
+   "beta_electrons": 0.0,
+   "mulliken_shell_spin_populations": [
+    0.9999999999999997
+   ],
+   "mulliken_shell_charges": [
+    3.3306690738754696e-16
+   ],
+   "shell_atoms": [
+    0
+   ],
+   "mulliken_charge_route_difference": 0.0,
+   "cli_check": {
+    "exit": 0,
+    "scf_last_cycle": {
+     "cycle": 2,
+     "energy_delta": 0.0,
+     "density_rms": 0.0,
+     "residual_rms": 3.9252e-17
+    },
+    "energy": -0.496262076993,
+    "energy_difference": -4.235500838944972e-14,
+    "gradient_max_difference": 0.0
+   },
+   "fd_gradient": {
+    "step_bohr": 0.001,
+    "half_step_bohr": 0.0005,
+    "directions": "2 random unit vectors",
+    "note": "abs_error: central difference at step_bohr (O(h^2) truncation included); abs_error_richardson: (4 D(h/2) - D(h)) / 3",
+    "results": [
+     {
+      "analytic": 0.0,
+      "central_difference": 0.0,
+      "abs_error": 0.0,
+      "central_difference_half_step": 0.0,
+      "richardson": 0.0,
+      "abs_error_richardson": 0.0
+     },
+     {
+      "analytic": 0.0,
+      "central_difference": 0.0,
+      "abs_error": 0.0,
+      "central_difference_half_step": 0.0,
+      "richardson": 0.0,
+      "abs_error_richardson": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "O2_triplet",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 3,
+   "unpaired_electrons": 2,
+   "forced_unrestricted": false,
+   "symbols": [
+    "O",
+    "O"
+   ],
+   "numbers": [
+    8,
+    8
+   ],
+   "positions_bohr": [
+    -0.01402921416421221,
+    -0.004199511742597524,
+    -0.031020992005270604,
+    0.034091110420003054,
+    0.017552892888438806,
+    2.318547042385851
+   ],
+   "api_call": "gxtb_native.single_point(numbers, positions, charge=Q, uhf=M-1, gradient=True, orbitals=True, unrestricted=<forced>, etemp=0, scf_*=...); Hessian: gxtb_native.hessian_report(numbers, positions, charge=Q, uhf=M-1, method='analytic', ...)",
+   "cli_command": "gxtb-rs energy INPUT.xyz --bohr --charge 0 --multiplicity 3 --scf-energy-tol 1e-12 --scf-density-tol 1e-10 --scf-residual-tol 1e-09 --scf-max-cycles 1000 --scf-verbose",
+   "cli_command_hessian": "gxtb-rs hessian INPUT.xyz --bohr --charge Q --multiplicity M --hessian-save H.txt",
+   "eeq_bc_charges": [
+    0.0,
+    0.0
+   ],
+   "eeq_bc_charges_are_the_eeq_solution": true,
+   "energy": -150.3382727039903,
+   "free_energy": -150.3382727039903,
+   "energy_breakdown": {
+    "increment": -138.8548344414,
+    "repulsion": 0.1974426885148644,
+    "eht_h0": -5.86711830850431,
+    "acp": -3.524119081167281,
+    "first_order_charge": -0.03684947949053577,
+    "second_order_charge": 0.0022732403363805035,
+    "aes_multipole": 0.0013757831564760947,
+    "spin": -0.046694017571019125,
+    "third_order_charge": -0.0006073285524041498,
+    "fourth_order_charge": 1.8105224273964014e-05,
+    "fock_mfx": -2.20910122311758,
+    "onsite_ofx": 0.0,
+    "onsite_vsh": 0.0,
+    "d4srev": -5.864141918981891e-05,
+    "dispersion": 0.0,
+    "external_field": 0.0,
+    "magnetic_orbital": 0.0,
+    "spin_zeeman": 0.0,
+    "solvation": 0.0
+   },
+   "gradient": [
+    -0.0012788246876182527,
+    -0.0005780823861349337,
+    -0.062441091858374154,
+    0.0012788246876182527,
+    0.0005780823861349337,
+    0.062441091858374154
+   ],
+   "mulliken_atomic_charges": [
+    -4.983835566463313e-11,
+    -4.984390677975625e-11
+   ],
+   "dipole": [
+    -9.999622657685947e-13,
+    -6.658657999980555e-13,
+    -1.140202932070622e-10
+   ],
+   "warnings": [],
+   "converged": true,
+   "s_squared": 2.000419530295293,
+   "alpha_electrons": 7.000000000000002,
+   "beta_electrons": 4.999999999999999,
+   "mulliken_shell_spin_populations": [
+    -0.008326521417047261,
+    1.0083265214170491,
+    -0.008326521417047261,
+    1.0083265214170476
+   ],
+   "mulliken_shell_charges": [
+    -0.2301765352934655,
+    0.2301765352436238,
+    -0.2301765352934666,
+    0.23017653524362647
+   ],
+   "shell_atoms": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "mulliken_charge_route_difference": 3.774758283725532e-15,
+   "hessian": {
+    "api": "gxtb_native.hessian_report(numbers, positions, charge=Q, uhf=M-1, method='analytic', ...)",
+    "matrix": [
+     0.02683423585416203,
+     0.00011693125918929719,
+     0.012630233460263167,
+     -0.02683423585416203,
+     -0.00011693125918928955,
+     -0.01263023346026317,
+     0.00011693125918929719,
+     0.026628420209479642,
+     0.0057093951710837105,
+     -0.00011693125918929773,
+     -0.026628420209479642,
+     -0.00570939517108371,
+     0.012630233460263167,
+     0.0057093951710837105,
+     0.6432711699302772,
+     -0.012630233460263166,
+     -0.005709395171083688,
+     -0.6432711699302771,
+     -0.02683423585416203,
+     -0.00011693125918929773,
+     -0.012630233460263166,
+     0.02683423585416203,
+     0.00011693125918929013,
+     0.012630233460263164,
+     -0.00011693125918928955,
+     -0.026628420209479642,
+     -0.005709395171083688,
+     0.00011693125918929013,
+     0.026628420209479642,
+     0.00570939517108369,
+     -0.01263023346026317,
+     -0.00570939517108371,
+     -0.6432711699302771,
+     0.012630233460263164,
+     0.00570939517108369,
+     0.6432711699302772
+    ],
+    "symmetrized_by_program": true,
+    "antisymmetry_before_symmetrization": 1.1102230246251565e-16,
+    "converged": true,
+    "max_cg_residual": 6.282530405666457e-14,
+    "warnings": []
+   },
+   "cli_check": {
+    "exit": 0,
+    "scf_last_cycle": {
+     "cycle": 2,
+     "energy_delta": 1.7764e-15,
+     "density_rms": 1.1316e-12,
+     "residual_rms": 2.0709e-12
+    },
+    "energy": -150.33827270399,
+    "energy_difference": 3.126388037344441e-13,
+    "gradient_max_difference": 3.7415209819258166e-13
+   },
+   "fd_gradient": {
+    "step_bohr": 0.001,
+    "half_step_bohr": 0.0005,
+    "directions": "2 random unit vectors",
+    "note": "abs_error: central difference at step_bohr (O(h^2) truncation included); abs_error_richardson: (4 D(h/2) - D(h)) / 3",
+    "results": [
+     {
+      "analytic": -0.008789490992848347,
+      "central_difference": -0.008789503510797658,
+      "abs_error": 1.2517949310800192e-08,
+      "central_difference_half_step": -0.008789494131633546,
+      "richardson": -0.008789491005245509,
+      "abs_error_richardson": 1.2397161422428304e-11
+     },
+     {
+      "analytic": 0.0720282572611941,
+      "central_difference": 0.0720276800478814,
+      "abs_error": 5.772133127024404e-07,
+      "central_difference_half_step": 0.0720281129815703,
+      "richardson": 0.07202825729279994,
+      "abs_error_richardson": 3.1605829065028956e-11
+     }
+    ]
+   },
+   "fd_hessian": {
+    "step_bohr": 0.001,
+    "directions": "the 2 of fd_gradient",
+    "results": [
+     {
+      "max_abs_error": 4.1892872199023046e-08,
+      "max_abs_error_richardson": 1.9962130420880797e-08,
+      "max_abs_H_d": 0.09069228650656594
+     },
+     {
+      "max_abs_error": 1.5968911285524356e-06,
+      "max_abs_error_richardson": 6.154442688810491e-08,
+      "max_abs_H_d": 0.7421603418630482
+     }
+    ],
+    "max_asymmetry_of_stored_matrix": 0.0
+   }
+  },
+  {
+   "name": "CH2_triplet",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 3,
+   "unpaired_electrons": 2,
+   "forced_unrestricted": false,
+   "symbols": [
+    "C",
+    "H",
+    "H"
+   ],
+   "numbers": [
+    6,
+    1,
+    1
+   ],
+   "positions_bohr": [
+    -0.00898625528027852,
+    -0.002367792028101307,
+    0.01367156025902847,
+    0.036742946905107134,
+    1.8991640676563235,
+    0.7963200629546823,
+    0.014401882575578034,
+    -1.897228894345554,
+    0.7837062652546899
+   ],
+   "api_call": "gxtb_native.single_point(numbers, positions, charge=Q, uhf=M-1, gradient=True, orbitals=True, unrestricted=<forced>, etemp=0, scf_*=...); Hessian: gxtb_native.hessian_report(numbers, positions, charge=Q, uhf=M-1, method='analytic', ...)",
+   "cli_command": "gxtb-rs energy INPUT.xyz --bohr --charge 0 --multiplicity 3 --scf-energy-tol 1e-12 --scf-density-tol 1e-10 --scf-residual-tol 1e-09 --scf-max-cycles 1000 --scf-verbose",
+   "cli_command_hessian": "gxtb-rs hessian INPUT.xyz --bohr --charge Q --multiplicity M --hessian-save H.txt",
+   "eeq_bc_charges": [
+    -0.21385908192633069,
+    0.1050286027101114,
+    0.10883047921621929
+   ],
+   "eeq_bc_charges_are_the_eeq_solution": true,
+   "energy": -39.15625786169201,
+   "free_energy": -39.15625786169201,
+   "energy_breakdown": {
+    "increment": -34.8674300187,
+    "repulsion": 0.29468195926067847,
+    "eht_h0": -2.253196023616879,
+    "acp": -1.5812594085193132,
+    "first_order_charge": -0.04313852830688388,
+    "second_order_charge": 0.007929972783896877,
+    "aes_multipole": 0.005821360411876369,
+    "spin": -0.08395351915665114,
+    "third_order_charge": 0.00015606125122080686,
+    "fourth_order_charge": 2.761153077382811e-05,
+    "fock_mfx": -0.6357464466654189,
+    "onsite_ofx": 0.0,
+    "onsite_vsh": 0.0,
+    "d4srev": -0.0001500879618481863,
+    "dispersion": -7.94003459910329e-07,
+    "external_field": 0.0,
+    "magnetic_orbital": 0.0,
+    "spin_zeeman": 0.0,
+    "solvation": 0.0
+   },
+   "gradient": [
+    -0.0007086339790913776,
+    -0.0033752032215125373,
+    -0.015492661946441666,
+    0.00047172784865593363,
+    0.016523904029176625,
+    0.008472224986088961,
+    0.00023690613043544852,
+    -0.013148700807664088,
+    0.007020436960352962
+   ],
+   "mulliken_atomic_charges": [
+    -0.3016532838035968,
+    0.15051330744360591,
+    0.1511399763099619
+   ],
+   "dipole": [
+    0.014399907790210614,
+    -0.001610958975243229,
+    0.32387299103062317
+   ],
+   "warnings": [],
+   "converged": true,
+   "s_squared": 2.039863532206154,
+   "alpha_electrons": 3.999999999999997,
+   "beta_electrons": 2.0000000000000004,
+   "mulliken_shell_spin_populations": [
+    0.25047568989582747,
+    2.086473049128318,
+    -0.16890173992440138,
+    -0.16804699909974768
+   ],
+   "mulliken_shell_charges": [
+    -0.36296516300656734,
+    0.06131187919736503,
+    0.15051330744576785,
+    0.15113997631340648
+   ],
+   "shell_atoms": [
+    0,
+    0,
+    1,
+    2
+   ],
+   "mulliken_charge_route_difference": 5.605516051332415e-12,
+   "hessian": {
+    "api": "gxtb_native.hessian_report(numbers, positions, charge=Q, uhf=M-1, method='analytic', ...)",
+    "matrix": [
+     0.020215088603010682,
+     0.002895992165489706,
+     0.005768675204943485,
+     -0.01103058024958874,
+     -0.005760561166416829,
+     -0.0034858128270941094,
+     -0.00918450835342219,
+     0.0028645690012856747,
+     -0.002282862377843825,
+     0.002895992165489706,
+     0.5608381830129221,
+     -0.004655544279246389,
+     -0.006326362814991735,
+     -0.2740034900966382,
+     -0.10826245380786306,
+     0.0034303706495010973,
+     -0.28683469291628305,
+     0.11291799808710931,
+     0.005768675204943485,
+     -0.004655544279246389,
+     0.15020408066458246,
+     -0.003412852830708882,
+     -0.09554498788462647,
+     -0.07523228770525392,
+     -0.0023558223742347582,
+     0.10020053216384682,
+     -0.07497179295932901,
+     -0.01103058024958874,
+     -0.006326362814991735,
+     -0.003412852830708882,
+     0.0099333233120612,
+     0.006155274386617228,
+     0.003007076058877963,
+     0.0010972569375286042,
+     0.00017108842819417924,
+     0.0004057767718280777,
+     -0.005760561166416829,
+     -0.2740034900966382,
+     -0.09554498788462647,
+     0.006155274386617228,
+     0.29164561866401956,
+     0.10200293158508184,
+     -0.0003947132202011403,
+     -0.017642128567381954,
+     -0.006457943700455356,
+     -0.0034858128270941094,
+     -0.10826245380786306,
+     -0.07523228770525392,
+     0.003007076058877963,
+     0.10200293158508184,
+     0.06420071186176711,
+     0.000478736768217051,
+     0.006259522222794221,
+     0.011031575843486888,
+     -0.00918450835342219,
+     0.0034303706495010973,
+     -0.0023558223742347582,
+     0.0010972569375286042,
+     -0.0003947132202011403,
+     0.000478736768217051,
+     0.008087251415892682,
+     -0.0030356574294781963,
+     0.0018770856060149983,
+     0.0028645690012856747,
+     -0.28683469291628305,
+     0.10020053216384682,
+     0.00017108842819417924,
+     -0.017642128567381954,
+     0.006259522222794221,
+     -0.0030356574294781963,
+     0.30447682148366506,
+     -0.1064600543866411,
+     -0.002282862377843825,
+     0.11291799808710931,
+     -0.07497179295932901,
+     0.0004057767718280777,
+     -0.006457943700455356,
+     0.011031575843486888,
+     0.0018770856060149983,
+     -0.1064600543866411,
+     0.06394021711584223
+    ],
+    "symmetrized_by_program": true,
+    "antisymmetry_before_symmetrization": 3.5437538320470807e-13,
+    "converged": true,
+    "max_cg_residual": 9.728664881116606e-11,
+    "warnings": []
+   },
+   "cli_check": {
+    "exit": 0,
+    "scf_last_cycle": {
+     "cycle": 2,
+     "energy_delta": 1.7764e-15,
+     "density_rms": 2.6248e-12,
+     "residual_rms": 5.9756e-12
+    },
+    "energy": -39.156257861692,
+    "energy_difference": 1.4210854715202004e-14,
+    "gradient_max_difference": 4.41665801154123e-13
+   },
+   "fd_gradient": {
+    "step_bohr": 0.001,
+    "half_step_bohr": 0.0005,
+    "directions": "2 random unit vectors",
+    "note": "abs_error: central difference at step_bohr (O(h^2) truncation included); abs_error_richardson: (4 D(h/2) - D(h)) / 3",
+    "results": [
+     {
+      "analytic": 0.007990936529678144,
+      "central_difference": 0.007990925460887865,
+      "abs_error": 1.1068790278442875e-08,
+      "central_difference_half_step": 0.007990933752921592,
+      "richardson": 0.007990936516932834,
+      "abs_error_richardson": 1.2745310015715994e-11
+     },
+     {
+      "analytic": 0.015991531698416814,
+      "central_difference": 0.015991198672793416,
+      "abs_error": 3.330256233974316e-07,
+      "central_difference_half_step": 0.015991448456986745,
+      "richardson": 0.015991531718384522,
+      "abs_error_richardson": 1.9967708042578636e-11
+     }
+    ]
+   },
+   "fd_hessian": {
+    "step_bohr": 0.001,
+    "directions": "the 2 of fd_gradient",
+    "results": [
+     {
+      "max_abs_error": 3.07331848720116e-08,
+      "max_abs_error_richardson": 1.8112986067617132e-10,
+      "max_abs_H_d": 0.14030910070396826
+     },
+     {
+      "max_abs_error": 8.400946495679129e-07,
+      "max_abs_error_richardson": 3.626265763362335e-10,
+      "max_abs_H_d": 0.39980436364933136
+     }
+    ],
+    "max_asymmetry_of_stored_matrix": 0.0
+   }
+  },
+  {
+   "name": "CH3",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 2,
+   "unpaired_electrons": 1,
+   "forced_unrestricted": false,
+   "symbols": [
+    "C",
+    "H",
+    "H",
+    "H"
+   ],
+   "numbers": [
+    6,
+    1,
+    1,
+    1
+   ],
+   "positions_bohr": [
+    -0.008776086819097384,
+    -0.03231803123456134,
+    -0.018294402967939914,
+    2.035993392692483,
+    0.016594124442337897,
+    -0.00817569779760338,
+    -1.0251665172444058,
+    1.7495502597752892,
+    -0.015381642968676125,
+    -1.041718898492062,
+    -1.7335530790354714,
+    0.009698901834008655
+   ],
+   "api_call": "gxtb_native.single_point(numbers, positions, charge=Q, uhf=M-1, gradient=True, orbitals=True, unrestricted=<forced>, etemp=0, scf_*=...); Hessian: gxtb_native.hessian_report(numbers, positions, charge=Q, uhf=M-1, method='analytic', ...)",
+   "cli_command": "gxtb-rs energy INPUT.xyz --bohr --charge 0 --multiplicity 2 --scf-energy-tol 1e-12 --scf-density-tol 1e-10 --scf-residual-tol 1e-09 --scf-max-cycles 1000 --scf-verbose",
+   "cli_command_hessian": "gxtb-rs hessian INPUT.xyz --bohr --charge Q --multiplicity M --hessian-save H.txt",
+   "eeq_bc_charges": [
+    -0.18865616356137552,
+    0.057384449015660456,
+    0.054876342564789134,
+    0.07639537198092594
+   ],
+   "eeq_bc_charges_are_the_eeq_solution": true,
+   "energy": -39.820617380688205,
+   "free_energy": -39.820617380688205,
+   "energy_breakdown": {
+    "increment": -34.8674300187,
+    "repulsion": 0.4639161969339467,
+    "eht_h0": -2.7272822971031174,
+    "acp": -1.9558722625672005,
+    "first_order_charge": -0.004083798107741111,
+    "second_order_charge": 0.006237173849093312,
+    "aes_multipole": 0.006600949931256566,
+    "spin": -0.02953316192665186,
+    "third_order_charge": 6.81163278209065e-05,
+    "fourth_order_charge": 5.064075189533127e-06,
+    "fock_mfx": -0.7128503025135504,
+    "onsite_ofx": 0.0,
+    "onsite_vsh": 0.0,
+    "d4srev": -0.00040009045938156027,
+    "dispersion": 7.049572127415914e-06,
+    "external_field": 0.0,
+    "magnetic_orbital": 0.0,
+    "spin_zeeman": 0.0,
+    "solvation": 0.0
+   },
+   "gradient": [
+    -0.007697056975231677,
+    -0.023106789379389314,
+    -0.00031892370884105056,
+    0.006818375239525415,
+    0.003042529005193315,
+    0.00016736254421622796,
+    -0.0037974111575657665,
+    0.006998682426938144,
+    0.00019137409121047278,
+    0.0046760928932720325,
+    0.013065577947257864,
+    -3.9812926585643896e-05
+   ],
+   "mulliken_atomic_charges": [
+    -0.3382140398173765,
+    0.11242114746498943,
+    0.10824830175292577,
+    0.11754459054943267
+   ],
+   "dipole": [
+    -0.0037700805608278307,
+    -0.007669050842655456,
+    0.0077016998148234355
+   ],
+   "warnings": [],
+   "converged": true,
+   "s_squared": 0.775459762770033,
+   "alpha_electrons": 4.000000000000001,
+   "beta_electrons": 3.0000000000000004,
+   "mulliken_shell_spin_populations": [
+    0.1235547544239225,
+    1.2600213357954826,
+    -0.12867613696761077,
+    -0.1297447797937865,
+    -0.1251551734580077
+   ],
+   "mulliken_shell_charges": [
+    -0.22838859214198504,
+    -0.10982544767536462,
+    0.11242114746946474,
+    0.10824830174769651,
+    0.11754459055015776
+   ],
+   "shell_atoms": [
+    0,
+    0,
+    1,
+    2,
+    3
+   ],
+   "mulliken_charge_route_difference": 5.22926146828695e-12,
+   "hessian": {
+    "api": "gxtb_native.hessian_report(numbers, positions, charge=Q, uhf=M-1, method='analytic', ...)",
+    "matrix": [
+     0.5932822838855805,
+     0.050519548730903516,
+     -0.0016332657518420058,
+     -0.32814241039662,
+     -0.007034212778202998,
+     -0.001845544592245359,
+     -0.12222636312325144,
+     0.11238908540281634,
+     0.0005458605688552559,
+     -0.14291351036570407,
+     -0.155874421355502,
+     0.002932949775688283,
+     0.050519548730903516,
+     0.6185381974686641,
+     -0.0048480787456027345,
+     -0.006159277770592689,
+     -0.05653144614341178,
+     0.0002862112563138186,
+     0.11289392237826923,
+     -0.25597121008737594,
+     -0.0005221839272566218,
+     -0.15725419333865986,
+     -0.30603554123795673,
+     0.0050840514159855715,
+     -0.0016332657518420058,
+     -0.0048480787456027345,
+     0.03574866186144809,
+     -0.0012078438186968374,
+     0.00029230516151709454,
+     -0.014388344471692524,
+     0.00022540120103808979,
+     4.707222074175696e-05,
+     -0.01682770535041084,
+     0.002615708370048367,
+     0.004508701363426973,
+     -0.004532612039341173,
+     -0.32814241039662,
+     -0.006159277770592689,
+     -0.0012078438186968374,
+     0.34694467108139393,
+     0.005520138579133616,
+     0.0014037093135769963,
+     -0.010121238166551076,
+     0.0020427578455620484,
+     -0.0001089134784023488,
+     -0.008681022518202446,
+     -0.001403618654085565,
+     -8.695201660943188e-05,
+     -0.007034212778202998,
+     -0.05653144614341178,
+     0.00029230516151709454,
+     0.005520138579133616,
+     0.04662463526118535,
+     -0.00025555541227831563,
+     0.0231603526155909,
+     0.0047739625204216265,
+     0.0001182821643690809,
+     -0.021646278416502473,
+     0.005132848361773929,
+     -0.00015503191354965427,
+     -0.001845544592245359,
+     0.0002862112563138186,
+     -0.014388344471692524,
+     0.0014037093135769963,
+     -0.00025555541227831563,
+     0.007029115802562748,
+     5.501804961393412e-05,
+     -2.945121550454828e-05,
+     0.004368458429039494,
+     0.0003868172290100452,
+     -1.2046284721499496e-06,
+     0.0029907702399945167,
+     -0.12222636312325144,
+     0.11289392237826923,
+     0.00022540120103808979,
+     -0.010121238166551076,
+     0.0231603526155909,
+     5.501804961393412e-05,
+     0.12014253875840888,
+     -0.12524490584821069,
+     -0.000262063901540219,
+     0.012205062531362127,
+     -0.010809369145613623,
+     -1.8355349321724558e-05,
+     0.11238908540281634,
+     -0.25597121008737594,
+     4.707222074175696e-05,
+     0.0020427578455620484,
+     0.0047739625204216265,
+     -2.945121550454828e-05,
+     -0.12524490584821069,
+     0.2687078910471926,
+     3.4709305532824744e-05,
+     0.010813062599881622,
+     -0.01751064348018059,
+     -5.233031043771176e-05,
+     0.0005458605688552559,
+     -0.0005221839272566218,
+     -0.01682770535041084,
+     -0.0001089134784023488,
+     0.0001182821643690809,
+     0.004368458429039494,
+     -0.000262063901540219,
+     3.4709305532824744e-05,
+     0.008036727419714722,
+     -0.00017488318907589846,
+     0.0003691924572863776,
+     0.004422519501800333,
+     -0.14291351036570407,
+     -0.15725419333865986,
+     0.002615708370048367,
+     -0.008681022518202446,
+     -0.021646278416502473,
+     0.0003868172290100452,
+     0.012205062531362127,
+     0.010813062599881622,
+     -0.00017488318907589846,
+     0.1393894703525497,
+     0.1680874091552127,
+     -0.0028276424100971715,
+     -0.155874421355502,
+     -0.30603554123795673,
+     0.004508701363426973,
+     -0.001403618654085565,
+     0.005132848361773929,
+     -1.2046284721499496e-06,
+     -0.010809369145613623,
+     -0.01751064348018059,
+     0.0003691924572863776,
+     0.1680874091552127,
+     0.3184133363564168,
+     -0.004876689192071713,
+     0.002932949775688283,
+     0.0050840514159855715,
+     -0.004532612039341173,
+     -8.695201660943188e-05,
+     -0.00015503191354965427,
+     0.0029907702399945167,
+     -1.8355349321724558e-05,
+     -5.233031043771176e-05,
+     0.004422519501800333,
+     -0.0028276424100971715,
+     -0.004876689192071713,
+     -0.0028806777025056525
+    ],
+    "symmetrized_by_program": true,
+    "antisymmetry_before_symmetrization": 1.349464377048415e-12,
+    "converged": true,
+    "max_cg_residual": 7.69339134563184e-11,
+    "warnings": []
+   },
+   "cli_check": {
+    "exit": 0,
+    "scf_last_cycle": {
+     "cycle": 2,
+     "energy_delta": 8.8818e-16,
+     "density_rms": 2.1552e-12,
+     "residual_rms": 5.6154e-12
+    },
+    "energy": -39.820617380688,
+    "energy_difference": 2.0605739337042905e-13,
+    "gradient_max_difference": 3.8931358137261896e-13
+   },
+   "fd_gradient": {
+    "step_bohr": 0.001,
+    "half_step_bohr": 0.0005,
+    "directions": "2 random unit vectors",
+    "note": "abs_error: central difference at step_bohr (O(h^2) truncation included); abs_error_richardson: (4 D(h/2) - D(h)) / 3",
+    "results": [
+     {
+      "analytic": 0.003115303482272391,
+      "central_difference": 0.003115283266907909,
+      "abs_error": 2.0215364482205345e-08,
+      "central_difference_half_step": 0.003115298440548031,
+      "richardson": 0.0031153034984280716,
+      "abs_error_richardson": 1.615568052601435e-11
+     },
+     {
+      "analytic": 0.020002320302348296,
+      "central_difference": 0.020002305571864554,
+      "abs_error": 1.4730483742508849e-08,
+      "central_difference_half_step": 0.020002316610145954,
+      "richardson": 0.020002320289573088,
+      "abs_error_richardson": 1.2775207974824454e-11
+     }
+    ]
+   },
+   "fd_hessian": {
+    "step_bohr": 0.001,
+    "directions": "the 2 of fd_gradient",
+    "results": [
+     {
+      "max_abs_error": 2.3441466451279425e-07,
+      "max_abs_error_richardson": 2.327771210161589e-09,
+      "max_abs_H_d": 0.41937589983279094
+     },
+     {
+      "max_abs_error": 3.60513936037421e-07,
+      "max_abs_error_richardson": 2.337505402997056e-09,
+      "max_abs_H_d": 0.5290359937573014
+     }
+    ],
+    "max_asymmetry_of_stored_matrix": 0.0
+   }
+  },
+  {
+   "name": "OH",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 2,
+   "unpaired_electrons": 1,
+   "forced_unrestricted": false,
+   "symbols": [
+    "O",
+    "H"
+   ],
+   "numbers": [
+    8,
+    1
+   ],
+   "positions_bohr": [
+    -0.025553304978618886,
+    -0.0169866556744569,
+    0.02789472354377028,
+    0.0182404473989072,
+    0.01343653998640828,
+    1.830970483269989
+   ],
+   "api_call": "gxtb_native.single_point(numbers, positions, charge=Q, uhf=M-1, gradient=True, orbitals=True, unrestricted=<forced>, etemp=0, scf_*=...); Hessian: gxtb_native.hessian_report(numbers, positions, charge=Q, uhf=M-1, method='analytic', ...)",
+   "cli_command": "gxtb-rs energy INPUT.xyz --bohr --charge 0 --multiplicity 2 --scf-energy-tol 1e-12 --scf-density-tol 1e-10 --scf-residual-tol 1e-09 --scf-max-cycles 1000 --scf-verbose",
+   "cli_command_hessian": "gxtb-rs hessian INPUT.xyz --bohr --charge Q --multiplicity M --hessian-save H.txt",
+   "eeq_bc_charges": [
+    -0.3098528970101107,
+    0.30985289701011065
+   ],
+   "eeq_bc_charges_are_the_eeq_solution": true,
+   "energy": -75.73808049554492,
+   "free_energy": -75.73808049554492,
+   "energy_breakdown": {
+    "increment": -69.4274172207,
+    "repulsion": 0.16907606729868033,
+    "eht_h0": -3.347685382977824,
+    "acp": -1.9724047367519404,
+    "first_order_charge": 0.030320887098613136,
+    "second_order_charge": 0.02620723442055227,
+    "aes_multipole": 0.002317514197551089,
+    "spin": -0.02812703347166417,
+    "third_order_charge": -3.857878035665039e-05,
+    "fourth_order_charge": 2.3990870477151415e-05,
+    "fock_mfx": -1.1903421687867506,
+    "onsite_ofx": 0.0,
+    "onsite_vsh": 0.0,
+    "d4srev": -1.1067962247180307e-05,
+    "dispersion": 0.0,
+    "external_field": 0.0,
+    "magnetic_orbital": 0.0,
+    "spin_zeeman": 0.0,
+    "solvation": 0.0
+   },
+   "gradient": [
+    0.00031730753841712096,
+    0.00022043119855802993,
+    0.013064181529050783,
+    -0.00031730753841712096,
+    -0.00022043119855803036,
+    -0.013064181529050783
+   ],
+   "mulliken_atomic_charges": [
+    -0.3345360994444655,
+    0.33453609939462614
+   ],
+   "dipole": [
+    0.018330651994351292,
+    0.012734168276018688,
+    0.7547093472080726
+   ],
+   "warnings": [],
+   "converged": true,
+   "s_squared": 0.7586858149878437,
+   "alpha_electrons": 4.0,
+   "beta_electrons": 2.9999999999999996,
+   "mulliken_shell_spin_populations": [
+    0.008618742511361521,
+    1.101072680035174,
+    -0.10969142254653552
+   ],
+   "mulliken_shell_charges": [
+    -0.24114633058093826,
+    -0.09338976890250805,
+    0.33453609943360707
+   ],
+   "shell_atoms": [
+    0,
+    0,
+    1
+   ],
+   "mulliken_charge_route_difference": 3.898092959531141e-11,
+   "hessian": {
+    "api": "gxtb_native.hessian_report(numbers, positions, charge=Q, uhf=M-1, method='analytic', ...)",
+    "matrix": [
+     -0.006929556006035578,
+     0.00021948245435033037,
+     0.013007952803163133,
+     0.006929556006035564,
+     -0.00021948245435033146,
+     -0.013007952803163136,
+     0.00021948245435033037,
+     -0.007093025001774292,
+     0.009036528540980953,
+     -0.00021948245435033037,
+     0.007093025001774292,
+     -0.009036528540980955,
+     0.013007952803163133,
+     0.009036528540980953,
+     0.5283177528450134,
+     -0.013007952803163109,
+     -0.009036528540980932,
+     -0.5283177528450135,
+     0.006929556006035564,
+     -0.00021948245435033037,
+     -0.013007952803163109,
+     -0.006929556006035578,
+     0.00021948245435033146,
+     0.013007952803163109,
+     -0.00021948245435033146,
+     0.007093025001774292,
+     -0.009036528540980932,
+     0.00021948245435033146,
+     -0.007093025001774292,
+     0.009036528540980932,
+     -0.013007952803163136,
+     -0.009036528540980955,
+     -0.5283177528450135,
+     0.013007952803163109,
+     0.009036528540980932,
+     0.5283177528450135
+    ],
+    "symmetrized_by_program": true,
+    "antisymmetry_before_symmetrization": 1.734723475976807e-18,
+    "converged": true,
+    "max_cg_residual": 6.383577188125978e-16,
+    "warnings": []
+   },
+   "cli_check": {
+    "exit": 0,
+    "scf_last_cycle": {
+     "cycle": 2,
+     "energy_delta": 1.7764e-15,
+     "density_rms": 2.0457e-12,
+     "residual_rms": 4.5439e-12
+    },
+    "energy": -75.738080495545,
+    "energy_difference": -8.526512829121202e-14,
+    "gradient_max_difference": 5.078402975922103e-14
+   },
+   "fd_gradient": {
+    "step_bohr": 0.001,
+    "half_step_bohr": 0.0005,
+    "directions": "2 random unit vectors",
+    "note": "abs_error: central difference at step_bohr (O(h^2) truncation included); abs_error_richardson: (4 D(h/2) - D(h)) / 3",
+    "results": [
+     {
+      "analytic": 0.009512019034042972,
+      "central_difference": 0.009512043313009144,
+      "abs_error": 2.4278966172588956e-08,
+      "central_difference_half_step": 0.009512025130220536,
+      "richardson": 0.009512019069291,
+      "abs_error_richardson": 3.524802845433772e-11
+     },
+     {
+      "analytic": -0.003003421402616484,
+      "central_difference": -0.0030033877607138493,
+      "abs_error": 3.3641902634756055e-08,
+      "central_difference_half_step": -0.003003413013402678,
+      "richardson": -0.0030034214309656213,
+      "abs_error_richardson": 2.8349137273786518e-11
+     }
+    ]
+   },
+   "fd_hessian": {
+    "step_bohr": 0.001,
+    "directions": "the 2 of fd_gradient",
+    "results": [
+     {
+      "max_abs_error": 2.4942913653741225e-07,
+      "max_abs_error_richardson": 2.620453853907634e-11,
+      "max_abs_H_d": 0.38483658100971535
+     },
+     {
+      "max_abs_error": 1.5008388801196482e-07,
+      "max_abs_error_richardson": 9.305625714439714e-12,
+      "max_abs_H_d": 0.12131580060470262
+     }
+    ],
+    "max_asymmetry_of_stored_matrix": 0.0
+   }
+  },
+  {
+   "name": "NO",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 2,
+   "unpaired_electrons": 1,
+   "forced_unrestricted": false,
+   "symbols": [
+    "N",
+    "O"
+   ],
+   "numbers": [
+    7,
+    8
+   ],
+   "positions_bohr": [
+    0.0014803621663938423,
+    0.0010475287015230654,
+    0.0165144926831906,
+    -0.006541262511407432,
+    0.01775339728153013,
+    2.183347688770797
+   ],
+   "api_call": "gxtb_native.single_point(numbers, positions, charge=Q, uhf=M-1, gradient=True, orbitals=True, unrestricted=<forced>, etemp=0, scf_*=...)",
+   "cli_command": "gxtb-rs energy INPUT.xyz --bohr --charge 0 --multiplicity 2 --scf-energy-tol 1e-12 --scf-density-tol 1e-10 --scf-residual-tol 1e-09 --scf-max-cycles 1000 --scf-verbose",
+   "eeq_bc_charges": [
+    0.01844074546917649,
+    -0.01844074546917649
+   ],
+   "eeq_bc_charges_are_the_eeq_solution": true,
+   "energy": -129.89811794303796,
+   "free_energy": -129.89811794303796,
+   "energy_breakdown": {
+    "increment": -119.7166573472,
+    "repulsion": 0.32952986404299894,
+    "eht_h0": -5.230799830387599,
+    "acp": -3.2209434218728616,
+    "first_order_charge": -0.052060148266190584,
+    "second_order_charge": 0.0046380980756295315,
+    "aes_multipole": 0.000582872565762902,
+    "spin": -0.00893493105856366,
+    "third_order_charge": -0.0011283535018185129,
+    "fourth_order_charge": 0.0001681281649647788,
+    "fock_mfx": -2.0024610596952,
+    "onsite_ofx": 0.0,
+    "onsite_vsh": 0.0,
+    "d4srev": -5.181390508788289e-05,
+    "dispersion": 0.0,
+    "external_field": 0.0,
+    "magnetic_orbital": 0.0,
+    "spin_zeeman": 0.0,
+    "solvation": 0.0
+   },
+   "gradient": [
+    1.810604246187033e-05,
+    -3.7707718576648376e-05,
+    -0.004890876279074918,
+    -1.810604246187033e-05,
+    3.7707718576648376e-05,
+    0.004890876279074918
+   ],
+   "mulliken_atomic_charges": [
+    0.11803831959318623,
+    -0.11803831969339851
+   ],
+   "dipole": [
+    -0.00023128900529309298,
+    0.0004816834342548722,
+    0.06247670694582924
+   ],
+   "warnings": [],
+   "converged": true,
+   "s_squared": 0.7503168534529845,
+   "alpha_electrons": 5.999999999999999,
+   "beta_electrons": 5.000000000000002,
+   "mulliken_shell_spin_populations": [
+    -0.0037686079487658786,
+    0.6836215270135559,
+    -0.005525019617057869,
+    0.3256721005522647
+   ],
+   "mulliken_shell_charges": [
+    -0.4015239676460065,
+    0.5195622872314827,
+    -0.216213679104577,
+    0.09817535941888966
+   ],
+   "shell_atoms": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "mulliken_charge_route_difference": 7.711165039836487e-12,
+   "cli_check": {
+    "exit": 0,
+    "scf_last_cycle": {
+     "cycle": 2,
+     "energy_delta": 0.0,
+     "density_rms": 2.0446e-12,
+     "residual_rms": 5.0573e-12
+    },
+    "energy": -129.898117943038,
+    "energy_difference": -2.842170943040401e-14,
+    "gradient_max_difference": 2.5081499377410665e-14
+   },
+   "fd_gradient": {
+    "step_bohr": 0.001,
+    "half_step_bohr": 0.0005,
+    "directions": "2 random unit vectors",
+    "note": "abs_error: central difference at step_bohr (O(h^2) truncation included); abs_error_richardson: (4 D(h/2) - D(h)) / 3",
+    "results": [
+     {
+      "analytic": -0.003357845617768219,
+      "central_difference": -0.0033576654629996483,
+      "abs_error": 1.8015476857058746e-07,
+      "central_difference_half_step": -0.0033578006366496993,
+      "richardson": -0.0033578456945330495,
+      "abs_error_richardson": 7.676483060325978e-11
+     },
+     {
+      "analytic": 0.0023513983468879235,
+      "central_difference": 0.0023514566720450603,
+      "abs_error": 5.8325157136721734e-08,
+      "central_difference_half_step": 0.0023514129452451016,
+      "richardson": 0.0023513983696451155,
+      "abs_error_richardson": 2.275719196420667e-11
+     }
+    ]
+   }
+  },
+  {
+   "name": "H2O+",
+   "reference_kind": "U",
+   "charge": 1,
+   "multiplicity": 2,
+   "unpaired_electrons": 1,
+   "forced_unrestricted": false,
+   "symbols": [
+    "O",
+    "H",
+    "H"
+   ],
+   "numbers": [
+    8,
+    1,
+    1
+   ],
+   "positions_bohr": [
+    0.010657020684006074,
+    -0.022529334753732533,
+    0.03340402377282851,
+    0.017147867441289582,
+    -0.029758484627331175,
+    1.8775095597062916,
+    1.8011923495344966,
+    0.02297046777540008,
+    -0.5879310038202471
+   ],
+   "api_call": "gxtb_native.single_point(numbers, positions, charge=Q, uhf=M-1, gradient=True, orbitals=True, unrestricted=<forced>, etemp=0, scf_*=...)",
+   "cli_command": "gxtb-rs energy INPUT.xyz --bohr --charge 1 --multiplicity 2 --scf-energy-tol 1e-12 --scf-density-tol 1e-10 --scf-residual-tol 1e-09 --scf-max-cycles 1000 --scf-verbose",
+   "eeq_bc_charges": [
+    0.1760793830556707,
+    0.4207040240381046,
+    0.4032165929062248
+   ],
+   "eeq_bc_charges_are_the_eeq_solution": true,
+   "energy": -75.96482756998586,
+   "free_energy": -75.96482756998586,
+   "energy_breakdown": {
+    "increment": -69.4274172207,
+    "repulsion": 0.2995830469505023,
+    "eht_h0": -3.421643749967956,
+    "acp": -2.1568952453457357,
+    "first_order_charge": -0.3176533482660697,
+    "second_order_charge": 0.1975342533561595,
+    "aes_multipole": -0.007944774571209613,
+    "spin": -0.03267018333823131,
+    "third_order_charge": 0.005149066424059422,
+    "fourth_order_charge": 0.00012539000686609986,
+    "fock_mfx": -1.1029699053265176,
+    "onsite_ofx": 0.0,
+    "onsite_vsh": 0.0,
+    "d4srev": -2.5126383469918806e-05,
+    "dispersion": 2.2717574997507432e-07,
+    "external_field": 0.0,
+    "magnetic_orbital": 0.0,
+    "spin_zeeman": 0.0,
+    "solvation": 0.0
+   },
+   "gradient": [
+    -0.007654917135762329,
+    -0.00024773588539839936,
+    0.01594441146308767,
+    0.0041775767390440505,
+    0.00017688005268837832,
+    -0.01910957454270823,
+    0.003477340396718487,
+    7.085583271002581e-05,
+    0.0031651630796209196
+   ],
+   "mulliken_atomic_charges": [
+    0.11337941606978785,
+    0.4395336227857596,
+    0.44708696109461044
+   ],
+   "dipole": [
+    0.9827886620539944,
+    -0.0018128598433645709,
+    0.691556420646744
+   ],
+   "warnings": [],
+   "converged": true,
+   "s_squared": 0.7676811314104235,
+   "alpha_electrons": 4.000000000000002,
+   "beta_electrons": 2.9999999999999982,
+   "mulliken_shell_spin_populations": [
+    0.01982590465778966,
+    1.1828397563755857,
+    -0.10039402085128049,
+    -0.10227164018209117
+   ],
+   "mulliken_shell_charges": [
+    -0.15278297096273463,
+    0.2661623870930443,
+    0.43953362274942187,
+    0.4470869610704282
+   ],
+   "shell_atoms": [
+    0,
+    0,
+    1,
+    2
+   ],
+   "mulliken_charge_route_difference": 6.052180978599608e-11,
+   "cli_check": {
+    "exit": 0,
+    "scf_last_cycle": {
+     "cycle": 2,
+     "energy_delta": 2.6645e-15,
+     "density_rms": 1.741e-12,
+     "residual_rms": 4.8583e-12
+    },
+    "energy": -75.964827569986,
+    "energy_difference": -1.4210854715202004e-13,
+    "gradient_max_difference": 2.917700803184431e-13
+   },
+   "fd_gradient": {
+    "step_bohr": 0.001,
+    "half_step_bohr": 0.0005,
+    "directions": "2 random unit vectors",
+    "note": "abs_error: central difference at step_bohr (O(h^2) truncation included); abs_error_richardson: (4 D(h/2) - D(h)) / 3",
+    "results": [
+     {
+      "analytic": 0.003566956526186462,
+      "central_difference": 0.0035671792701919003,
+      "abs_error": 2.2274400543823014e-07,
+      "central_difference_half_step": 0.0035670121860675863,
+      "richardson": 0.0035669564913594818,
+      "abs_error_richardson": 3.482698027537645e-11
+     },
+     {
+      "analytic": 0.0007050041588730385,
+      "central_difference": 0.0007050050356838256,
+      "abs_error": 8.768107870619699e-10,
+      "central_difference_half_step": 0.0007050043819845087,
+      "richardson": 0.0007050041640847363,
+      "abs_error_richardson": 5.211697826773554e-12
+     }
+    ]
+   }
+  },
+  {
+   "name": "O2-",
+   "reference_kind": "U",
+   "charge": -1,
+   "multiplicity": 2,
+   "unpaired_electrons": 1,
+   "forced_unrestricted": false,
+   "symbols": [
+    "O",
+    "O"
+   ],
+   "numbers": [
+    8,
+    8
+   ],
+   "positions_bohr": [
+    0.010579191209152699,
+    0.03672606348576379,
+    -0.02504618651267897,
+    -0.010665437317971638,
+    0.008761818913768883,
+    2.487092276106696
+   ],
+   "api_call": "gxtb_native.single_point(numbers, positions, charge=Q, uhf=M-1, gradient=True, orbitals=True, unrestricted=<forced>, etemp=0, scf_*=...)",
+   "cli_command": "gxtb-rs energy INPUT.xyz --bohr --charge -1 --multiplicity 2 --scf-energy-tol 1e-12 --scf-density-tol 1e-10 --scf-residual-tol 1e-09 --scf-max-cycles 1000 --scf-verbose",
+   "eeq_bc_charges": [
+    -0.5,
+    -0.5000000000000001
+   ],
+   "eeq_bc_charges_are_the_eeq_solution": true,
+   "energy": -150.3544636702066,
+   "free_energy": -150.3544636702066,
+   "energy_breakdown": {
+    "increment": -138.8548344414,
+    "repulsion": 0.1362471208209864,
+    "eht_h0": -6.226217392293265,
+    "acp": -3.639300358548535,
+    "first_order_charge": 0.3977907068303288,
+    "second_order_charge": 0.2187893321573146,
+    "aes_multipole": -0.0136918213948526,
+    "spin": -0.011675940005994707,
+    "third_order_charge": -0.003204696748603512,
+    "fourth_order_charge": 2.638844081623212e-05,
+    "fock_mfx": -2.3583012817602036,
+    "onsite_ofx": 0.0,
+    "onsite_vsh": 0.0,
+    "d4srev": -9.128630462934827e-05,
+    "dispersion": 0.0,
+    "external_field": 0.0,
+    "magnetic_orbital": 0.0,
+    "spin_zeeman": 0.0,
+    "solvation": 0.0
+   },
+   "gradient": [
+    -0.0004473642463505435,
+    -0.0005888642948848541,
+    0.05290000381145918,
+    0.0004473642463505435,
+    0.0005888642948848541,
+    -0.05290000381145918
+   ],
+   "mulliken_atomic_charges": [
+    -0.5000000000498379,
+    -0.5000000000498397
+   ],
+   "dipole": [
+    4.3123054413860516e-05,
+    -0.022743941202033567,
+    -1.2310230449197195
+   ],
+   "warnings": [],
+   "converged": true,
+   "s_squared": 0.7501128116682976,
+   "alpha_electrons": 7.0,
+   "beta_electrons": 5.999999999999999,
+   "mulliken_shell_spin_populations": [
+    -0.004251976376813071,
+    0.5042519763768123,
+    -0.0042519763768134045,
+    0.504251976376815
+   ],
+   "mulliken_shell_charges": [
+    -0.23288094968654005,
+    -0.2671190503632994,
+    -0.2328809496865396,
+    -0.2671190503633003
+   ],
+   "shell_atoms": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "mulliken_charge_route_difference": 1.5543122344752192e-15,
+   "cli_check": {
+    "exit": 0,
+    "scf_last_cycle": {
+     "cycle": 2,
+     "energy_delta": 7.1054e-15,
+     "density_rms": 1.2278e-12,
+     "residual_rms": 2.2944e-12
+    },
+    "energy": -150.354463670207,
+    "energy_difference": -3.979039320256561e-13,
+    "gradient_max_difference": 4.591813040910608e-13
+   },
+   "fd_gradient": {
+    "step_bohr": 0.001,
+    "half_step_bohr": 0.0005,
+    "directions": "2 random unit vectors",
+    "note": "abs_error: central difference at step_bohr (O(h^2) truncation included); abs_error_richardson: (4 D(h/2) - D(h)) / 3",
+    "results": [
+     {
+      "analytic": -0.004487442309067118,
+      "central_difference": -0.0044874315108245355,
+      "abs_error": 1.0798242582217565e-08,
+      "central_difference_half_step": -0.004487439639433433,
+      "richardson": -0.004487442348969732,
+      "abs_error_richardson": 3.9902614198950026e-11
+     },
+     {
+      "analytic": -0.046988036857674435,
+      "central_difference": -0.04698818348458644,
+      "abs_error": 1.4662691200789668e-07,
+      "central_difference_half_step": -0.046988073421516674,
+      "richardson": -0.04698803673382675,
+      "abs_error_richardson": 1.238476821097123e-10
+     }
+    ]
+   }
+  },
+  {
+   "name": "N_quartet",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 4,
+   "unpaired_electrons": 3,
+   "forced_unrestricted": false,
+   "symbols": [
+    "N"
+   ],
+   "numbers": [
+    7
+   ],
+   "positions_bohr": [
+    0.0022964804011286174,
+    0.03502896133716914,
+    -0.018152484247219314
+   ],
+   "api_call": "gxtb_native.single_point(numbers, positions, charge=Q, uhf=M-1, gradient=True, orbitals=True, unrestricted=<forced>, etemp=0, scf_*=...)",
+   "cli_command": "gxtb-rs energy INPUT.xyz --bohr --charge 0 --multiplicity 4 --scf-energy-tol 1e-12 --scf-density-tol 1e-10 --scf-residual-tol 1e-09 --scf-max-cycles 1000 --scf-verbose",
+   "eeq_bc_charges": [
+    0.0
+   ],
+   "eeq_bc_charges_are_the_eeq_solution": true,
+   "energy": -54.59462101269979,
+   "free_energy": -54.59462101269979,
+   "energy_breakdown": {
+    "increment": -50.2892401265,
+    "repulsion": 0.0,
+    "eht_h0": -2.0180647921193517,
+    "acp": -1.179918137376249,
+    "first_order_charge": -0.0546550078300036,
+    "second_order_charge": 0.0018202793271715392,
+    "aes_multipole": 0.0,
+    "spin": -0.1260728055105525,
+    "third_order_charge": -0.0007353413402819711,
+    "fourth_order_charge": 0.000493328557769821,
+    "fock_mfx": -0.9282484099082923,
+    "onsite_ofx": 0.0,
+    "onsite_vsh": 0.0,
+    "d4srev": 0.0,
+    "dispersion": 0.0,
+    "external_field": 0.0,
+    "magnetic_orbital": 0.0,
+    "spin_zeeman": 0.0,
+    "solvation": 0.0
+   },
+   "gradient": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "mulliken_atomic_charges": [
+    -5.03694863596138e-11
+   ],
+   "dipole": [
+    -1.1567242573386154e-13,
+    -1.7643845212610869e-12,
+    9.14330932188801e-13
+   ],
+   "warnings": [],
+   "converged": true,
+   "s_squared": 3.75,
+   "alpha_electrons": 3.999999999999999,
+   "beta_electrons": 0.9999999999999997,
+   "mulliken_shell_spin_populations": [
+    0.0,
+    2.999999999999999
+   ],
+   "mulliken_shell_charges": [
+    -0.6253910106623994,
+    0.6253910106120308
+   ],
+   "shell_atoms": [
+    0,
+    0
+   ],
+   "mulliken_charge_route_difference": 8.881784197001252e-16,
+   "cli_check": {
+    "exit": 0,
+    "scf_last_cycle": {
+     "cycle": 2,
+     "energy_delta": 0.0,
+     "density_rms": 1.626e-16,
+     "residual_rms": 1.966e-17
+    },
+    "energy": -54.5946210127,
+    "energy_difference": -2.1316282072803006e-13,
+    "gradient_max_difference": 0.0
+   },
+   "fd_gradient": {
+    "step_bohr": 0.001,
+    "half_step_bohr": 0.0005,
+    "directions": "2 random unit vectors",
+    "note": "abs_error: central difference at step_bohr (O(h^2) truncation included); abs_error_richardson: (4 D(h/2) - D(h)) / 3",
+    "results": [
+     {
+      "analytic": 0.0,
+      "central_difference": 0.0,
+      "abs_error": 0.0,
+      "central_difference_half_step": 0.0,
+      "richardson": 0.0,
+      "abs_error_richardson": 0.0
+     },
+     {
+      "analytic": 0.0,
+      "central_difference": 3.552713678800501e-12,
+      "abs_error": 3.552713678800501e-12,
+      "central_difference_half_step": -7.105427357601002e-12,
+      "richardson": -1.0658141036401503e-11,
+      "abs_error_richardson": 1.0658141036401503e-11
+     }
+    ]
+   }
+  },
+  {
+   "name": "MnCl2_sextet",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 6,
+   "unpaired_electrons": 5,
+   "forced_unrestricted": false,
+   "symbols": [
+    "Mn",
+    "Cl",
+    "Cl"
+   ],
+   "numbers": [
+    25,
+    17,
+    17
+   ],
+   "positions_bohr": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    4.910188773168768,
+    0.0,
+    0.0,
+    -4.910188773168768
+   ],
+   "note": "geometry of the gxtb-rs oracle case distorted/A025_MnCl2 (official g-xTB: uhf 5, see gxtb_official.json), not displaced; the default, soscf and gdm mixers reach the same state here and at the finite-difference points (unlike CuCl2 and FeCl2, see the report)",
+   "api_call": "gxtb_native.single_point(numbers, positions, charge=Q, uhf=M-1, gradient=True, orbitals=True, unrestricted=<forced>, etemp=0, scf_*=...)",
+   "cli_command": "gxtb-rs energy INPUT.xyz --bohr --charge 0 --multiplicity 6 --scf-energy-tol 1e-12 --scf-density-tol 1e-10 --scf-residual-tol 1e-09 --scf-max-cycles 1000 --scf-verbose",
+   "eeq_bc_charges": [
+    0.5026722166192019,
+    -0.2513361083096009,
+    -0.2513361083096009
+   ],
+   "eeq_bc_charges_are_the_eeq_solution": true,
+   "energy": -2071.3880936802116,
+   "free_energy": -2071.3880936802116,
+   "energy_breakdown": {
+    "increment": -2057.9050795071,
+    "repulsion": 0.02558011858787163,
+    "eht_h0": -6.127313538463556,
+    "acp": -4.446796116337676,
+    "first_order_charge": 0.09902715836883777,
+    "second_order_charge": 0.15743230536343183,
+    "aes_multipole": -0.0076373089936838025,
+    "spin": -0.20310095045727192,
+    "third_order_charge": 0.001167267752967702,
+    "fourth_order_charge": 0.001415205556216304,
+    "fock_mfx": -2.982377071289598,
+    "onsite_ofx": 0.0,
+    "onsite_vsh": 0.0,
+    "d4srev": -0.0004046017187211908,
+    "dispersion": -6.641480640515022e-06,
+    "external_field": 0.0,
+    "magnetic_orbital": 0.0,
+    "spin_zeeman": 0.0,
+    "solvation": 0.0
+   },
+   "gradient": [
+    -2.866472117778281e-17,
+    -7.930194736330024e-17,
+    -3.0584435349236e-16,
+    2.6325279888009134e-17,
+    4.258659094698032e-17,
+    0.052264325208436005,
+    2.339441289773677e-18,
+    3.671535641631987e-17,
+    -0.0522643252084357
+   ],
+   "mulliken_atomic_charges": [
+    1.241608422007359,
+    -0.6208042110802527,
+    -0.6208042110802505
+   ],
+   "dipole": [
+    -6.14069083445045e-16,
+    6.053090190531965e-16,
+    -1.3211653993039363e-14
+   ],
+   "warnings": [],
+   "converged": true,
+   "s_squared": 8.76326834132446,
+   "alpha_electrons": 13.000000000000012,
+   "beta_electrons": 8.000000000000009,
+   "mulliken_shell_spin_populations": [
+    0.14517242135938227,
+    0.005223582182675823,
+    4.841076234471954,
+    -0.001753783949029808,
+    0.00758164098492653,
+    -0.0015639760428998997,
+    -0.00175378394903003,
+    0.0075816409849251976,
+    -0.0015639760428998927
+   ],
+   "mulliken_shell_charges": [
+    0.12347037737180305,
+    0.2630505739372677,
+    0.8550874707226024,
+    -0.09845280002969248,
+    -0.5698481665068948,
+    0.047496755444176086,
+    -0.0984528000296927,
+    -0.5698481665068966,
+    0.0474967554441761
+   ],
+   "shell_atoms": [
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    2,
+    2,
+    2
+   ],
+   "mulliken_charge_route_difference": 2.4314106283895853e-11,
+   "cli_check": {
+    "exit": 0,
+    "scf_last_cycle": {
+     "cycle": 2,
+     "energy_delta": 1.7764e-15,
+     "density_rms": 9.5655e-13,
+     "residual_rms": 1.2657e-12
+    },
+    "energy": -2071.388093680212,
+    "energy_difference": -4.547473508864641e-13,
+    "gradient_max_difference": 4.360053984520107e-13
+   },
+   "fd_gradient": {
+    "step_bohr": 0.001,
+    "half_step_bohr": 0.0005,
+    "directions": "2 random unit vectors",
+    "note": "abs_error: central difference at step_bohr (O(h^2) truncation included); abs_error_richardson: (4 D(h/2) - D(h)) / 3",
+    "results": [
+     {
+      "analytic": -0.016973106700645633,
+      "central_difference": -0.016973106539808214,
+      "abs_error": 1.608374197714646e-10,
+      "central_difference_half_step": -0.016973106085060863,
+      "richardson": -0.01697310593347841,
+      "abs_error_richardson": 7.671672221098991e-10
+     },
+     {
+      "analytic": 0.004165962575954224,
+      "central_difference": 0.004165962764091091,
+      "abs_error": 1.8813686719632017e-10,
+      "central_difference_half_step": 0.004165964583080495,
+      "richardson": 0.004165965189410296,
+      "abs_error_richardson": 2.6134560722132494e-09
+     }
+    ]
+   }
+  },
+  {
+   "name": "H2_stretched_bs",
+   "reference_kind": "U",
+   "charge": 0,
+   "multiplicity": 1,
+   "unpaired_electrons": 0,
+   "forced_unrestricted": true,
+   "symbols": [
+    "H",
+    "H"
+   ],
+   "numbers": [
+    1,
+    1
+   ],
+   "positions_bohr": [
+    0.028627045925893164,
+    0.0016403909360672155,
+    0.016429016579838966,
+    -0.015259918635338916,
+    -0.01789173749581453,
+    4.691294515966321
+   ],
+   "note": "H-H 2.5 Angstrom (displaced), broken-symmetry M_s = 0 UHF (unrestricted=True / --unrestricted)",
+   "api_call": "gxtb_native.single_point(numbers, positions, charge=Q, uhf=M-1, gradient=True, orbitals=True, unrestricted=<forced>, etemp=0, scf_*=...)",
+   "cli_command": "gxtb-rs energy INPUT.xyz --bohr --charge 0 --multiplicity 1 --unrestricted --scf-energy-tol 1e-12 --scf-density-tol 1e-10 --scf-residual-tol 1e-09 --scf-max-cycles 1000 --scf-verbose",
+   "eeq_bc_charges": [
+    0.0,
+    0.0
+   ],
+   "eeq_bc_charges_are_the_eeq_solution": true,
+   "energy": -0.928350850344492,
+   "free_energy": -0.928350850344492,
+   "energy_breakdown": {
+    "increment": 0.0,
+    "repulsion": 4.058897079433249e-06,
+    "eht_h0": -0.4868966227153492,
+    "acp": -0.2554515014570347,
+    "first_order_charge": -4.9658077583281115e-17,
+    "second_order_charge": 3.630864792885106e-32,
+    "aes_multipole": 0.000299017864329372,
+    "spin": 0.0,
+    "third_order_charge": 4.273814239101925e-49,
+    "fourth_order_charge": 6.198706624431996e-65,
+    "fock_mfx": -0.18579926760814727,
+    "onsite_ofx": 0.0,
+    "onsite_vsh": 0.0,
+    "d4srev": -0.000506535325369741,
+    "dispersion": 0.0,
+    "external_field": 0.0,
+    "magnetic_orbital": 0.0,
+    "spin_zeeman": 0.0,
+    "solvation": 0.0
+   },
+   "gradient": [
+    0.0003593785855608041,
+    0.00015994336265949676,
+    -0.03828122012203593,
+    -0.0003593785855608041,
+    -0.00015994336265949676,
+    0.03828122012203593
+   ],
+   "mulliken_atomic_charges": [
+    4.440892098500626e-16,
+    -2.220446049250313e-16
+   ],
+   "dipole": [
+    1.6479873021779667e-17,
+    4.662069341687669e-18,
+    -1.0547118733938987e-15
+   ],
+   "warnings": [],
+   "converged": true,
+   "s_squared": 1.1102230246251565e-16,
+   "alpha_electrons": 0.9999999999999999,
+   "beta_electrons": 0.9999999999999999,
+   "mulliken_shell_spin_populations": [
+    0.0,
+    0.0
+   ],
+   "mulliken_shell_charges": [
+    6.661338147750939e-16,
+    -4.440892098500626e-16
+   ],
+   "shell_atoms": [
+    0,
+    1
+   ],
+   "mulliken_charge_route_difference": 2.220446049250313e-16,
+   "cli_check": {
+    "exit": 0,
+    "scf_last_cycle": {
+     "cycle": 2,
+     "energy_delta": 0.0,
+     "density_rms": 0.0,
+     "residual_rms": 1.3878e-17
+    },
+    "energy": -0.928350850344,
+    "energy_difference": 4.920508445138694e-13,
+    "gradient_max_difference": 3.592959263443163e-14
+   },
+   "fd_gradient": {
+    "step_bohr": 0.001,
+    "half_step_bohr": 0.0005,
+    "directions": "2 random unit vectors",
+    "note": "abs_error: central difference at step_bohr (O(h^2) truncation included); abs_error_richardson: (4 D(h/2) - D(h)) / 3",
+    "results": [
+     {
+      "analytic": -0.01784818807034338,
+      "central_difference": -0.01784818637601271,
+      "abs_error": 1.694330672291633e-09,
+      "central_difference_half_step": -0.017848187646829494,
+      "richardson": -0.01784818807043509,
+      "abs_error_richardson": 9.170789128098988e-14
+     },
+     {
+      "analytic": -0.0024493931209665005,
+      "central_difference": -0.002449393067538441,
+      "abs_error": 5.342805928579275e-11,
+      "central_difference_half_step": -0.002449393107450959,
+      "richardson": -0.0024493931207551314,
+      "abs_error_richardson": 2.1136911665387004e-13
+     }
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,21 @@
+# mopt-descriptors crate manifest: molecular descriptors written over a scalar trait, so that the
+# same code gives values, gradients and Hessians (with the automatic differentiation of mopt-rs);
+# geometric, steric and electronic descriptors with a registry. It depends on libm only and
+# builds for wasm32-unknown-unknown.
+# Copyright (C) 2023-2026 ss0832
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[package]
+name = "mopt-descriptors"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Molecular descriptors differentiable in the Cartesian coordinates (ring geometry, aromaticity, puckering, contacts, sterics) and electronic descriptors from plain matrices, for mopt-rs (no dependencies but libm; builds for WebAssembly)"
+repository.workspace = true
+
+[dependencies]
+libm.workspace = true
+
+[lints]
+workspace = true

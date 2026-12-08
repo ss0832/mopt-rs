@@ -1,0 +1,31 @@
+{
+  "work_dir": "autots_hcn_idpp",
+  "top_n_candidates": 2,
+  "step1_method": "idpp",
+  "step1_settings": {
+    "othersoft": "gxtb",
+    "partition": 10
+  },
+  "step2_settings": {
+    "othersoft": "gxtb",
+    "NSTEP": 30
+  },
+  "step3_settings": {
+    "othersoft": "gxtb",
+    "opt_method": [
+      "rsirfo_block_bofill"
+    ],
+    "calc_exact_hess": 5
+  },
+  "step4_settings": {
+    "othersoft": "gxtb",
+    "intrinsic_reaction_coordinates": [
+      "0.1",
+      "300",
+      "lqa"
+    ],
+    "step4b_opt_method": [
+      "rsirfo_block_fsb"
+    ]
+  }
+}

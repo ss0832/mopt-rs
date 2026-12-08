@@ -1,0 +1,19 @@
+# mopt-chem crate manifest: the chemistry layer of mopt-rs (SMILES, perception, 3D build, UFF,
+# structure edits, descriptors). It depends on libm only and builds for wasm32-unknown-unknown.
+# Copyright (C) 2023-2026 ss0832
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[package]
+name = "mopt-chem"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "SMILES, perception, 3D structures, UFF and structure edits for mopt-rs (no dependencies but libm; builds for WebAssembly)"
+repository.workspace = true
+
+[dependencies]
+libm.workspace = true
+
+[lints]
+workspace = true

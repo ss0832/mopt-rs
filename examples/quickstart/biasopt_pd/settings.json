@@ -1,0 +1,117 @@
+{
+  "optmain": [
+    "-os",
+    "gxtb_rs",
+    "-tcc",
+    "-ns",
+    "300"
+  ],
+  "structures": {
+    "pi": "pi_complex.xyz",
+    "ts": {
+      "file": "ts.xyz",
+      "saddle_order": 1,
+      "optmain": [
+        "-fc",
+        "5"
+      ]
+    },
+    "allyl": "allyl_complex.xyz"
+  },
+  "bias": [
+    "-kp",
+    "{k}",
+    "{r}",
+    "2,3",
+    "{k}",
+    "{r}",
+    "2,4",
+    "{k}",
+    "{r}",
+    "2,5",
+    "-rp",
+    "{w}",
+    "1.0",
+    "3-5",
+    "6-14",
+    "scale"
+  ],
+  "parameters": {
+    "k": {
+      "value": 2.0,
+      "fixed": true
+    },
+    "r": {
+      "value": 2.4,
+      "lower": 2.25,
+      "upper": 2.75
+    },
+    "w": {
+      "value": 1.0,
+      "lower": 0.2,
+      "upper": 5.0
+    }
+  },
+  "measures": {
+    "r_bicl": {
+      "structure": "allyl",
+      "expression": "dist(2,3)/ang"
+    },
+    "r_pdbr": {
+      "structure": "ts",
+      "expression": "dist(1,9)/ang"
+    },
+    "r_cbr": {
+      "structure": "ts",
+      "expression": "dist(8,9)/ang"
+    }
+  },
+  "objective": "(E_ts - E_allyl)/kcalmol",
+  "optimizer": {
+    "max_evaluations": 24,
+    "tolerance": 0.001,
+    "mu_min": 0.0001
+  },
+  "training": {
+    "BiF3": {
+      "targets": [
+        {
+          "expression": "(E_ts - E_allyl)/kcalmol",
+          "value": 26.149
+        },
+        {
+          "expression": "(E_pi - E_allyl)/kcalmol",
+          "value": 23.227
+        }
+      ]
+    },
+    "BiCl3": {
+      "targets": [
+        {
+          "expression": "(E_ts - E_allyl)/kcalmol",
+          "value": 24.978
+        },
+        {
+          "expression": "(E_pi - E_allyl)/kcalmol",
+          "value": 22.286
+        }
+      ]
+    },
+    "BiBr3": {
+      "targets": [
+        {
+          "expression": "(E_ts - E_allyl)/kcalmol",
+          "value": 26.306
+        },
+        {
+          "expression": "(E_pi - E_allyl)/kcalmol",
+          "value": 23.677
+        }
+      ]
+    }
+  },
+  "match": {
+    "distance": "euclidean",
+    "scaling": "range"
+  }
+}

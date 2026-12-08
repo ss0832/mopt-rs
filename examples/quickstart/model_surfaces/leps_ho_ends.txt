@@ -1,0 +1,8 @@
+2
+minimum 1 of leps_ho
+r_AB 0.7415206601
+x 1.3034191582
+2
+minimum 2 of leps_ho
+r_AB 3.0012758054
+x -1.3043382794

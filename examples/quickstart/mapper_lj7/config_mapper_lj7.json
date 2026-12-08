@@ -1,0 +1,30 @@
+{
+  "mapper_settings": {
+    "method": "afir_ts",
+    "afir_gamma_kJmol": 2.0,
+    "dist_upper_ang": 7.0,
+    "max_iterations": 30,
+    "rng_seed": 42
+  },
+  "top_n_candidates": 2,
+  "step2_settings": {},
+  "step1_settings": {
+    "othersoft": "lj",
+    "NSTEP": 300
+  },
+  "step3_settings": {
+    "tight_convergence_criteria": true,
+    "calc_exact_hess": 1,
+    "NSTEP": 200
+  },
+  "step4_settings": {
+    "tight_convergence_criteria": true,
+    "calc_exact_hess": 1,
+    "NSTEP": 400,
+    "intrinsic_reaction_coordinates": [
+      "0.5",
+      "200",
+      "lqa"
+    ]
+  }
+}

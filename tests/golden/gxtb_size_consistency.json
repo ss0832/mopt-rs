@@ -1,0 +1,1433 @@
+{
+ "description": "Size-consistency probes (energies only): E(AB) - sum E(fragments) at growing separation, with the EEQ-BC charges. Separations are along x between the first atoms of the two fragments; the second fragment is the first one's geometry translated. The CH2 + H2 non-additivity is the g-xTB model's (global EEQ-BC basis-charge equilibration; gxtb-rs 0.5.2 CHANGELOG: -8.707e-5 Eh, the same in the official g-xTB v2.0.1). In the RO probes the closed-shell H2 fragment is R.",
+ "program": "gxtb-rs 0.5.2",
+ "program_note": "gxtb-rs (independent Rust implementation of g-xTB v2.0.1 preliminary), Python wheel gxtb-rs-python (gxtb_rs.gxtb_native, standard embedded parameters); the release CLI of the same version as a cross-check",
+ "generator": "tools/golden/gxtb_reference.py",
+ "units": {
+  "positions": "Bohr",
+  "energy": "Hartree",
+  "gradient": "Hartree/Bohr",
+  "hessian": "Hartree/Bohr^2 (3N x 3N, row-major)",
+  "charges": "e (Mulliken / EEQ-BC, positive = electron deficient)",
+  "magnetization": "electron (per-shell vectors <sigma>; per atom = sum over its shells)",
+  "dipole": "e*Bohr"
+ },
+ "bohr_per_angstrom": 1.8897261246204404,
+ "scf": {
+  "scf_energy_tol": 1e-12,
+  "scf_density_tol": 1e-10,
+  "scf_residual_tol": 1e-09,
+  "scf_max_cycles": 1000,
+  "scf_max_cycles_gks": 8000,
+  "roks_tolerance": 1e-10,
+  "etemp_kelvin": 0.0,
+  "mixer": "gxtb-rs default",
+  "fallback_mixers_energy_only_files": [
+   "soscf",
+   "gdm"
+  ]
+ },
+ "scf_note": "keywords of gxtb_native (scf_energy_tol, scf_density_tol, scf_residual_tol, scf_max_cycles; scf_max_cycles_gks for gks, whose spinor SCF is damped and slow; roks_tolerance is roks(tolerance=), the max |orbital gradient| of the ROKS minimization; etemp=0). Reached residuals: R/U `cli_check.scf_last_cycle` (dE, dP, residual of the last cycle printed by the CLI with --scf-verbose, the same SCF), RO `roks_gradient_max`, G only `converged` (the spinor SCF met all three tolerances). In the charge/multiplicity, size-consistency and official files a calculation whose SCF fails with the default mixer is repeated with the fallback mixers in turn (record keys mixer_used, default_mixer_error); a different mixer can reach a different SCF solution.",
+ "probes": [
+  {
+   "probe": "CH2(triplet) + H2",
+   "dimer_reference_kind": "U",
+   "fragments": [
+    {
+     "name": "CH2_triplet",
+     "reference_kind": "U",
+     "charge": 0,
+     "multiplicity": 3,
+     "symbols": [
+      "C",
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.8808444118347243,
+      0.7800789442433178,
+      0.0,
+      -1.8808444118347243,
+      0.7800789442433178
+     ],
+     "converged": true,
+     "energy": -39.156651655765614,
+     "energy_breakdown": {
+      "increment": -34.8674300187,
+      "repulsion": 0.30392529970270016,
+      "eht_h0": -2.2571261112922105,
+      "acp": -1.5870198649121108,
+      "first_order_charge": -0.04338591160650238,
+      "second_order_charge": 0.007948047566981564,
+      "aes_multipole": 0.005879854602949586,
+      "spin": -0.08378640835320418,
+      "third_order_charge": 0.0001674084678073837,
+      "fourth_order_charge": 2.7511867712161212e-05,
+      "fock_mfx": -0.6357029119570083,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": -0.0001477951842941046,
+      "dispersion": -7.559684454130141e-07,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      -0.2193900248281511,
+      0.10969501241407555,
+      0.10969501241407553
+     ],
+     "mulliken_atomic_charges": [
+      -0.3021048038926839,
+      0.15105240192132763,
+      0.15105240192132807
+     ],
+     "s_squared": 2.039035484185754
+    },
+    {
+     "name": "H2",
+     "reference_kind": "R",
+     "charge": 0,
+     "multiplicity": 1,
+     "symbols": [
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.3983973322191259
+     ],
+     "converged": true,
+     "energy": -1.163058815874265,
+     "energy_breakdown": {
+      "increment": 0.0,
+      "repulsion": 0.106851859409081,
+      "eht_h0": -0.6635462307873564,
+      "acp": -0.4331341332381108,
+      "first_order_charge": 0.0,
+      "second_order_charge": 0.0,
+      "aes_multipole": 0.013130985354507034,
+      "spin": 0.0,
+      "third_order_charge": 0.0,
+      "fourth_order_charge": 0.0,
+      "fock_mfx": -0.18634688035599073,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": -1.4416256394979635e-05,
+      "dispersion": 0.0,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      0.0,
+      0.0
+     ],
+     "mulliken_atomic_charges": [
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "fragment_energy_sum": -40.31971047163988,
+   "dimers": [
+    {
+     "name": "CH2+H2_25bohr",
+     "reference_kind": "U",
+     "charge": 0,
+     "multiplicity": 3,
+     "symbols": [
+      "C",
+      "H",
+      "H",
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.8808444118347243,
+      0.7800789442433178,
+      0.0,
+      -1.8808444118347243,
+      0.7800789442433178,
+      24.999999999999996,
+      0.0,
+      0.0,
+      24.999999999999996,
+      0.0,
+      1.3983973322191259
+     ],
+     "converged": true,
+     "energy": -40.319797585811635,
+     "energy_breakdown": {
+      "increment": -34.8674300187,
+      "repulsion": 0.4107815407820187,
+      "eht_h0": -2.9203008121896223,
+      "acp": -2.020296641824421,
+      "first_order_charge": -0.0432108817297775,
+      "second_order_charge": 0.008058972742209533,
+      "aes_multipole": 0.01866256123201158,
+      "spin": -0.08381279015091761,
+      "third_order_charge": 0.00016828606633725835,
+      "fourth_order_charge": 2.7702502980148623e-05,
+      "fock_mfx": -0.8222831181036062,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": -0.00016163047041383477,
+      "dispersion": -7.559684454130141e-07,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      -0.24809787281884427,
+      0.0930069349319762,
+      0.09300693493197619,
+      0.031042001477445937,
+      0.031042001477445933
+     ],
+     "mulliken_atomic_charges": [
+      -0.3041274902587363,
+      0.15206374510435205,
+      0.15206374510435217,
+      5.935476812335416e-05,
+      -5.935476812335416e-05
+     ],
+     "s_squared": 2.0388123532093503,
+     "separation_bohr": 25,
+     "non_additivity": -8.711417175533143e-05
+    },
+    {
+     "name": "CH2+H2_50bohr",
+     "reference_kind": "U",
+     "charge": 0,
+     "multiplicity": 3,
+     "symbols": [
+      "C",
+      "H",
+      "H",
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.8808444118347243,
+      0.7800789442433178,
+      0.0,
+      -1.8808444118347243,
+      0.7800789442433178,
+      49.99999999999999,
+      0.0,
+      0.0,
+      49.99999999999999,
+      0.0,
+      1.3983973322191259
+     ],
+     "converged": true,
+     "energy": -40.31979754232844,
+     "energy_breakdown": {
+      "increment": -34.8674300187,
+      "repulsion": 0.41078154162277264,
+      "eht_h0": -2.9203008711423855,
+      "acp": -2.0202966556843855,
+      "first_order_charge": -0.04321083274310422,
+      "second_order_charge": 0.008058994214882664,
+      "aes_multipole": 0.018662483874110063,
+      "spin": -0.08381279539250017,
+      "third_order_charge": 0.00016828615251005013,
+      "fourth_order_charge": 2.7702521698304382e-05,
+      "fock_mfx": -0.8222831156489891,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": -0.00016150543461408704,
+      "dispersion": -7.559684454130141e-07,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      -0.24809787281884427,
+      0.0930069349319762,
+      0.09300693493197619,
+      0.031042001477445937,
+      0.031042001477445933
+     ],
+     "mulliken_atomic_charges": [
+      -0.3041278783587187,
+      0.15206393915434369,
+      0.15206393915434369,
+      7.458040671703969e-06,
+      -7.4580406710378355e-06
+     ],
+     "s_squared": 2.0388123502796534,
+     "separation_bohr": 50,
+     "non_additivity": -8.707068855784428e-05
+    },
+    {
+     "name": "CH2+H2_100bohr",
+     "reference_kind": "U",
+     "charge": 0,
+     "multiplicity": 3,
+     "symbols": [
+      "C",
+      "H",
+      "H",
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.8808444118347243,
+      0.7800789442433178,
+      0.0,
+      -1.8808444118347243,
+      0.7800789442433178,
+      99.99999999999999,
+      0.0,
+      0.0,
+      99.99999999999999,
+      0.0,
+      1.3983973322191259
+     ],
+     "converged": true,
+     "energy": -40.319797542953424,
+     "energy_breakdown": {
+      "increment": -34.8674300187,
+      "repulsion": 0.41078154164755415,
+      "eht_h0": -2.92030087294369,
+      "acp": -2.020296656100347,
+      "first_order_charge": -0.04321083122721909,
+      "second_order_charge": 0.008058994837781415,
+      "aes_multipole": 0.018662481412300556,
+      "spin": -0.08381279555389637,
+      "third_order_charge": 0.00016828615466384328,
+      "fourth_order_charge": 2.7702522165132463e-05,
+      "fock_mfx": -0.8222831155678192,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": -0.00016150346646644418,
+      "dispersion": -7.559684454130141e-07,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      -0.24809787281884427,
+      0.0930069349319762,
+      0.09300693493197619,
+      0.031042001477445937,
+      0.031042001477445933
+     ],
+     "mulliken_atomic_charges": [
+      -0.3041278897982631,
+      0.15206394487411667,
+      0.15206394487411667,
+      9.333975605763101e-07,
+      -9.333975601322209e-07
+     ],
+     "s_squared": 2.0388123501841076,
+     "separation_bohr": 100,
+     "non_additivity": -8.707131354412923e-05
+    },
+    {
+     "name": "CH2+H2_200bohr",
+     "reference_kind": "U",
+     "charge": 0,
+     "multiplicity": 3,
+     "symbols": [
+      "C",
+      "H",
+      "H",
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.8808444118347243,
+      0.7800789442433178,
+      0.0,
+      -1.8808444118347243,
+      0.7800789442433178,
+      199.99999999999997,
+      0.0,
+      0.0,
+      199.99999999999997,
+      0.0,
+      1.3983973322191259
+     ],
+     "converged": true,
+     "energy": -40.31979754300404,
+     "energy_breakdown": {
+      "increment": -34.8674300187,
+      "repulsion": 0.4107815416482961,
+      "eht_h0": -2.9203008729986193,
+      "acp": -2.020296656113153,
+      "first_order_charge": -0.043210831180809615,
+      "second_order_charge": 0.008058994856268794,
+      "aes_multipole": 0.018662481334953,
+      "spin": -0.08381279555927296,
+      "third_order_charge": 0.0001682861547227777,
+      "fourth_order_charge": 2.7702522177888907e-05,
+      "fock_mfx": -0.8222831155645617,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": -0.00016150343560735635,
+      "dispersion": -7.559684454130141e-07,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      -0.24809787281884427,
+      0.0930069349319762,
+      0.09300693493197619,
+      0.031042001477445937,
+      0.031042001477445933
+     ],
+     "mulliken_atomic_charges": [
+      -0.30412789014070696,
+      0.15206394504533927,
+      0.15206394504533893,
+      1.1670939903396516e-07,
+      -1.1670939903396516e-07
+     ],
+     "s_squared": 2.038812350180385,
+     "separation_bohr": 200,
+     "non_additivity": -8.707136416319372e-05
+    }
+   ]
+  },
+  {
+   "probe": "CH2(triplet) + H2",
+   "dimer_reference_kind": "RO",
+   "fragments": [
+    {
+     "name": "CH2_triplet",
+     "reference_kind": "RO",
+     "charge": 0,
+     "multiplicity": 3,
+     "symbols": [
+      "C",
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.8808444118347243,
+      0.7800789442433178,
+      0.0,
+      -1.8808444118347243,
+      0.7800789442433178
+     ],
+     "converged": true,
+     "energy": -39.14559360327624,
+     "eeq_bc_charges": [
+      -0.2193900248281511,
+      0.10969501241407555,
+      0.10969501241407553
+     ],
+     "roks_gradient_max": 9.810194323556232e-12
+    },
+    {
+     "name": "H2",
+     "reference_kind": "R",
+     "charge": 0,
+     "multiplicity": 1,
+     "symbols": [
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.3983973322191259
+     ],
+     "converged": true,
+     "energy": -1.163058815874265,
+     "energy_breakdown": {
+      "increment": 0.0,
+      "repulsion": 0.106851859409081,
+      "eht_h0": -0.6635462307873564,
+      "acp": -0.4331341332381108,
+      "first_order_charge": 0.0,
+      "second_order_charge": 0.0,
+      "aes_multipole": 0.013130985354507034,
+      "spin": 0.0,
+      "third_order_charge": 0.0,
+      "fourth_order_charge": 0.0,
+      "fock_mfx": -0.18634688035599073,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": -1.4416256394979635e-05,
+      "dispersion": 0.0,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      0.0,
+      0.0
+     ],
+     "mulliken_atomic_charges": [
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "fragment_energy_sum": -40.308652419150505,
+   "dimers": [
+    {
+     "name": "CH2+H2_25bohr",
+     "reference_kind": "RO",
+     "charge": 0,
+     "multiplicity": 3,
+     "symbols": [
+      "C",
+      "H",
+      "H",
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.8808444118347243,
+      0.7800789442433178,
+      0.0,
+      -1.8808444118347243,
+      0.7800789442433178,
+      24.999999999999996,
+      0.0,
+      0.0,
+      24.999999999999996,
+      0.0,
+      1.3983973322191259
+     ],
+     "converged": true,
+     "energy": -40.30872854093455,
+     "eeq_bc_charges": [
+      -0.24809787281884427,
+      0.0930069349319762,
+      0.09300693493197619,
+      0.031042001477445937,
+      0.031042001477445933
+     ],
+     "roks_gradient_max": 1.3282874800069067e-11,
+     "separation_bohr": 25,
+     "non_additivity": -7.61217840477002e-05
+    },
+    {
+     "name": "CH2+H2_50bohr",
+     "reference_kind": "RO",
+     "charge": 0,
+     "multiplicity": 3,
+     "symbols": [
+      "C",
+      "H",
+      "H",
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.8808444118347243,
+      0.7800789442433178,
+      0.0,
+      -1.8808444118347243,
+      0.7800789442433178,
+      49.99999999999999,
+      0.0,
+      0.0,
+      49.99999999999999,
+      0.0,
+      1.3983973322191259
+     ],
+     "converged": true,
+     "energy": -40.30872849500685,
+     "eeq_bc_charges": [
+      -0.24809787281884427,
+      0.0930069349319762,
+      0.09300693493197619,
+      0.031042001477445937,
+      0.031042001477445933
+     ],
+     "roks_gradient_max": 1.3283735222913151e-11,
+     "separation_bohr": 50,
+     "non_additivity": -7.607585634161751e-05
+    },
+    {
+     "name": "CH2+H2_100bohr",
+     "reference_kind": "RO",
+     "charge": 0,
+     "multiplicity": 3,
+     "symbols": [
+      "C",
+      "H",
+      "H",
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.8808444118347243,
+      0.7800789442433178,
+      0.0,
+      -1.8808444118347243,
+      0.7800789442433178,
+      99.99999999999999,
+      0.0,
+      0.0,
+      99.99999999999999,
+      0.0,
+      1.3983973322191259
+     ],
+     "converged": true,
+     "energy": -40.30872849555552,
+     "eeq_bc_charges": [
+      -0.24809787281884427,
+      0.0930069349319762,
+      0.09300693493197619,
+      0.031042001477445937,
+      0.031042001477445933
+     ],
+     "roks_gradient_max": 7.077671781985373e-16,
+     "separation_bohr": 100,
+     "non_additivity": -7.607640501561264e-05
+    },
+    {
+     "name": "CH2+H2_200bohr",
+     "reference_kind": "RO",
+     "charge": 0,
+     "multiplicity": 3,
+     "symbols": [
+      "C",
+      "H",
+      "H",
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.8808444118347243,
+      0.7800789442433178,
+      0.0,
+      -1.8808444118347243,
+      0.7800789442433178,
+      199.99999999999997,
+      0.0,
+      0.0,
+      199.99999999999997,
+      0.0,
+      1.3983973322191259
+     ],
+     "converged": true,
+     "energy": -40.308728495603766,
+     "eeq_bc_charges": [
+      -0.24809787281884427,
+      0.0930069349319762,
+      0.09300693493197619,
+      0.031042001477445937,
+      0.031042001477445933
+     ],
+     "roks_gradient_max": 2.3987950514836598e-11,
+     "separation_bohr": 200,
+     "non_additivity": -7.60764532614644e-05
+    }
+   ]
+  },
+  {
+   "probe": "H2O + H2O (copy translated along x)",
+   "dimer_reference_kind": "R",
+   "fragments": [
+    {
+     "name": "H2O_a",
+     "reference_kind": "R",
+     "charge": 0,
+     "multiplicity": 1,
+     "symbols": [
+      "O",
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.810357627386382,
+      1.752693465194635,
+      0.0,
+      -0.45327735008499115
+     ],
+     "converged": true,
+     "energy": -76.43751895760285,
+     "energy_breakdown": {
+      "increment": -69.4274172207,
+      "repulsion": 0.3374127219541377,
+      "eht_h0": -3.85192611818085,
+      "acp": -2.394060987880928,
+      "first_order_charge": 0.08763157611268474,
+      "second_order_charge": 0.048786889444906154,
+      "aes_multipole": 0.004041296100334844,
+      "spin": 0.0,
+      "third_order_charge": 0.0014633184042410483,
+      "fourth_order_charge": 0.0001383147101032152,
+      "fock_mfx": -1.2435459960902948,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": -4.303471642046196e-05,
+      "dispersion": 2.832392321722301e-07,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      -0.31677331317412083,
+      0.15838665658706025,
+      0.15838665658706047
+     ],
+     "mulliken_atomic_charges": [
+      -0.6317072867878017,
+      0.31585364336898025,
+      0.3158536433689798
+     ]
+    },
+    {
+     "name": "H2O_b",
+     "reference_kind": "R",
+     "charge": 0,
+     "multiplicity": 1,
+     "symbols": [
+      "O",
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.810357627386382,
+      1.752693465194635,
+      0.0,
+      -0.45327735008499115
+     ],
+     "converged": true,
+     "energy": -76.43751895760285,
+     "energy_breakdown": {
+      "increment": -69.4274172207,
+      "repulsion": 0.3374127219541377,
+      "eht_h0": -3.85192611818085,
+      "acp": -2.394060987880928,
+      "first_order_charge": 0.08763157611268474,
+      "second_order_charge": 0.048786889444906154,
+      "aes_multipole": 0.004041296100334844,
+      "spin": 0.0,
+      "third_order_charge": 0.0014633184042410483,
+      "fourth_order_charge": 0.0001383147101032152,
+      "fock_mfx": -1.2435459960902948,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": -4.303471642046196e-05,
+      "dispersion": 2.832392321722301e-07,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      -0.31677331317412083,
+      0.15838665658706025,
+      0.15838665658706047
+     ],
+     "mulliken_atomic_charges": [
+      -0.6317072867878017,
+      0.31585364336898025,
+      0.3158536433689798
+     ]
+    }
+   ],
+   "fragment_energy_sum": -152.8750379152057,
+   "dimers": [
+    {
+     "name": "H2O+H2O_4bohr",
+     "reference_kind": "R",
+     "charge": 0,
+     "multiplicity": 1,
+     "symbols": [
+      "O",
+      "H",
+      "H",
+      "O",
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.810357627386382,
+      1.752693465194635,
+      0.0,
+      -0.45327735008499115,
+      4.0,
+      0.0,
+      0.0,
+      4.0,
+      0.0,
+      1.810357627386382,
+      5.752693465194635,
+      0.0,
+      -0.45327735008499115
+     ],
+     "converged": true,
+     "energy": -152.82496375883736,
+     "energy_breakdown": {
+      "increment": -138.8548344414,
+      "repulsion": 0.7395870046902051,
+      "eht_h0": -7.633011579186632,
+      "acp": -4.8785114946823604,
+      "first_order_charge": 0.18644188428462716,
+      "second_order_charge": 0.11237720172575122,
+      "aes_multipole": 0.007287857241292217,
+      "spin": 0.0,
+      "third_order_charge": 0.00466275597071531,
+      "fourth_order_charge": 0.00043070581841515436,
+      "fock_mfx": -2.5079483788822565,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": -0.0014552433730701286,
+      "dispersion": 9.968955941078903e-06,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      -0.31797780474401965,
+      0.12119921033410305,
+      0.21226003002344182,
+      -0.2374334308071965,
+      0.10283977634746204,
+      0.11911221884620929
+     ],
+     "mulliken_atomic_charges": [
+      -0.7736996355665895,
+      0.2814371346825051,
+      0.37197713348702965,
+      -0.5620466790269727,
+      0.3459489643480216,
+      0.3363830819763234
+     ],
+     "separation_bohr": 4,
+     "non_additivity": 0.05007415636833912
+    },
+    {
+     "name": "H2O+H2O_6bohr",
+     "reference_kind": "R",
+     "charge": 0,
+     "multiplicity": 1,
+     "symbols": [
+      "O",
+      "H",
+      "H",
+      "O",
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.810357627386382,
+      1.752693465194635,
+      0.0,
+      -0.45327735008499115,
+      6.0,
+      0.0,
+      0.0,
+      6.0,
+      0.0,
+      1.810357627386382,
+      7.7526934651946355,
+      0.0,
+      -0.45327735008499115
+     ],
+     "converged": true,
+     "energy": -152.88030059239603,
+     "energy_breakdown": {
+      "increment": -138.8548344414,
+      "repulsion": 0.6750697388279845,
+      "eht_h0": -7.7063636439808265,
+      "acp": -4.795169737333556,
+      "first_order_charge": 0.17836894944553042,
+      "second_order_charge": 0.09816170519931292,
+      "aes_multipole": 0.007304939261030855,
+      "spin": 0.0,
+      "third_order_charge": 0.003189856729807878,
+      "fourth_order_charge": 0.00030150127357339286,
+      "fock_mfx": -2.485315947905755,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": -0.0010102128150075277,
+      "dispersion": -3.2996981276701373e-06,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      -0.2905374090371854,
+      0.1529648536960959,
+      0.1469930578726392,
+      -0.3045599306933876,
+      0.14325748987976425,
+      0.15188193828207386
+     ],
+     "mulliken_atomic_charges": [
+      -0.6454503984491997,
+      0.3081698205408875,
+      0.32949207594053465,
+      -0.6353497062717501,
+      0.31819196058703525,
+      0.3249462475528151
+     ],
+     "separation_bohr": 6,
+     "non_additivity": -0.005262677190330578
+    },
+    {
+     "name": "H2O+H2O_10bohr",
+     "reference_kind": "R",
+     "charge": 0,
+     "multiplicity": 1,
+     "symbols": [
+      "O",
+      "H",
+      "H",
+      "O",
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.810357627386382,
+      1.752693465194635,
+      0.0,
+      -0.45327735008499115,
+      10.0,
+      0.0,
+      0.0,
+      10.0,
+      0.0,
+      1.810357627386382,
+      11.752693465194636,
+      0.0,
+      -0.45327735008499115
+     ],
+     "converged": true,
+     "energy": -152.8757168897726,
+     "energy_breakdown": {
+      "increment": -138.8548344414,
+      "repulsion": 0.6748079497122768,
+      "eht_h0": -7.704915241984349,
+      "acp": -4.788398702579242,
+      "first_order_charge": 0.17579439141599135,
+      "second_order_charge": 0.09761131775281313,
+      "aes_multipole": 0.007996294263390944,
+      "spin": 0.0,
+      "third_order_charge": 0.0029593458292441984,
+      "fourth_order_charge": 0.000280510082929186,
+      "fock_mfx": -2.4868834491466165,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": -0.00013501423054548202,
+      "dispersion": 1.505114438553705e-07,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      -0.3162618143195876,
+      0.15823570477051385,
+      0.15816699202810808,
+      -0.3164846420610098,
+      0.1581188202378959,
+      0.15822493934407958
+     ],
+     "mulliken_atomic_charges": [
+      -0.6334031669246192,
+      0.3141095442096238,
+      0.3192787008816351,
+      -0.6333772423360196,
+      0.3152682124104462,
+      0.3181239516592518
+     ],
+     "separation_bohr": 10,
+     "non_additivity": -0.0006789745669095737
+    },
+    {
+     "name": "H2O+H2O_25bohr",
+     "reference_kind": "R",
+     "charge": 0,
+     "multiplicity": 1,
+     "symbols": [
+      "O",
+      "H",
+      "H",
+      "O",
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.810357627386382,
+      1.752693465194635,
+      0.0,
+      -0.45327735008499115,
+      24.999999999999996,
+      0.0,
+      0.0,
+      24.999999999999996,
+      0.0,
+      1.810357627386382,
+      26.752693465194632,
+      0.0,
+      -0.45327735008499115
+     ],
+     "converged": true,
+     "energy": -152.87507410061963,
+     "energy_breakdown": {
+      "increment": -138.8548344414,
+      "repulsion": 0.6748243768090672,
+      "eht_h0": -7.703913635010459,
+      "acp": -4.78813465918187,
+      "first_order_charge": 0.1752944800987603,
+      "second_order_charge": 0.09757631228123483,
+      "aes_multipole": 0.008079102461391006,
+      "spin": 0.0,
+      "third_order_charge": 0.0029285084604891054,
+      "fourth_order_charge": 0.000276852684211904,
+      "fock_mfx": -2.4870853269968323,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": -8.623605447956053e-05,
+      "dispersion": 5.65228878713898e-07,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      -0.31677331317412083,
+      0.15838665658706025,
+      0.15838665658706047,
+      -0.31677331317412055,
+      0.15838665658706041,
+      0.15838665658706022
+     ],
+     "mulliken_atomic_charges": [
+      -0.6318099365915921,
+      0.31574918147357023,
+      0.3160607550681749,
+      -0.6318099429120418,
+      0.31578129339811645,
+      0.31602864946408094
+     ],
+     "separation_bohr": 25,
+     "non_additivity": -3.618541393279884e-05
+    },
+    {
+     "name": "H2O+H2O_60bohr",
+     "reference_kind": "R",
+     "charge": 0,
+     "multiplicity": 1,
+     "symbols": [
+      "O",
+      "H",
+      "H",
+      "O",
+      "H",
+      "H"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.810357627386382,
+      1.752693465194635,
+      0.0,
+      -0.45327735008499115,
+      59.99999999999999,
+      0.0,
+      0.0,
+      59.99999999999999,
+      0.0,
+      1.810357627386382,
+      61.752693465194625,
+      0.0,
+      -0.45327735008499115
+     ],
+     "converged": true,
+     "energy": -152.87504043505453,
+     "energy_breakdown": {
+      "increment": -138.8548344414,
+      "repulsion": 0.6748253690676672,
+      "eht_h0": -7.70385652660906,
+      "acp": -4.78812285629843,
+      "first_order_charge": 0.17526534501177984,
+      "second_order_charge": 0.0975739562838133,
+      "aes_multipole": 0.008082355301177986,
+      "spin": 0.0,
+      "third_order_charge": 0.0029267675857664955,
+      "fourth_order_charge": 0.0002766450232849689,
+      "fock_mfx": -2.487091546292473,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": -8.606920653889426e-05,
+      "dispersion": 5.664784643444591e-07,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      -0.3167733131741208,
+      0.15838665658706025,
+      0.1583866565870605,
+      -0.31677331317412116,
+      0.15838665658705983,
+      0.15838665658706116
+     ],
+     "mulliken_atomic_charges": [
+      -0.6317144868085918,
+      0.31584665015802327,
+      0.3158678366007279,
+      -0.6317144858295995,
+      0.31584761492695046,
+      0.31586687085280907
+     ],
+     "separation_bohr": 60,
+     "non_additivity": -2.5198488344813086e-06
+    }
+   ]
+  },
+  {
+   "probe": "Na+ ... Cl- (neutral closed-shell pair)",
+   "dimer_reference_kind": "R",
+   "fragments": [
+    {
+     "name": "Na+",
+     "reference_kind": "R",
+     "charge": 1,
+     "multiplicity": 1,
+     "symbols": [
+      "Na"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "converged": true,
+     "energy": -162.07057567548634,
+     "energy_breakdown": {
+      "increment": -161.9892928557,
+      "repulsion": 0.0,
+      "eht_h0": 0.0,
+      "acp": 0.0,
+      "first_order_charge": -0.15505696535998895,
+      "second_order_charge": 0.07339029622847207,
+      "aes_multipole": 0.0,
+      "spin": 0.0,
+      "third_order_charge": 0.0001642915717043219,
+      "fourth_order_charge": 0.00021955777346287876,
+      "fock_mfx": -0.0,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": 0.0,
+      "dispersion": 0.0,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      1.0
+     ],
+     "mulliken_atomic_charges": [
+      0.99999999994762
+     ]
+    },
+    {
+     "name": "Cl-",
+     "reference_kind": "R",
+     "charge": -1,
+     "multiplicity": 1,
+     "symbols": [
+      "Cl"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "converged": true,
+     "energy": -460.2601785511662,
+     "energy_breakdown": {
+      "increment": -454.8582790403,
+      "repulsion": 0.0,
+      "eht_h0": -2.5399709138002904,
+      "acp": -2.134974991927944,
+      "first_order_charge": 0.26775143706769194,
+      "second_order_charge": 0.19131957294086244,
+      "aes_multipole": 0.0,
+      "spin": 0.0,
+      "third_order_charge": -0.005836591367693908,
+      "fourth_order_charge": 0.0013065586290921835,
+      "fock_mfx": -1.181494582407914,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": 0.0,
+      "dispersion": 0.0,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      -1.0
+     ],
+     "mulliken_atomic_charges": [
+      -1.0000000000506983
+     ]
+    }
+   ],
+   "fragment_energy_sum": -622.3307542266525,
+   "dimers": [
+    {
+     "name": "NaCl_10bohr",
+     "reference_kind": "R",
+     "charge": 0,
+     "multiplicity": 1,
+     "symbols": [
+      "Na",
+      "Cl"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      10.0,
+      0.0,
+      0.0
+     ],
+     "converged": true,
+     "energy": -622.473443107015,
+     "energy_breakdown": {
+      "increment": -616.847571896,
+      "repulsion": 1.8411388098127601e-07,
+      "eht_h0": -2.546624942247941,
+      "acp": -2.167586908714616,
+      "first_order_charge": 0.11072935068175929,
+      "second_order_charge": 0.15298392497236207,
+      "aes_multipole": 0.0005845928531303376,
+      "spin": 0.0,
+      "third_order_charge": -0.0049879178488814666,
+      "fourth_order_charge": 0.0012814484378488103,
+      "fock_mfx": -1.1721613906660162,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": -8.955259631343618e-05,
+      "dispersion": 0.0,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      0.10119236391155163,
+      -0.10119236391155165
+     ],
+     "mulliken_atomic_charges": [
+      0.9563481357160872,
+      -0.9563481358191644
+     ],
+     "separation_bohr": 10,
+     "non_additivity": -0.14268888036247063
+    },
+    {
+     "name": "NaCl_25bohr",
+     "reference_kind": "R",
+     "charge": 0,
+     "multiplicity": 1,
+     "symbols": [
+      "Na",
+      "Cl"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      24.999999999999996,
+      0.0,
+      0.0
+     ],
+     "converged": true,
+     "energy": -622.4149256259817,
+     "energy_breakdown": {
+      "increment": -616.847571896,
+      "repulsion": 3.3819080680356886e-30,
+      "eht_h0": -2.5399685742976517,
+      "acp": -2.179144970159092,
+      "first_order_charge": 0.11269461659206491,
+      "second_order_charge": 0.22471499632031697,
+      "aes_multipole": -7.61835916324128e-06,
+      "spin": 0.0,
+      "third_order_charge": -0.005672132731630802,
+      "fourth_order_charge": 0.0015260424832313595,
+      "fock_mfx": -1.1814957397313832,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": -3.5009836895624186e-07,
+      "dispersion": 0.0,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      3.01089523905512e-11,
+      -3.0108952390551196e-11
+     ],
+     "mulliken_atomic_charges": [
+      0.9999999993113587,
+      -0.9999999994144464
+     ],
+     "separation_bohr": 25,
+     "non_additivity": -0.08417139932919326
+    },
+    {
+     "name": "NaCl_60bohr",
+     "reference_kind": "R",
+     "charge": 0,
+     "multiplicity": 1,
+     "symbols": [
+      "Na",
+      "Cl"
+     ],
+     "positions_bohr": [
+      0.0,
+      0.0,
+      0.0,
+      59.99999999999999,
+      0.0,
+      0.0
+     ],
+     "converged": true,
+     "energy": -622.3915931842175,
+     "energy_breakdown": {
+      "increment": -616.847571896,
+      "repulsion": 0.0,
+      "eht_h0": -2.539970843285304,
+      "acp": -2.1791471000388283,
+      "first_order_charge": 0.11269447607512247,
+      "second_order_charge": 0.24804320835209967,
+      "aes_multipole": -2.2960427017998034e-07,
+      "spin": 0.0,
+      "third_order_charge": -0.005672294760894626,
+      "fourth_order_charge": 0.0015261141746757603,
+      "fock_mfx": -1.1814946172981984,
+      "onsite_ofx": 0.0,
+      "onsite_vsh": 0.0,
+      "d4srev": -1.8319880518609372e-09,
+      "dispersion": 0.0,
+      "external_field": 0.0,
+      "magnetic_orbital": 0.0,
+      "spin_zeeman": 0.0,
+      "solvation": 0.0
+     },
+     "eeq_bc_charges": [
+      0.0,
+      0.0
+     ],
+     "mulliken_atomic_charges": [
+      0.99999999994762,
+      -1.0000000000507006
+     ],
+     "mixer_used": "gdm",
+     "default_mixer_error": "ValueError: invalid input: generated restricted SCF did not converge in 1000 cycles",
+     "separation_bohr": 60,
+     "non_additivity": -0.06083895756501079
+    }
+   ]
+  }
+ ],
+ "api_call": {
+  "R": "gxtb_native.single_point(numbers, positions, charge=Q, uhf=0, gradient=True, orbitals=True, etemp=0, scf_*=...)",
+  "U": "gxtb_native.single_point(numbers, positions, charge=Q, uhf=M-1, gradient=True, orbitals=True, unrestricted=<forced>, etemp=0, scf_*=...)",
+  "RO": "gxtb_native.roks(numbers, positions, charge=Q, uhf=M-1, tolerance=roks_tolerance, etemp=0, scf_*=...)",
+  "G": "gxtb_native.gks(numbers, positions, charge=Q, uhf=M-1, order=1, spin_rotations=..., spin_weights=True, etemp=0, scf_*=...)"
+ }
+}

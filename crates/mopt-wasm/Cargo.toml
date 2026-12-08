@@ -1,0 +1,36 @@
+# mopt-wasm crate manifest: mopt-chem and mopt-descriptors as a WebAssembly module for the browser (JSON in and out
+# through exported alloc/free/call functions). Built by tools/wasm/build.sh.
+# Copyright (C) 2023-2026 ss0832
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[package]
+name = "mopt-wasm"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "The chemistry layer of mopt-rs (mopt-chem) and the wavefunctions, grids and descriptors of mopt-descriptors as a WebAssembly module with a JSON interface"
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+mopt-chem = { path = "../mopt-chem" }
+mopt-descriptors = { path = "../mopt-descriptors" }
+
+# The exported functions of a WebAssembly module need `#[no_mangle]` and raw pointers, which the
+# workspace's `forbid(unsafe_code)` would not let a module allow; here `unsafe_code` is denied
+# and only `src/exports.rs` allows it.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"

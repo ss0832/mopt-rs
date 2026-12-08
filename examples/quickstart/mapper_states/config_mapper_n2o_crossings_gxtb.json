@@ -1,0 +1,23 @@
+{
+  "mapper_settings": {
+    "method": "afir_ts",
+    "states": "0,1;0,3",
+    "ts_states": "none",
+    "include_negative_gamma": true,
+    "max_iterations": 8,
+    "rng_seed": 42
+  },
+  "step1_settings": {
+    "othersoft": "gxtb",
+    "NSTEP": 300,
+    "calc_option": ["scf=second_order"]
+  },
+  "step3_settings": {
+    "calc_exact_hess": 5
+  },
+  "step4_settings": {
+    "intrinsic_reaction_coordinates": ["0.3", "200", "lqa"],
+    "tight_convergence_criteria": true,
+    "mode_kill": true
+  }
+}

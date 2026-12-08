@@ -1,0 +1,10 @@
+{
+  "work_dir": "autots_leps_ho",
+  "top_n_candidates": 1,
+  "step1_method": "ds_afir",
+  "step1_settings": {"othersoft": "leps_ho"},
+  "step2_settings": {"NSTEP": 100},
+  "step3_settings": {"tight_convergence_criteria": true, "calc_exact_hess": 1, "NSTEP": 300},
+  "step4_settings": {"tight_convergence_criteria": true, "NSTEP": 300,
+                     "intrinsic_reaction_coordinates": ["0.05", "400", "lqa"]}
+}
