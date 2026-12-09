@@ -629,6 +629,22 @@ gradient of the enthalpy, the rigid modes), `opt::cell::CellForce`, and
 
 ## Constraints and bias potentials in a run
 
+**Kinds of `-pc`** (`-pc KIND ATOMS ...` holds the value of the input; `-pc manual KIND ATOMS
+VALUE ...` the value given; atoms from 1):
+
+| kind | atoms | value of `manual` |
+|---|---|---|
+| `bond` | two atoms | Angstrom |
+| `fbond` | the atoms of two groups and the size of the first (`1,2,3,4,2`): the distance of their centroids | Angstrom |
+| `angle` | three atoms, the vertex in the middle | degrees |
+| `dihedral` | four atoms (IUPAC sign) | degrees |
+| `oop` (2.5.0) | `c,a,b,d`: the angle of `a` above the plane of `b` and `d` around the centre `c`, the function `oop(c,a,b,d)` of `-uc` and of the bias potentials; targets beyond 80 degrees are refused (its derivatives grow without bound towards 90) | degrees |
+| `improper` (2.5.0) | `i,j,k,l` with the centre `i`: the dihedral `i-j-k-l` (the improper angle of CHARMM), periodic in 360 degrees | degrees |
+| `x`, `y`, `z` | one atom: its Cartesian component | Angstrom |
+| `rot` | a group: its orientation (Eckart conditions with respect to the start) | none |
+| `eigvec` | `n`: no motion along the `n`-th eigenvector of the first Hessian (from the lowest, zero ones skipped) | none |
+| `atoms_pair` | two atoms: no relative motion along their line at the start | none |
+
 - **Resolved once.** `optmain` resolves its constraints (`-fix`, `-pc`, `-gfix`, `-uc`) at
   the input structure: every target value, frozen position, and lab-frame direction is fixed
   there and every stage of the run holds the same values (the optimization and a restart of
@@ -709,6 +725,108 @@ gradient of the enthalpy, the rigid modes), `opt::cell::CellForce`, and
 - **Criteria.** `-tcc` and `-lcc` together are refused. With `-pc` the displacement
   thresholds are four times larger (not with `-lcc`), as in MultiOptPy; the force thresholds
   are those of the criteria.
+
+## How the hard constraints are kept (`-constraint_method`, 2.5.0)
+
+Two ways of keeping the hard constraints (`-fix`, `-pc`, `-gfix`, `-uc`, `-vc_fix`) within the
+steps; the restore after every step (above) is the same for both.
+
+- **`projection`** (the default up to 2.4.1): the gradient and the Hessian are projected onto the surface
+  of the constraints, `P g` and `P (H - C) P` with `C = sum_k lambda_k d2c_k` (the Hessian of
+  the Lagrangian), and a stiffness `s Q Q^T` across it (`s` a hundred times the largest
+  diagonal element), so that no step goes across.
+- **`nullspace`** (the default from 2.5.0): the steps of the methods with a Hessian are taken in an orthonormal basis
+  `Z` of the null space of the constraint gradients, the rigid motions of the structure (all
+  six, five for a linear molecule; the three translations in a periodic cell; with
+  constraints that pin the frame, also in a periodic cell, only the rigid motions that keep
+  them, such as the rotations about a frozen atom), and, in a
+  search for a crossing point by gradient projection, the branching plane: the reduced
+  gradient `Z^T g` and Hessian `Z^T (H - C) Z` (no stiffness), and the step `Z t`. The basis
+  is built anew at every structure: frozen atoms and fixed components are dropped by their
+  index, the other directions go through a singular value decomposition with the relative
+  rank tolerance 1e-8 (`math::null_space`); the log says once how many coordinates are free,
+  how many directions are independent and how many redundant, and notes two directions that
+  are nearly parallel (a singular value below 1e-3 of the largest). Where the constraints (with
+  the rigid motions and a seam) leave nothing free, no step is taken within the null space, as
+  the projection takes none; a crossing search still closes its gap.
+
+**Where the null space does not apply** (a variable cell, `mnewton_<updater>`, `hisd` and
+`ggad` at an order, a search for a crossing point in other than Cartesian coordinates) the
+default keeps the constraints by projection, and the log says so once ("The constraints are
+kept by projection: the null-space method (the default) does not apply here (...)");
+`-constraint_method nullspace` given explicitly is refused there with the reason. The option
+changes nothing in a run without hard constraints.
+
+Which methods take it: RS-I-RFO (all updaters, the `_block` methods), RS-P-RFO, P-RFO,
+`newton_<updater>` and the multi-fidelity RS-I-RFO step in the null space; methods without a
+Hessian (FIRE, the gradient methods, L-BFGS, CG, GPMin, ...) take the same steps as with the
+projection, which the log says once; `mnewton_<updater>` (a Hessian of its own across steps,
+in coordinates that the basis changes at every step), `hisd` and `ggad` at a saddle order
+(directions followed from step to step in the full coordinates) and a variable cell (`-vc`,
+whose constraints are kept in the variables of the atoms and the cell) refuse it with the
+reason. The HiSD that continues a mode kill (`-modekill_method hisd`) takes the full
+coordinates, with the same steps as with the projection.
+The enhancers of a step see the full coordinates. Mode following (`-follow`,
+`rsirfo_<updater>:davidson`) compares the modes in the full coordinates.
+
+In exact arithmetic the projection with its stiffness and the null space give the same steps
+of RS-I-RFO; the difference is the condition of the problem (no stiffness of `1e2` times the
+largest curvature in the Hessian, no modes of it in the eigenvalue problems) and its size
+(`d` instead of `n` coordinates).
+
+The other commands:
+
+- **`ircmain`, `optmain -irc`**: the steps of LQA are taken within the null space of the
+  constraints (mass-weighted). HPC takes the same steps with both methods (its predictor with
+  the stiff Hessian, its corrector on the interpolant within the constraints; [IRC](irc.md)). The minimizations on hyperspheres of GS2 and of
+  the correction of the first step take their Newton steps in one basis of the complement of
+  the radius and the constraint normals together, and the gradient that ends them is the one
+  within both. Mode kill, the final approach, the limit of the bend of the path, and the
+  couplings of the curvature of the path take the Hessian within the null space
+  (`Z Z^T H Z Z^T`: the directions across the constraints have no curvature instead of the
+  stiffness). The free rigid motions stay as with the projection (zero modes of the projected
+  Hessians).
+- **`freqmain`, `optmain -freq`, the vibrational analyses of the workflows**: the Hessian of
+  the Lagrangian is diagonalized within the null space of the constraints and of the rigid
+  motions (`vib::transverse_modes`), so that only the vibrations within the constraints are
+  listed, without modes of zero for the directions taken out. The wavenumbers are those of the
+  projection (test `null_space_constraints`); for fixed atoms they agree with the partial
+  Hessian of the other atoms in the frame of the fixed ones (`-partial_hessian frozen`), which
+  has one more mode, the rotation about the line of two fixed atoms. Without constraints the
+  option changes nothing there.
+- **`nebmain`, `ieipmain`**: the chains keep their constraints by projection (their relaxation
+  takes no step with a Hessian); the optimizations that follow them take the method. `mdmain`
+  is not changed by it. The log says so.
+- **Workflows**: `constraint_method` is a key of `shared_settings` and of every step of
+  `run_mapper` and `run_autots` (`settings_mapper.md`, `settings_autots.md`); the IRCs of the
+  mapper take that of its minimizations.
+- **Python**: `Optimizer(..., constraint_method="nullspace")`,
+  `irc_path(..., constraint_method="nullspace")`.
+
+### Crossing points within constraints
+
+A search for a crossing point by gradient projection (`-mf opt_mesx`, `opt_mesx_2`, `opt_meci`)
+minimizes the mean energy of the two states within the seam. The pseudo-gradient of the
+combiner, `G = 2 dE x1 + P_b g_m` (`x1` the unit difference gradient, `P_b` the projection
+that removes the branching plane, `g_m` the mean gradient), was projected onto the constraints
+afterwards, `P_c G`. Where `x1` is not orthogonal to the constraint gradients the two
+projections do not commute: `P_c P_b g_m` has a part along `P_c x1`, which the gap term can
+cancel, and `P_c G` vanished at points that are no crossing. With both methods the gradient
+within the constraints is now
+
+`G_c = 2 dE P_c x1 + P_cb g_m`,
+
+with `P_cb` the projection that removes the constraint gradients and the branching plane
+together: both terms lie within the constraints and are orthogonal to each other, so `G_c`
+vanishes only where the gap is closed and the mean energy is stationary within the seam and
+the constraints. The multipliers of the constraints in the Hessian are those of the fit of
+`g_m` by the branching plane and the constraint gradients together. The null-space method
+takes the step within the seam in the combined basis and closes the gap by a Newton step along
+`x1` taken into the null space of the constraints (`-dE / (|g_1 - g_2| |P x1|^2) P x1`), and
+judges the convergence by the mean gradient within the seam and the constraints and by the gap
+(`2 dE` along that direction); it takes Cartesian coordinates. A difference gradient that lies
+along the constraints (less than 1e-6 of it within them) leaves no way to the seam: an error;
+below a tenth, a note.
 
 ## Maps of a run and modes of its iterations (`-cmds`, `-pca`, `-km`)
 

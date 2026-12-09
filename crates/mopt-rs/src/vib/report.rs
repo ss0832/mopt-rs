@@ -21,7 +21,8 @@ use faer::Mat;
 
 use super::{
     counted_vibrations, normal_modes_with_masses, point_group, rotor_type, thermochemistry_keeping,
-    Direction, NormalModes, Parts, PointGroup, ThermoChoices, ThermoSettings, Thermochemistry,
+    transverse_modes_with_masses, Direction, NormalModes, Parts, PointGroup, ThermoChoices,
+    ThermoSettings, Thermochemistry,
 };
 use crate::domain::MolecularSystem;
 use crate::error::MoptResult;
@@ -47,6 +48,11 @@ pub struct FrequencySettings {
     pub frames: usize,
     /// Largest displacement of an atom in an animation of an HTML report (Angstrom): 0.3.
     pub amplitude: f64,
+    /// The modes within the null space of the directions taken out (the constraints, the rigid
+    /// motions): the Hessian is diagonalized there ([`crate::vib::transverse_modes`]), so only
+    /// the vibrations within the constraints are listed (`-constraint_method nullspace`; 2.5.0).
+    /// Otherwise the directions are projected out and listed as modes of zero.
+    pub null_space: bool,
 }
 
 impl Default for FrequencySettings {
@@ -59,6 +65,7 @@ impl Default for FrequencySettings {
             animation_cutoff: 10.0,
             frames: 20,
             amplitude: 0.3,
+            null_space: false,
         }
     }
 }
@@ -118,8 +125,11 @@ fn analysis(
     choices: Option<&ThermoChoices>,
 ) -> MoptResult<(VibrationalAnalysis, ThermoChoices)> {
     let masses = settings.thermo.masses.masses(sys)?;
-    let modes =
-        normal_modes_with_masses(sys, hessian, settings.project_rigid, directions, &masses)?;
+    let modes = if settings.null_space {
+        transverse_modes_with_masses(sys, hessian, settings.project_rigid, directions, &masses)?
+    } else {
+        normal_modes_with_masses(sys, hessian, settings.project_rigid, directions, &masses)?
+    };
     let mut thermo_settings = settings.thermo;
     let group = match settings.symmetry_tolerance {
         Some(tolerance) => {

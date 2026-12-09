@@ -11,6 +11,16 @@
 //! steps, the table shows the values of the surface at the predicted point, and the
 //! structures are the corrected points.
 //!
+//! The Hessian is updated from point to point with Bofill's formula (from 2.5.0; MultiOptPy
+//! and mopt-rs up to 2.4.1: BFGS where `s.y > 1e-10`). The path starts at a saddle point and
+//! may cross regions where the curvature across it is negative; BFGS presumes a positive
+//! definite Hessian, skipped the updates with `s.y <= 1e-10` and could not hold a negative
+//! curvature, and the interpolant built on that Hessian ended the path where it is not
+//! stationary: HCN (g-xTB) with its carbon or its nitrogen atom fixed "arrived" after 18 points
+//! at -93.389 and -93.394 Eh (the minimum is at -93.4356), with its C-H distance held at the
+//! energy of the transition state after 11 points. With Bofill's formula (SR1 and PSB, no
+//! presumption of a definite Hessian) every case reaches the minima (test `irc_constraints`).
+//!
 //! References: H. P. Hratchian and H. B. Schlegel, J. Chem. Phys. 2004, 120, 9918 and
 //! J. Chem. Theory Comput. 2005, 1, 61.
 //!
@@ -22,8 +32,9 @@
 
 use std::sync::Arc;
 
-use faer::Col;
+use faer::{Col, Mat};
 
+use super::constraints::IrcConstraints;
 use super::convergence::convergence_check;
 use super::dwi::{DwiSurface, TaylorPoint};
 use super::history::{HessianUpdate, PathHistory, SurfaceModel};
@@ -73,7 +84,7 @@ impl Hpc {
             x: start.x,
             anchor: None,
             history: PathHistory::new(),
-            model: SurfaceModel::new(start.hessian, HessianUpdate::GuardedBfgs),
+            model: SurfaceModel::new(start.hessian, HessianUpdate::Bofill),
             next,
             last_step,
             settings: start.settings,
@@ -81,19 +92,59 @@ impl Hpc {
     }
 
     /// The corrected point on the interpolant between the last point and `predicted`.
-    fn correct(&self, anchor: &TaylorPoint, predicted: TaylorPoint) -> (Col<f64>, TaylorPoint) {
+    ///
+    /// With hard constraints the interpolant is that of the surface within them: each
+    /// expansion has its gradient and its Hessian on the surface at its own point, without the
+    /// stiffness across it that the predictor takes, the descent stays in the tangent plane of
+    /// the last point, the corrected point is put back onto the constraints, and its gradient
+    /// is the one on the surface there. With the stiffness in the expansions, a held distance
+    /// (a curved surface) gave a gradient across the surface of some 6e-4 (the offset of a step
+    /// of 0.1 from the tangent plane) times the stiffness, ten times the gradient along the
+    /// path of HCN: the descent spent its length going back and forth across the surface, the
+    /// corrected points hardly moved, and the energies of the interpolant, with the energy of
+    /// the stiffness in them, ended both sides by an oscillation (2.4.1 too).
+    fn correct(
+        &self,
+        anchor: &TaylorPoint,
+        predicted: TaylorPoint,
+    ) -> MoptResult<(Col<f64>, TaylorPoint)> {
         let hessian = predicted.hessian.clone();
-        let surface = DwiSurface::new(anchor.clone(), predicted);
-        let reached = surface.descend(&anchor.x, self.settings.step_size, N_CORRECTOR);
+        let normals = |x: &Col<f64>| -> MoptResult<Option<Mat<f64>>> {
+            self.space.constraints().map(|c| c.normals(x)).transpose()
+        };
+        let on_surface = |p: TaylorPoint, normals: &Option<Mat<f64>>| match normals {
+            Some(q) => TaylorPoint {
+                gradient: IrcConstraints::along_surface(&p.gradient, q),
+                hessian: IrcConstraints::on_surface(&p.hessian, q, false),
+                ..p
+            },
+            None => p,
+        };
+        let at_anchor = normals(&self.x)?;
+        let at_predicted = normals(&self.evaluated)?;
+        let surface = DwiSurface::new(
+            on_surface(anchor.clone(), &at_anchor),
+            on_surface(predicted, &at_predicted),
+        );
+        let reached = surface.descend_along(
+            &anchor.x,
+            self.settings.step_size,
+            N_CORRECTOR,
+            at_anchor.as_ref(),
+        );
         let x = self.space.placed(&self.space.from_mw(&reached));
         let q = self.space.to_mw(&x);
+        let gradient = match normals(&x)? {
+            Some(n) => IrcConstraints::along_surface(&surface.gradient(&q), &n),
+            None => surface.gradient(&q),
+        };
         let point = TaylorPoint {
             energy: surface.energy(&q),
-            gradient: surface.gradient(&q),
+            gradient,
             hessian,
             x: q,
         };
-        (x, point)
+        Ok((x, point))
     }
 }
 
@@ -118,13 +169,16 @@ impl Integrator for Hpc {
             x: self.space.to_mw(&self.evaluated),
             energy: value.energy,
             gradient: self.space.gradient_to_mw(&value.gradient),
+            // With hard constraints: the Hessian with the stiffness across them, for the
+            // predictor (the same steps with both methods); the corrector takes it without the
+            // stiffness (`correct`).
             hessian: self.model.total(&self.space, value),
         };
         let mut notes = Vec::new();
         let point = match self.anchor.take() {
             None => here,
             Some(anchor) => {
-                let (x, point) = self.correct(&anchor, here);
+                let (x, point) = self.correct(&anchor, here)?;
                 self.x = x;
                 notes.push(format!(
                     "Bias Energy (corr) :  {}",
@@ -165,7 +219,9 @@ impl Integrator for Hpc {
         } else if self.step >= self.last_step {
             BranchAction::Finished(BranchEnd::MaxSteps)
         } else {
-            // The predictor: an LQA step from the last point of the path.
+            // The predictor: an LQA step from the last point of the path (with the projected,
+            // stiff Hessian with both methods; a predictor within the null space gave the same
+            // minima, within 2e-5 Eh).
             let dq = lqa_step(&point.hessian, &point.gradient, s.step_size, 1e-6)?;
             self.evaluated = self.space.displaced(&self.x, &dq);
             self.step += 1;

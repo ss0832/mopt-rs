@@ -91,6 +91,7 @@ pub fn with_common_options(mut settings: IrcSettings, p: &ParsedArgs) -> MoptRes
     let fc = p.get_i64("calc_exact_hess", -1)?;
     settings.exact_hessian_interval = usize::try_from(fc).ok().filter(|&n| n > 0);
     settings.project_updates = super::optmain::update_projection(p)?;
+    settings.constraint_method = super::constraints::parse_constraint_method(p)?;
     settings.with_options(p.get_list("irc_options"))
 }
 
@@ -268,7 +269,17 @@ fn structure_machine(
                 "IRC: {} constraint(s) kept along the path (the path of steepest descent within them, in mass-weighted coordinates)",
                 set.len()
             ));
-            space.with_constraints(set)?
+            let space = space.with_constraints(set)?;
+            if settings.constraint_method == crate::pes::constraint::ConstraintMethod::NullSpace {
+                log.info(
+                    "IRC: null-space method: the steps of LQA are taken within the null space \
+                     of the constraints, with the Hessian of the Lagrangian there (no stiffness \
+                     across them); HPC takes the steps of the projection",
+                );
+                space.with_null_space(true)
+            } else {
+                space
+            }
         }
         _ => space,
     };

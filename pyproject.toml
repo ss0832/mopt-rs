@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "mopt-py"
-version = "2.4.1"
+version = "2.5.0"
 description = "Geometry optimization, saddle points, reaction paths, IRC, reaction-network mapping and kinetics for molecules and periodic systems, in Rust with a Python interface"
 readme = "README.md"
 requires-python = ">=3.12"

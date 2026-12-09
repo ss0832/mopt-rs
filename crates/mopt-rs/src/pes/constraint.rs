@@ -43,7 +43,7 @@ use crate::error::{MoptError, MoptResult, ResultExt};
 use crate::math::ad::{angle_between, Scalar};
 use crate::math::linalg::symmetric_eigen;
 use crate::pes::bias::engine::norm;
-use crate::pes::bias::restraints::dihedral_angle;
+use crate::pes::bias::restraints::{dihedral_angle, out_of_plane};
 use crate::pes::bias::{AdBias, Clock, Geom, GeometricBias};
 use crate::pes::term::{Frame, History};
 use crate::pes::{PesTerm, TermContext};
@@ -63,11 +63,60 @@ fn kind_breaks_rigid_body(kind: &ConstraintKind) -> bool {
         | ConstraintKind::EigenVector(_)
         | ConstraintKind::AtomPair(_) => true,
         ConstraintKind::Function(f) => f.fixes_frame,
-        ConstraintKind::Distance(..) | ConstraintKind::Angle(_) | ConstraintKind::Dihedral(_) => {
-            false
+        ConstraintKind::Distance(..)
+        | ConstraintKind::Angle(_)
+        | ConstraintKind::Dihedral(_)
+        | ConstraintKind::OutOfPlane(_)
+        | ConstraintKind::Improper(_) => false,
+    }
+}
+
+/// How hard constraints are kept by the optimizers, the IRC and the vibrational analysis
+/// (`-constraint_method`, new in 2.5.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConstraintMethod {
+    /// The gradient and the Hessian projected onto the surface of the constraints, with a
+    /// stiff curvature across it (MultiOptPy's `ProjectOutConstrain`; the default up to 2.4.1).
+    Projection,
+    /// The steps taken in the null space of the constraint gradients (and of the rigid motions
+    /// and the directions of a seam), with the Hessian of the Lagrangian reduced to it
+    /// (`crate::math::null_space`); the default from 2.5.0. Where it does not apply (a
+    /// variable cell, `mnewton_<updater>`, `hisd`/`ggad` at an order, a crossing search in
+    /// other than Cartesian coordinates) the default falls back to the projection with a
+    /// note, and a method given explicitly is refused.
+    #[default]
+    NullSpace,
+}
+
+impl ConstraintMethod {
+    /// From `projection` or `nullspace` (also `null_space`, `null-space`).
+    pub fn parse(text: &str) -> MoptResult<Self> {
+        match text
+            .trim()
+            .to_ascii_lowercase()
+            .replace(['-', '_'], "")
+            .as_str()
+        {
+            "projection" => Ok(Self::Projection),
+            "nullspace" => Ok(Self::NullSpace),
+            other => Err(MoptError::parse(format!(
+                "-constraint_method: '{other}' is neither projection nor nullspace"
+            ))),
+        }
+    }
+
+    /// The name of the method as the option takes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Projection => "projection",
+            Self::NullSpace => "nullspace",
         }
     }
 }
+
+/// The largest out-of-plane angle a constraint holds (degrees): the derivatives of the angle
+/// grow as `1 / cos(chi)` towards 90 degrees, where the bond stands perpendicular to the plane.
+pub const OOP_LIMIT_DEG: f64 = 80.0;
 
 /// A user-defined constraint: the energy of any surface term is the constrained value
 /// `c(x)`, with its gradient and Hessian (expressions, Python callbacks, or Rust terms).
@@ -146,6 +195,17 @@ pub enum ConstraintKind {
     Angle([AtomId; 3]),
     /// Dihedral `a-b-c-d`, IUPAC sign (`dihedral`).
     Dihedral([AtomId; 4]),
+    /// Out-of-plane angle `[c, a, b, d]` (`oop c,a,b,d`): the angle of `a` above the plane of
+    /// `b` and `d` around the centre `c`, signed, the function `oop(c,a,b,d)` of the expressions
+    /// of `-uc` (one formula, `out_of_plane` of `pes::bias::restraints`). Its derivatives
+    /// grow without bound towards +-90 degrees (the bond to `a` perpendicular to the plane), so
+    /// a value beyond [`OOP_LIMIT_DEG`] is refused (new in 2.5.0).
+    OutOfPlane([AtomId; 4]),
+    /// Improper angle `[i, j, k, l]` (`improper i,j,k,l`) with `i` the centre and `j`, `k`, `l`
+    /// bonded to it: the dihedral of the planes `(i, j, k)` and `(j, k, l)`, IUPAC sign, as
+    /// CHARMM defines its impropers (the formula of [`ConstraintKind::Dihedral`] for the atoms
+    /// in this order; new in 2.5.0).
+    Improper([AtomId; 4]),
     /// One Cartesian component of an atom (`x`, `y`, `z`; axis 0, 1, 2).
     Coordinate(AtomId, usize),
     /// All coordinates of the atoms (`-fix`).
@@ -220,6 +280,8 @@ impl Constraint {
             ConstraintKind::Distance(..)
             | ConstraintKind::Angle(_)
             | ConstraintKind::Dihedral(_)
+            | ConstraintKind::OutOfPlane(_)
+            | ConstraintKind::Improper(_)
             | ConstraintKind::Coordinate(..)
             | ConstraintKind::Function(_) => self.target.is_some(),
             ConstraintKind::Frozen(_) | ConstraintKind::Orientation(_) => {
@@ -250,6 +312,7 @@ impl Constraint {
         hessian: Option<&Mat<f64>>,
     ) -> MoptResult<Constraint> {
         if self.is_resolved() {
+            check_oop_limit(self)?;
             return Ok(self.clone());
         }
         for a in c_atoms(&self.kind) {
@@ -262,8 +325,11 @@ impl Constraint {
                 out.target = Some(geo_value(GeoFn::Distance(a.clone(), b.clone()), reference)?)
             }
             ConstraintKind::Angle(a) => out.target = Some(geo_value(GeoFn::Angle(*a), reference)?),
-            ConstraintKind::Dihedral(a) => {
+            ConstraintKind::Dihedral(a) | ConstraintKind::Improper(a) => {
                 out.target = Some(geo_value(GeoFn::Dihedral(*a), reference)?)
+            }
+            ConstraintKind::OutOfPlane(a) => {
+                out.target = Some(geo_value(GeoFn::OutOfPlane(*a), reference)?)
             }
             ConstraintKind::Function(f) => out.target = Some(value_of(f.term.as_ref(), reference)?),
             ConstraintKind::Coordinate(atom, axis) => out.target = Some(x0[atom.dof(*axis)]),
@@ -330,7 +396,25 @@ impl Constraint {
                 )));
             }
         }
+        check_oop_limit(&out)?;
         Ok(out)
+    }
+}
+
+/// Refuse an out-of-plane constraint held beyond [`OOP_LIMIT_DEG`].
+fn check_oop_limit(c: &Constraint) -> MoptResult<()> {
+    match (&c.kind, c.target) {
+        (ConstraintKind::OutOfPlane(_), Some(t)) if t.abs() > OOP_LIMIT_DEG.to_radians() => {
+            Err(MoptError::config(format!(
+                "constraint {}: an out-of-plane angle of {:.1} degrees is beyond the {OOP_LIMIT_DEG} \
+                 degrees it can be held at (towards 90 degrees, where the bond stands \
+                 perpendicular to the plane, its derivatives grow without bound); hold an angle or \
+                 a dihedral there instead",
+                describe(&c.kind),
+                t.to_degrees()
+            )))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -357,6 +441,8 @@ fn describe(kind: &ConstraintKind) -> String {
         ConstraintKind::Distance(a, b) => format!("distance {} / {}", list(a), list(b)),
         ConstraintKind::Angle(a) => format!("angle {}", list(a)),
         ConstraintKind::Dihedral(a) => format!("dihedral {}", list(a)),
+        ConstraintKind::OutOfPlane(a) => format!("oop {}", list(a)),
+        ConstraintKind::Improper(a) => format!("improper {}", list(a)),
         ConstraintKind::Coordinate(a, k) => format!("coordinate {} of atom {}", k, a.one_based()),
         ConstraintKind::Frozen(a) => format!("frozen atoms {}", list(a)),
         ConstraintKind::Orientation(a) => format!("orientation of {}", list(a)),
@@ -372,6 +458,8 @@ enum GeoFn {
     Distance(Vec<AtomId>, Vec<AtomId>),
     Angle([AtomId; 3]),
     Dihedral([AtomId; 4]),
+    /// `[c, a, b, d]`: `oop(c,a,b,d)` of the expressions of `-uc`.
+    OutOfPlane([AtomId; 4]),
 }
 
 impl GeometricBias for GeoFn {
@@ -382,7 +470,7 @@ impl GeometricBias for GeoFn {
         match self {
             Self::Distance(a, b) => a.iter().chain(b).copied().collect(),
             Self::Angle(a) => a.to_vec(),
-            Self::Dihedral(a) => a.to_vec(),
+            Self::Dihedral(a) | Self::OutOfPlane(a) => a.to_vec(),
         }
     }
     fn energy<T: Scalar>(&self, g: &Geom<'_, T>, _clock: Clock) -> T {
@@ -393,6 +481,12 @@ impl GeometricBias for GeoFn {
             // atoms by `diagnose` (holding an undefined dihedral at a value is meaningless).
             Self::Dihedral([a, b, c, d]) => dihedral_angle(g.d(*b, *a), g.d(*c, *b), g.d(*d, *c))
                 .unwrap_or(T::from_f64(f64::NAN)),
+            // The vectors of the grammar's `oop`: from the centre to each of the three atoms.
+            // Undefined (NaN, reported by `diagnose`) where `b` and `d` are collinear with the
+            // centre.
+            Self::OutOfPlane([c, a, b, d]) => {
+                out_of_plane(g.d(*a, *c), g.d(*b, *c), g.d(*d, *c)).unwrap_or(T::from_f64(f64::NAN))
+            }
         }
     }
     fn frame(&self) -> Frame {
@@ -414,6 +508,23 @@ impl GeometricBias for GeoFn {
                             at[1].one_based(),
                             at[2].one_based(),
                             at[3].one_based()
+                        )
+                    })
+            }
+            Self::OutOfPlane(at @ [c, a, b, d]) => {
+                out_of_plane(g.d(*a, *c), g.d(*b, *c), g.d(*d, *c))
+                    .is_none()
+                    .then(|| {
+                        format!(
+                            "out-of-plane constraint {}-{}-{}-{}: atoms {} and {} are collinear \
+                             with the centre {}, so the plane is undefined",
+                            at[0].one_based(),
+                            at[1].one_based(),
+                            at[2].one_based(),
+                            at[3].one_based(),
+                            at[2].one_based(),
+                            at[3].one_based(),
+                            at[0].one_based()
                         )
                     })
             }
@@ -688,8 +799,11 @@ impl ConstraintSet {
                 (ConstraintKind::Angle(a), _) => {
                     set.push_geo(GeoFn::Angle(*a), target, false, label)?
                 }
-                (ConstraintKind::Dihedral(a), _) => {
+                (ConstraintKind::Dihedral(a) | ConstraintKind::Improper(a), _) => {
                     set.push_geo(GeoFn::Dihedral(*a), target, true, label)?
+                }
+                (ConstraintKind::OutOfPlane(a), _) => {
+                    set.push_geo(GeoFn::OutOfPlane(*a), target, false, label)?
                 }
                 (ConstraintKind::Function(f), _) => {
                     let term = Arc::clone(&f.term);
@@ -1359,7 +1473,9 @@ fn c_atoms(kind: &ConstraintKind) -> Vec<AtomId> {
     match kind {
         ConstraintKind::Distance(a, b) => a.iter().chain(b).copied().collect(),
         ConstraintKind::Angle(a) => a.to_vec(),
-        ConstraintKind::Dihedral(a) => a.to_vec(),
+        ConstraintKind::Dihedral(a)
+        | ConstraintKind::OutOfPlane(a)
+        | ConstraintKind::Improper(a) => a.to_vec(),
         ConstraintKind::Coordinate(a, _) => vec![*a],
         ConstraintKind::Frozen(a) | ConstraintKind::Orientation(a) => a.clone(),
         ConstraintKind::EigenVector(_) => Vec::new(),
@@ -1416,6 +1532,8 @@ mod tests {
             )),
             Constraint::at_start(ConstraintKind::Angle([id(0), id(1), id(2)])),
             Constraint::at_start(ConstraintKind::Dihedral([id(0), id(1), id(2), id(3)])),
+            Constraint::at_start(ConstraintKind::OutOfPlane([id(1), id(0), id(2), id(4)])),
+            Constraint::at_start(ConstraintKind::Improper([id(2), id(0), id(3), id(4)])),
             Constraint::at_start(ConstraintKind::Coordinate(id(4), 1)),
             Constraint::at_start(ConstraintKind::Frozen(vec![id(5)])),
             Constraint::at_start(ConstraintKind::Orientation(vec![id(2), id(3), id(4)])),
@@ -1445,6 +1563,79 @@ mod tests {
             assert!(shift < 1e-12, "{shift}");
         }
         assert!(set.notes().is_empty());
+    }
+
+    /// `oop c,a,b,d` holds the function `oop(c,a,b,d)` of `-uc`, `improper i,j,k,l` the dihedral
+    /// i-j-k-l; their gradients and Hessians (the curvature of the Lagrangian) are those of
+    /// central differences; an out-of-plane angle beyond 80 degrees is refused (2.5.0).
+    #[test]
+    fn out_of_plane_and_improper_angles() {
+        let start = six();
+        let oop = Constraint::at_start(ConstraintKind::OutOfPlane([id(1), id(0), id(2), id(4)]));
+        let improper = Constraint::at_start(ConstraintKind::Improper([id(2), id(0), id(3), id(4)]));
+        // The same value as `-uc "oop(2,1,3,5)"` resolves to at the start.
+        let uc = crate::cli::constraints::user_constraint("oop(2,1,3,5)").unwrap();
+        let held = uc.resolve(&start, None).unwrap().target.unwrap();
+        let chi = oop.resolve(&start, None).unwrap().target.unwrap();
+        assert!((chi - held).abs() < 1e-14, "{chi} {held}");
+        assert!(chi.abs() > 0.05, "{chi}");
+        let dihedral = Constraint::at_start(ConstraintKind::Dihedral([id(2), id(0), id(3), id(4)]));
+        assert_eq!(
+            improper.resolve(&start, None).unwrap().target,
+            dihedral.resolve(&start, None).unwrap().target
+        );
+        // Gradient rows and the curvature sum_k lambda_k d2c_k against central differences.
+        let set = ConstraintSet::new(&[oop.clone(), improper], &start, None).unwrap();
+        let x0 = start.coords_flat_bohr();
+        let n = x0.nrows();
+        let at = |x: &Col<f64>| start.with_flat_coords_bohr(x).unwrap();
+        let frame0 = set.frame(&start, &Col::zeros(n)).unwrap();
+        let h = 1e-5;
+        for k in 0..2 {
+            for i in 0..n {
+                let (mut up, mut down) = (x0.clone(), x0.clone());
+                up[i] += h;
+                down[i] -= h;
+                let d = (set.residuals(&at(&up)).unwrap()[k]
+                    - set.residuals(&at(&down)).unwrap()[k])
+                    / (2.0 * h);
+                assert!((d - frame0.jacobian[(k, i)]).abs() < 1e-8, "{k} {i}: {d}");
+            }
+            // A gradient along the k-th constraint gradient alone: lambda = e_k, so the
+            // curvature is the Hessian of that constraint.
+            let row = Col::from_fn(n, |i| frame0.jacobian[(k, i)]);
+            let frame = set.frame(&start, &row).unwrap();
+            assert!(
+                (frame.multipliers[k] - 1.0).abs() < 1e-9,
+                "{:?}",
+                frame.multipliers
+            );
+            for i in 0..n {
+                let (mut up, mut down) = (x0.clone(), x0.clone());
+                up[i] += h;
+                down[i] -= h;
+                let (ju, jd) = (
+                    set.frame(&at(&up), &Col::zeros(n)).unwrap().jacobian,
+                    set.frame(&at(&down), &Col::zeros(n)).unwrap().jacobian,
+                );
+                for j in 0..n {
+                    let d = (ju[(k, j)] - jd[(k, j)]) / (2.0 * h);
+                    assert!(
+                        (d - frame.curvature[(i, j)]).abs() < 1e-6,
+                        "{k} {i} {j}: {d}"
+                    );
+                }
+            }
+        }
+        // Held beyond 80 degrees: refused with the reason.
+        let steep = Constraint::with_target(
+            ConstraintKind::OutOfPlane([id(1), id(0), id(2), id(4)]),
+            85f64.to_radians(),
+        );
+        let e = ConstraintSet::new(&[steep], &start, None)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("80") && e.contains("oop 2,1,3,5"), "{e}");
     }
 
     /// A distance with noise of about 1e-9 on every evaluation (as an inner superposition

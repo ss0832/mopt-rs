@@ -317,6 +317,13 @@ def test_irc_path_holds_hard_constraints_at_every_point() -> None:
     for p in points:
         # Frozen atoms are where the start has them, bit for bit.
         assert np.array_equal(np.reshape(p, (-1, 3))[:2], np.reshape(x0, (-1, 3))[:2])
+    # The null-space method (2.5.0): the same constraints at every point.
+    within = irc_path(f, x0, constraints=held, constraint_method="nullspace", **common)  # type: ignore[arg-type]
+    points = [p for side in within.sides for p in side.points]
+    assert len(points) > 3
+    for p in points:
+        assert abs(distance(p, 1, 3) - distance(x0, 1, 3)) <= 1e-10
+        assert abs(distance(p, 2, 4) - distance(x0, 2, 4)) <= 1e-10
     with pytest.raises(ValueError, match="need atoms"):
         irc_path(f, [0.0, 0.0], fix_atoms=[1])
 

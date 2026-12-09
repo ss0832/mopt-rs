@@ -298,6 +298,19 @@ pub fn projection_constraint(
             target: angle,
             anchor: None,
         }),
+        // `oop c,a,b,d`: the angle of `a` above the plane of `b` and `d` around the centre `c`,
+        // `oop(c,a,b,d)` of `-uc` (2.5.0).
+        "oop" => Ok(Constraint {
+            kind: ConstraintKind::OutOfPlane(fixed(name, atoms_arg)?),
+            target: angle,
+            anchor: None,
+        }),
+        // `improper i,j,k,l` with the centre `i`: the dihedral i-j-k-l (CHARMM; 2.5.0).
+        "improper" => Ok(Constraint {
+            kind: ConstraintKind::Improper(fixed(name, atoms_arg)?),
+            target: angle,
+            anchor: None,
+        }),
         axis @ ("x" | "y" | "z") => {
             let [a] = fixed(name, atoms_arg)?;
             let k = usize::from(axis == "y") + 2 * usize::from(axis == "z");
@@ -316,8 +329,8 @@ pub fn projection_constraint(
         }
         "atoms_pair" => no_value(ConstraintKind::AtomPair(fixed(name, atoms_arg)?)),
         other => Err(MoptError::parse(format!(
-            "-pc: unknown constraint '{other}' (bond, fbond, angle, dihedral, x, y, z, rot, \
-             eigvec, atoms_pair)"
+            "-pc: unknown constraint '{other}' (bond, fbond, angle, dihedral, oop, improper, x, \
+             y, z, rot, eigvec, atoms_pair)"
         ))),
     }
 }
@@ -409,6 +422,19 @@ pub fn parse_constraints(p: &ParsedArgs) -> MoptResult<Vec<Constraint>> {
         }
     }
     Ok(out)
+}
+
+/// `-constraint_method` (`projection` by default).
+pub fn parse_constraint_method(
+    p: &ParsedArgs,
+) -> MoptResult<crate::pes::constraint::ConstraintMethod> {
+    crate::pes::constraint::ConstraintMethod::parse(p.get_str("constraint_method", "nullspace"))
+}
+
+/// Whether `-constraint_method` was given (not taken by default; see
+/// [`crate::opt::state_machine::OptimizerSettings::constraint_method_given`]).
+pub fn constraint_method_given(p: &ParsedArgs) -> bool {
+    p.get_opt_str("constraint_method").is_some()
 }
 
 /// Whether either side of `EXPR = VALUE` (before any `;` setting) uses a function of the cell.

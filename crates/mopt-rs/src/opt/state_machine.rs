@@ -30,7 +30,7 @@ use super::molecules::{Molecules, Motion};
 use super::registry::{MethodContext, MethodRegistry, ResolvedMethod};
 use super::stationary::{StationaryKind, StationaryPoint};
 use super::step::ccqn::CcqnSettings;
-use super::step::{ensure_finite_step, PreviousPoint, StepInput};
+use super::step::{ensure_finite_step, NullSpaceStep, PreviousPoint, StepInput};
 use super::trust::{OuterTrustRadius, TrustSettings, TrustUpdateInput};
 use super::update::{apply_update, project_out_rigid};
 use crate::coord::alignment::align_unweighted_centered;
@@ -40,12 +40,15 @@ use crate::coord::system::{back_transform, CoordinateFrame, CoordinateRegistry, 
 use crate::domain::{EvalOutput, EvalRequest, MolecularSystem};
 use crate::error::{MoptError, MoptResult, ResultExt};
 use crate::math::linalg::{col_dot, col_norm, symmetric_eigen, symmetrize};
+use crate::math::null_space::NullSpaceBasis;
 use crate::math::projection::{
     build_tr_rot_basis, project_out_basis_mat, project_out_basis_vec, project_out_tr_rot_hessian,
 };
 use crate::model_hessian::ModelHessian;
 use crate::pes::combine::{CrossingStates, EvalTask, PesExpr, SurfaceEvaluation};
-use crate::pes::constraint::{breaks_rigid_body, Constraint, ConstraintSet};
+use crate::pes::constraint::{
+    breaks_rigid_body, Constraint, ConstraintFrame, ConstraintMethod, ConstraintSet,
+};
 use crate::pes::term::{Frame, PesTerm, TermContext};
 
 /// The model Hessian that preconditions the refinement of the lowest modes of a method that takes
@@ -98,6 +101,13 @@ pub struct OptimizerSettings {
     pub ccqn: Option<CcqnSettings>,
     /// `-fix`, `-pc`: geometric constraints, held exactly (see [`crate::pes::constraint`]).
     pub constraints: Vec<Constraint>,
+    /// `-constraint_method`: how the constraints are kept (steps in their null space by
+    /// default, or the projection with stiffness; 2.5.0).
+    pub constraint_method: crate::pes::constraint::ConstraintMethod,
+    /// Whether `constraint_method` was given (on the command line, in a settings file, from
+    /// Python) rather than taken by default: a null space that does not apply is then refused
+    /// instead of falling back to the projection.
+    pub constraint_method_given: bool,
     /// `-modelhess`: model Hessian replacing the current Hessian (see
     /// [`crate::model_hessian::resolve`]); used when no exact Hessians are requested.
     pub model_hessian: Option<String>,
@@ -144,6 +154,8 @@ impl Default for OptimizerSettings {
             dissociation_distance: Some(Quantity::<Angstrom>::new(10.0).to()),
             ccqn: None,
             constraints: Vec::new(),
+            constraint_method: crate::pes::constraint::ConstraintMethod::NullSpace,
+            constraint_method_given: false,
             model_hessian: None,
             model_hessian_interval: 50,
             mode_kill: None,
@@ -163,6 +175,24 @@ pub struct CrossingReport {
     pub gap: f64,
     /// The norm of the difference of the gradients of the two states (Hartree/Bohr).
     pub gradient_difference: f64,
+}
+
+/// The problem of a step reduced to the null space of the constraints
+/// (`-constraint_method nullspace`): coefficients along the columns of `z`.
+struct ReducedStep {
+    /// The basis (optimizer coordinates x dimension).
+    z: Mat<f64>,
+    gradient: Col<f64>,
+    raw_gradient: Col<f64>,
+    /// `Z^T (H - C) Z`: the Hessian of the Lagrangian.
+    hessian: Mat<f64>,
+    bias_hessian: Option<Mat<f64>>,
+    previous: Option<PreviousPoint>,
+    /// On a search for a crossing point by gradient projection: the Newton step that closes
+    /// the gap along the difference gradient within the constraints (optimizer coordinates).
+    gap: Option<Col<f64>>,
+    /// The gradient convergence is judged by there (Cartesian; see `gap`).
+    seam_judged: Option<Col<f64>>,
 }
 
 /// What a step on a gradient projection of two states is judged by.
@@ -223,6 +253,112 @@ impl SeamPoint {
         };
         (self.mean_energy - next.mean_energy) + along + closed
     }
+}
+
+/// The gradient of a search for a crossing point by gradient projection within hard
+/// constraints, and the gradient whose multipliers the constraint frame takes.
+struct SeamWithin {
+    gradient: Col<f64>,
+    multipliers_of: Col<f64>,
+}
+
+/// A search for a crossing point by gradient projection (`-mf opt_mesx`, `opt_mesx_2`,
+/// `opt_meci`) within the hard constraints `set` at `sys`, at the seam point `seam`.
+///
+/// The combiner gives the pseudo-gradient `G = 2 dE x1 + P_b g_m` (`x1` the unit difference
+/// gradient, `P_b` the projection that removes the branching plane, `g_m` the mean gradient of
+/// the states), and the constraints were then taken out of it: `P_c G`. The two projections
+/// do not commute where `x1` is not orthogonal to the constraint gradients: `P_c P_b g_m` has
+/// a part along `P_c x1`, which the gap term can cancel, and `P_c G` vanishes at points that
+/// are no crossing (HNO with its N-O distance held "converged" with the states 7.6 mEh
+/// apart, 2.4.1). Within the constraints the gradient is instead
+///
+/// `G_c = 2 dE P_c x1 + P_cb g_m`,
+///
+/// with `P_cb` the projection that removes the constraint gradients and the branching plane
+/// together. Both terms lie within the constraints, and they are orthogonal (`P_c x1` lies in
+/// the span of `x1` and the constraint gradients), so `G_c` vanishes only where the gap is
+/// closed and the mean energy is stationary within the seam and the constraints. The gap
+/// term keeps the curvature `2 |g_1 - g_2|` along `x1` of the combiner, projected as the
+/// Hessian is: a Newton step along `P_c x1` closes the gap within the constraints. The
+/// multipliers of the constraints (their curvature in the Hessian of the Lagrangian) are
+/// those of the fit of `g_m` by the branching plane and the constraint gradients together:
+/// the frame takes them from `g_m - B theta`, `theta` the coefficients of the plane `B` in
+/// that fit.
+///
+/// A difference gradient that lies along the constraints leaves no way to the seam within
+/// them: an error (below 1e-6 of it left), a note below a tenth.
+fn seam_within_constraints(
+    set: &ConstraintSet,
+    sys: &MolecularSystem,
+    seam: &SeamPoint,
+    notes: &mut Vec<String>,
+) -> MoptResult<SeamWithin> {
+    let jacobian = set.frame(sys, &seam.mean_gradient)?.jacobian;
+    let n = jacobian.ncols();
+    let rows: Vec<Col<f64>> = (0..jacobian.nrows())
+        .map(|k| Col::from_fn(n, |i| jacobian[(k, i)]))
+        .collect();
+    let within = |v: &Col<f64>, q: &Mat<f64>| -> Col<f64> {
+        if q.ncols() == 0 {
+            v.clone()
+        } else {
+            v - q * (q.transpose() * v)
+        }
+    };
+    let qc = crate::math::linalg::orthonormalize_columns(n, &rows, 1e-10);
+    let x1 = &seam.plane[0];
+    let x1c = within(x1, &qc);
+    let share = col_norm(&x1c) / col_norm(x1).max(f64::MIN_POSITIVE);
+    if share < 1e-6 {
+        return Err(MoptError::config(format!(
+            "the difference gradient of the two states lies along the constraints \
+             ({share:.1e} of it is left within them): the seam cannot be reached while the \
+             constraints hold"
+        )));
+    }
+    if share < 0.1 {
+        notes.push(format!(
+            "Crossing search: only {share:.3} of the difference gradient lies within the \
+             constraints; they keep the search from the seam"
+        ));
+    }
+    // The fit of the mean gradient by the plane and the constraints: the plane part from the
+    // normal equations within the constraints.
+    let b: Vec<Col<f64>> = seam.plane.iter().map(|v| within(v, &qc)).collect();
+    let m = b.len();
+    let gram = Mat::from_fn(m, m, |i, j| col_dot(&b[i], &b[j]));
+    let rhs: Vec<f64> = b.iter().map(|v| col_dot(v, &seam.mean_gradient)).collect();
+    let theta: Vec<f64> = match m {
+        1 => vec![rhs[0] / gram[(0, 0)]],
+        _ => {
+            let (values, vectors) = symmetric_eigen(&gram)?;
+            let largest = values.iter().copied().fold(0.0_f64, f64::max);
+            (0..m)
+                .map(|i| {
+                    (0..m)
+                        .filter(|&k| values[k] > 1e-12 * largest)
+                        .map(|k| {
+                            let r: f64 = (0..m).map(|j| vectors[(j, k)] * rhs[j]).sum();
+                            vectors[(i, k)] * r / values[k]
+                        })
+                        .sum()
+                })
+                .collect()
+        }
+    };
+    let mut multipliers_of = seam.mean_gradient.clone();
+    for (t, v) in theta.iter().zip(&seam.plane) {
+        multipliers_of -= v * faer::Scale(*t);
+    }
+    let mut together = rows;
+    together.extend(seam.plane.iter().cloned());
+    let qcb = crate::math::linalg::orthonormalize_columns(n, &together, 1e-10);
+    let gradient = &x1c * faer::Scale(2.0 * seam.gap) + within(&seam.mean_gradient, &qcb);
+    Ok(SeamWithin {
+        gradient,
+        multipliers_of,
+    })
 }
 
 /// The part of a step along the second direction of the branching plane (cosine) from which a
@@ -463,6 +599,16 @@ pub struct GeometryOptimizer {
     /// An exact Hessian was computed at a structure whose step was taken back: the next
     /// evaluation asks for one.
     hessian_owed: bool,
+    /// Whether the surface itself does not change under rigid motions (the setting before
+    /// constraints that pin the frame turned `rigid_body_invariant` off): the rigid motions
+    /// that keep such constraints are then zero modes, left out of a null-space basis.
+    surface_invariant: bool,
+    /// The methods the null-space method was found to be the projection for, said once.
+    null_space_said: bool,
+    /// Whether the note on nearly parallel directions of the null space was given.
+    parallel_said: bool,
+    /// Whether the fall-back of the default null space to the projection was said.
+    fallback_said: bool,
 }
 
 /// A refinement of the lowest modes at the current structure: the evaluations of the
@@ -544,6 +690,7 @@ impl GeometryOptimizer {
             return Err(MoptError::config("the iteration limit must be positive"));
         }
         let mut settings = settings;
+        let surface_invariant = settings.rigid_body_invariant;
         // Frozen atoms, fixed coordinates, and oriented groups pin the frame: no re-centering
         // or rigid-body projection (MultiOptPy's `allactive_flag`).
         if breaks_rigid_body(&settings.constraints) {
@@ -703,6 +850,10 @@ impl GeometryOptimizer {
             last_refinement: None,
             taken_back_in_row: 0,
             hessian_owed: false,
+            surface_invariant,
+            null_space_said: false,
+            parallel_said: false,
+            fallback_said: false,
         };
         opt.refresh_pending()?;
         Ok(opt)
@@ -736,6 +887,17 @@ impl GeometryOptimizer {
                     moving.join(", ")
                 )));
             }
+        }
+        // Constraints that pin the frame turned the setting off, so the check above let such a
+        // term in (`Optimizer.add_term` of Python): its rigid motions are no zero modes of the
+        // surface, and the null-space method keeps them (2.5.0).
+        if self.surface_invariant
+            && surface
+                .terms()?
+                .iter()
+                .any(|t| t.frame() != Frame::Invariant)
+        {
+            self.surface_invariant = false;
         }
         // The second direction of the branching plane of a MECI search is carried over from
         // the structures before; on such a surface it is kept without the rigid-body motions
@@ -1329,6 +1491,113 @@ impl GeometryOptimizer {
     fn rigid_basis(&self) -> Option<Mat<f64>> {
         (self.coords.is_cartesian() && self.settings.rigid_body_invariant)
             .then(|| build_tr_rot_basis(&self.current, false))
+    }
+
+    /// How the constraints are kept at this iteration (`constrained`: the run has
+    /// constraints): the method of the settings, or the projection where the null space does
+    /// not apply and was not given explicitly (said once). Where it was given explicitly it is
+    /// refused there: a method that cannot take its steps in a reduced basis
+    /// ([`NullSpaceStep::Unavailable`]), and a search for a crossing point in other than
+    /// Cartesian coordinates.
+    fn constraint_method_here(
+        &mut self,
+        constrained: bool,
+        notes: &mut Vec<String>,
+    ) -> MoptResult<ConstraintMethod> {
+        let method = self.settings.constraint_method;
+        if !constrained || method != ConstraintMethod::NullSpace {
+            return Ok(method);
+        }
+        let method_refused = self
+            .methods
+            .iter()
+            .find_map(|m| match m.generator.null_space() {
+                NullSpaceStep::Unavailable(why) => {
+                    Some(format!("the method '{}' cannot take it: {why}", m.method))
+                }
+                _ => None,
+            });
+        let coordinates_refused = (self.seam.is_some() && !self.coords.is_cartesian()).then(|| {
+            "a search for a crossing point takes it in Cartesian coordinates only (-coord cart)"
+                .to_string()
+        });
+        let given = self.settings.constraint_method_given;
+        match (method_refused, coordinates_refused) {
+            (None, None) => Ok(method),
+            (Some(why), _) if given => Err(MoptError::config(format!(
+                "-constraint_method nullspace: {why}; use -constraint_method projection or \
+                 another method"
+            ))),
+            (None, Some(why)) if given => Err(MoptError::unsupported(format!(
+                "-constraint_method nullspace: {why}; use -constraint_method projection with \
+                 other coordinates"
+            ))),
+            (Some(why), _) | (None, Some(why)) => {
+                if !self.fallback_said {
+                    self.fallback_said = true;
+                    notes.push(format!(
+                        "The constraints are kept by projection: the null-space method (the \
+                         default) does not apply here ({why})"
+                    ));
+                }
+                Ok(ConstraintMethod::Projection)
+            }
+        }
+    }
+
+    /// The null space of the constraints of `cf` in the optimizer's `nq` coordinates
+    /// (`-constraint_method nullspace`): in Cartesian coordinates the coordinates a constraint
+    /// pins one by one (frozen atoms, `x`, `y`, `z`) by index; the other constraint gradients
+    /// carried into the coordinates as gradients are; and, where the surface does not change
+    /// under rigid motions, those motions (all six, five for a line; in a periodic cell the
+    /// translations; with constraints that pin the frame, also in a periodic cell, the rigid
+    /// motions that keep them), which are zero modes and no steps.
+    /// `seam` (Cartesian, carried into the coordinates as gradients are) joins the directions:
+    /// the branching plane of a search for a crossing point by gradient projection, so that the
+    /// basis is that of the constraints, the rigid motions and the seam together (their
+    /// projections one after the other would not commute).
+    fn null_space_basis(
+        &self,
+        frame: &CoordinateFrame,
+        cf: &ConstraintFrame,
+        nq: usize,
+        seam: &[Col<f64>],
+    ) -> MoptResult<NullSpaceBasis> {
+        let cartesian = self.coords.is_cartesian();
+        let nx = cf.jacobian.ncols();
+        let rows: Vec<Col<f64>> = (0..cf.jacobian.nrows())
+            .map(|k| Col::from_fn(nx, |i| cf.jacobian[(k, i)]))
+            .collect();
+        let mut pinned = Vec::new();
+        let mut directions: Vec<Col<f64>> = seam.iter().map(|d| frame.gradient_to_q(d)).collect();
+        for row in &rows {
+            let nonzero: Vec<usize> = (0..nx).filter(|&i| row[i] != 0.0).collect();
+            match nonzero.as_slice() {
+                [i] if cartesian && (row[*i].abs() - 1.0).abs() < 1e-12 => pinned.push(*i),
+                _ => directions.push(frame.gradient_to_q(row)),
+            }
+        }
+        if self.surface_invariant {
+            if cartesian {
+                let sys = &self.current;
+                if breaks_rigid_body(&self.settings.constraints) {
+                    // Also in a periodic cell: a frozen atom makes the translations of the others
+                    // motions of the surface (`rigid_motions_keeping` takes the translations of
+                    // a cell there).
+                    directions.extend(crate::math::projection::rigid_motions_keeping(sys, &rows));
+                } else if sys.has_pbc() {
+                    for c in 0..3 {
+                        directions.push(Col::from_fn(nx, |i| if i % 3 == c { 1.0 } else { 0.0 }));
+                    }
+                } else {
+                    let r = build_tr_rot_basis(sys, false);
+                    directions.extend((0..r.ncols()).map(|c| r.col(c).to_owned()));
+                }
+            } else if let Some(r) = self.internal_rigid_basis(frame) {
+                directions.extend((0..r.ncols()).map(|c| r.col(c).to_owned()));
+            }
+        }
+        NullSpaceBasis::new(nq, &pinned, &directions).context("-constraint_method nullspace")
     }
 
     /// The rigid-body motions in internal coordinates that have them, for the methods that take
@@ -1962,19 +2231,46 @@ impl GeometryOptimizer {
             notes.extend(set.notes().iter().cloned());
             self.constraints = Some(set);
         }
+        // A search for a crossing point by gradient projection within hard constraints: see
+        // [`seam_within_constraints`]. Its gradient replaces the pseudo-gradient of the
+        // combiner, and the constraint frame takes the multipliers of the fit of the mean
+        // gradient by the branching plane and the constraints together.
+        let seam_within = match (&seam_now, &self.constraints) {
+            (Some(s), Some(set)) if !s.plane.is_empty() => {
+                Some(seam_within_constraints(set, &self.current, s, &mut notes)?)
+            }
+            _ => None,
+        };
+        let biased_grad = match &seam_within {
+            Some(w) => {
+                let mut g = w.gradient.clone();
+                if !self.settings.fragments.is_empty() {
+                    average_over_fragments(&mut g, &self.settings.fragments);
+                }
+                g
+            }
+            None => biased_grad,
+        };
         let cframe = self
             .constraints
             .as_ref()
-            .map(|c| c.frame(&self.current, &biased_grad))
+            .map(|c| {
+                let of = seam_within
+                    .as_ref()
+                    .map_or(&biased_grad, |w| &w.multipliers_of);
+                c.frame(&self.current, of)
+            })
             .transpose()?;
         let projection = cframe
             .as_ref()
             .map(|cf| ConstraintProjection::new(&frame, cf))
             .transpose()?;
-        // The gradient without the constraint forces decides convergence.
-        let free_grad = match &cframe {
-            Some(cf) => cf.project_gradient(&biased_grad),
-            None => biased_grad.clone(),
+        // The gradient without the constraint forces decides convergence (that of a crossing
+        // search within constraints has none: its multipliers are not those of this frame).
+        let free_grad = match (&cframe, &seam_within) {
+            (Some(_), Some(_)) => biased_grad.clone(),
+            (Some(cf), None) => cf.project_gradient(&biased_grad),
+            (None, _) => biased_grad.clone(),
         };
         let mut g_q = frame.gradient_to_q(&biased_grad);
         if let Some(p) = &projection {
@@ -2224,6 +2520,9 @@ impl GeometryOptimizer {
                 );
             }
         }
+        // How the constraints are kept at this iteration (before the step input borrows the
+        // optimizer).
+        let method = self.constraint_method_here(cframe.is_some(), &mut notes)?;
         let rigid = inertia_basis.or_else(|| self.internal_rigid_basis(&frame));
         let x = self.current.coords_flat_bohr();
         let step_hessian = match (&projection, &cframe) {
@@ -2246,12 +2545,136 @@ impl GeometryOptimizer {
             cartesian_coordinates: self.coords.is_cartesian(),
             frame: Some(&frame),
             cartesian_gradient: Some(&free_grad),
+            basis: None,
+        };
+        // -constraint_method nullspace: the methods with a Hessian take their step in the null
+        // space of the constraints and of the rigid motions, with the Hessian of the
+        // Lagrangian reduced to it (no stiffness across the constraints); the step comes back
+        // through the basis. Methods without a Hessian keep the full coordinates (the same
+        // steps). The enhancers see the full input and step.
+        // On a search for a crossing point by gradient projection the basis leaves out the
+        // branching plane as well: the energy is minimized within the seam, where the reduced
+        // pseudo-gradient is the reduced mean gradient, and the gap is closed by a Newton step
+        // along the difference gradient taken into the null space of the constraints alone.
+        let seam_plane: Vec<Col<f64>> = match (&self.seam, method) {
+            (Some(s), ConstraintMethod::NullSpace) => s.plane.clone(),
+            _ => Vec::new(),
+        };
+        let reduced = match (&cframe, method) {
+            (Some(cf), ConstraintMethod::NullSpace) => {
+                let ns = self.null_space_basis(&frame, cf, g_q.nrows(), &seam_plane)?;
+                let gap = match (&self.seam, seam_plane.first()) {
+                    (Some(s), Some(x1)) => {
+                        // Cartesian coordinates (`constraint_method_here`).
+                        let within = self.null_space_basis(&frame, cf, g_q.nrows(), &[])?;
+                        let x1q = frame.gradient_to_q(x1);
+                        let xc = within.reduce(&x1q);
+                        // `seam_within_constraints` has refused a difference gradient along
+                        // the constraints and noted a small share of it within them.
+                        let kept = xc.norm_l2();
+                        // dE changes by |g1 - g2| x1 . u = |g1 - g2| |xc| along the unit u.
+                        let u = within.expand(&xc) * faer::Scale(1.0 / kept);
+                        let alpha = -s.gap / (s.difference * kept);
+                        // Judged by the mean gradient within the seam and the constraints, and
+                        // the gap along u as the pseudo-gradient has it (2 dE): the projected
+                        // pseudo-gradient does not vanish at the crossing point where the
+                        // difference gradient is not orthogonal to the constraints.
+                        let judged = ns.expand(&ns.reduce(&g_q)) + &u * faer::Scale(2.0 * s.gap);
+                        Some((&u * faer::Scale(alpha), judged))
+                    }
+                    _ => None,
+                };
+                let (gap, seam_judged) = match gap {
+                    Some((step, judged)) => (Some(step), Some(judged)),
+                    None => (None, None),
+                };
+                // Said where the method was asked for; the default says nothing about it.
+                for m in &self.methods {
+                    if m.generator.null_space() == NullSpaceStep::SameAsProjection
+                        && !self.null_space_said
+                        && self.settings.constraint_method_given
+                    {
+                        notes.push(format!(
+                            "-constraint_method nullspace: '{}' uses no Hessian, so its steps \
+                             are those of the projection",
+                            m.method
+                        ));
+                    }
+                }
+                if !self.null_space_said {
+                    notes.push(format!(
+                        "Null-space method: {} of {} coordinates free ({} pinned, {} independent \
+                         constraint and rigid-motion directions, {} redundant); the step methods \
+                         with a Hessian take the Hessian of the Lagrangian there",
+                        ns.dimension(),
+                        ns.coordinates(),
+                        ns.pinned(),
+                        ns.rank(),
+                        ns.redundant()
+                    ));
+                    self.null_space_said = true;
+                }
+                if ns.nearly_parallel() && !self.parallel_said {
+                    self.parallel_said = true;
+                    notes.push(format!(
+                        "Null-space method: two of the constraint and rigid-motion directions are \
+                         nearly parallel (smallest singular value {:.1e} of the largest)",
+                        ns.smallest_kept().unwrap_or(0.0)
+                    ));
+                }
+                let lagrangian = &self.hessian - frame.hessian_to_q(&cf.curvature);
+                Some(ReducedStep {
+                    z: ns.full_basis(),
+                    gradient: ns.reduce(&g_q),
+                    raw_gradient: ns.reduce(&raw_q),
+                    hessian: ns.reduce_matrix(&lagrangian),
+                    bias_hessian: bias_hessian_q.as_ref().map(|b| ns.reduce_matrix(b)),
+                    previous: self.previous.as_ref().map(|p| PreviousPoint {
+                        energy: p.point.energy,
+                        gradient: ns.reduce(&p.point.gradient),
+                        raw_gradient: ns.reduce(&p.point.raw_gradient),
+                        step: ns.reduce(&p.point.step),
+                    }),
+                    gap,
+                    seam_judged,
+                })
+            }
+            _ => None,
         };
         let mut proposals = Vec::with_capacity(self.methods.len());
         for m in &mut self.methods {
-            let mut dq = m.generator.propose(&input).context(m.method.clone())?;
+            let within_basis = reduced
+                .as_ref()
+                .filter(|_| m.generator.null_space() == NullSpaceStep::Reduced);
+            let mut dq = match within_basis {
+                // Nothing left to move (the constraints, the rigid motions and a seam take
+                // every coordinate): no step within the basis, as the projection takes none.
+                Some(r) if r.z.ncols() == 0 => Col::zeros(r.z.nrows()),
+                Some(r) => {
+                    let within = StepInput {
+                        gradient: &r.gradient,
+                        raw_gradient: &r.raw_gradient,
+                        previous: r.previous.as_ref(),
+                        hessian: &r.hessian,
+                        bias_hessian: r.bias_hessian.as_ref(),
+                        rigid_body_basis: None,
+                        basis: Some(&r.z),
+                        ..input
+                    };
+                    let t = m.generator.propose(&within).context(m.method.clone())?;
+                    &r.z * &t
+                }
+                None => m.generator.propose(&input).context(m.method.clone())?,
+            };
             for e in &mut m.enhancers {
                 dq = e.enhance(&input, dq).context(e.name().to_string())?;
+            }
+            // The step that closes the gap of a crossing search joins the steps within the
+            // basis, which leaves out the difference gradient; a method that takes the full
+            // coordinates has the gap term `2 dE P_c x1` in its gradient and closes the gap
+            // by it, as with the projection.
+            if let Some(gap) = within_basis.and_then(|r| r.gap.as_ref()) {
+                dq += gap;
             }
             proposals.push(dq);
         }
@@ -2298,7 +2721,9 @@ impl GeometryOptimizer {
         // a search stood for 226 iterations at a composite gradient of 1.3e-4 Hartree/Bohr
         // whose part along the rigid-body motions was 99.99 % of its length). On one state, and
         // on the other combinations of two states, the gradient has no such part.
-        let judged = if self.surface.is_two_state()
+        let judged = if let Some(seam) = reduced.as_ref().and_then(|r| r.seam_judged.clone()) {
+            seam
+        } else if self.surface.is_two_state()
             && self.settings.rigid_body_invariant
             && !self.current.has_pbc()
         {

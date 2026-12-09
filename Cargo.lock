@@ -564,21 +564,21 @@ dependencies = [
 
 [[package]]
 name = "mopt-chem"
-version = "2.4.1"
+version = "2.5.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "mopt-descriptors"
-version = "2.4.1"
+version = "2.5.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "mopt-py"
-version = "2.4.1"
+version = "2.5.0"
 dependencies = [
  "faer",
  "mopt-rs",
@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "mopt-rs"
-version = "2.4.1"
+version = "2.5.0"
 dependencies = [
  "ctrlc",
  "faer",
@@ -600,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "mopt-wasm"
-version = "2.4.1"
+version = "2.5.0"
 dependencies = [
  "mopt-chem",
  "mopt-descriptors",

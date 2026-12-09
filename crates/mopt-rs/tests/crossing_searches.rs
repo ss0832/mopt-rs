@@ -1,7 +1,7 @@
 //! Searches for crossing points of two states (`-mf opt_mesx`, `-mf opt_meci`) at their edges:
 //! the check of the branching plane that runs out of corrections, the check under
 //! constraints, and two states whose gradients are the same everywhere (no direction that
-//! closes the gap).
+//! closes the gap), and a crossing point within constraints by the null-space method.
 //!
 //! This file is part of mopt-rs.
 //! Copyright (C) 2023-2026 ss0832
@@ -17,7 +17,7 @@ use mopt_rs::opt::convergence::ConvergenceCriteria;
 use mopt_rs::opt::crossing_check::CrossingCheckSettings;
 use mopt_rs::opt::state_machine::{Action, GeometryOptimizer, OptimizerSettings, Termination};
 use mopt_rs::pes::combine::{model_function, two_states, TaskSpec};
-use mopt_rs::pes::constraint::{Constraint, ConstraintKind};
+use mopt_rs::pes::constraint::{Constraint, ConstraintKind, ConstraintMethod};
 use mopt_rs::pes::Calculator;
 use mopt_rs::workflow::CalculatorSet;
 
@@ -332,6 +332,9 @@ fn the_check_of_the_branching_plane_holds_the_constraints() {
     };
     let mut s = settings();
     s.criteria = ConvergenceCriteria::NORMAL;
+    // The method this test was written for (the null space is the default from 2.5.0).
+    s.constraint_method = ConstraintMethod::Projection;
+    s.constraint_method_given = true;
     s.constraints = vec![Constraint::at_start(ConstraintKind::Frozen(vec![
         AtomId::new(1),
     ]))];
@@ -615,4 +618,165 @@ fn a_crossing_without_a_cone_ends_at_the_minimum_of_its_seam() {
     let (termination, _, mean, _) = search(false);
     assert_eq!(termination, Some(Termination::Converged));
     assert!(mean > seam_minimum + 1e-4, "{mean} against {seam_minimum}");
+}
+
+#[test]
+fn both_methods_find_the_crossing_point_within_constraints() {
+    // The spin wells cross on the plane x = 0.52 (the gap is x - 0.52). The first atom is
+    // held at its distance d from a frozen second atom at (0, 1, 0): within the sphere, the
+    // crossing point lowest in the mean of the wells is the point of the circle on the plane
+    // nearest to the axis y = z = 0, (0.52, 1 - sqrt(d^2 - 0.52^2), 0). The difference
+    // gradient (along x) is not orthogonal to the distance, so the projections of the
+    // constraints and of the seam do not commute: before 2.5.0 the projection stopped where
+    // the gap term and the projected mean gradient cancelled, off the seam (x = 0.68 on the
+    // line x + y = 1 of the analysis; HNO with its N-O distance held, 7.6 mEh apart).
+    let start = [0.3, 0.2, 0.05];
+    let frozen = [0.0, 1.0, 0.0];
+    let d = (0..3)
+        .map(|i| (start[i] - frozen[i]).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    let expected = [0.52, 1.0 - (d * d - 0.52 * 0.52).sqrt(), 0.0];
+    for method in [ConstraintMethod::Projection, ConstraintMethod::NullSpace] {
+        let mut s = settings();
+        s.criteria = ConvergenceCriteria::TIGHT;
+        s.constraint_method = method;
+        s.constraints = vec![
+            Constraint::at_start(ConstraintKind::Frozen(vec![AtomId::new(1)])),
+            Constraint::at_start(ConstraintKind::Distance(
+                vec![AtomId::new(0)],
+                vec![AtomId::new(1)],
+            )),
+        ];
+        let surface = two_states(
+            model_function("opt_mesx", None, None).unwrap(),
+            TaskSpec::whole("State2").spin_charge(SpinCharge::new(0, 3)),
+        )
+        .unwrap();
+        let mut opt = GeometryOptimizer::new(s, structure(&[start, frozen])).unwrap();
+        opt.set_surface(surface).unwrap();
+        let (termination, notes) = run(&mut opt, &SpinWells).unwrap();
+        let name = method.name();
+        assert_eq!(
+            termination,
+            Some(Termination::Converged),
+            "{name}: {notes:?}"
+        );
+        assert_eq!(
+            notes.iter().any(|n| n.starts_with("Null-space method:")),
+            method == ConstraintMethod::NullSpace,
+            "{name}: {notes:?}"
+        );
+        let p = position(opt.current(), 0);
+        // The gap is x - 0.52. The null-space method closes it by a Newton step (exact for
+        // these linear wells); the projection stops where its gap term `2 dE P_c x1` is below
+        // the largest force of the tight criteria, 1.5e-5 (|P_c x1| > 0.5 here). Before 2.5.0
+        // it stopped off the seam.
+        let gap_bound = match method {
+            ConstraintMethod::NullSpace => 1e-6,
+            ConstraintMethod::Projection => 1.5e-5,
+        };
+        assert!(
+            (p[0] - 0.52).abs() < gap_bound,
+            "{name}: the gap is left: {p:?}"
+        );
+        assert!(
+            (0..3).all(|i| (p[i] - expected[i]).abs() < 1e-4),
+            "{name}: {p:?} against {expected:?}"
+        );
+        let held = (0..3)
+            .map(|i| (p[i] - frozen[i]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        assert!((held - d).abs() < 1e-10, "{name}: {held} against {d}");
+        assert_eq!(position(opt.current(), 1), frozen, "{name}");
+    }
+}
+
+/// A method without a Hessian takes the full coordinates with both methods, and the gap term
+/// `2 dE P_c x1` of its gradient closes the gap: the null-space method adds no Newton step of
+/// the gap to its step, so the steps are those of the projection. (Before, it added one on top:
+/// L-BFGS on HNO with its N-O distance held, g-xTB, ran its 299 iterations without converging,
+/// against 25 with the projection.)
+#[test]
+fn a_gradient_method_takes_the_same_steps_with_both_methods_in_a_crossing_search() {
+    let start = [0.3, 0.2, 0.05];
+    let frozen = [0.0, 1.0, 0.0];
+    let mut paths: Vec<Vec<[f64; 3]>> = Vec::new();
+    for method in [ConstraintMethod::Projection, ConstraintMethod::NullSpace] {
+        let mut s = settings();
+        s.methods = vec!["lbfgs".to_string()];
+        s.constraint_method = method;
+        s.constraints = vec![
+            Constraint::at_start(ConstraintKind::Frozen(vec![AtomId::new(1)])),
+            Constraint::at_start(ConstraintKind::Distance(
+                vec![AtomId::new(0)],
+                vec![AtomId::new(1)],
+            )),
+        ];
+        let surface = two_states(
+            model_function("opt_mesx", None, None).unwrap(),
+            TaskSpec::whole("State2").spin_charge(SpinCharge::new(0, 3)),
+        )
+        .unwrap();
+        let mut opt = GeometryOptimizer::new(s, structure(&[start, frozen])).unwrap();
+        opt.set_surface(surface).unwrap();
+        let mut path = Vec::new();
+        while let Action::Evaluate(tasks) = opt.ask() {
+            path.push(position(opt.current(), 0));
+            let results = CalculatorSet::single(&SpinWells).evaluate(&tasks).unwrap();
+            opt.tell(results).unwrap();
+        }
+        assert_eq!(
+            opt.termination(),
+            Some(Termination::Converged),
+            "{}: {} evaluations",
+            method.name(),
+            path.len()
+        );
+        let p = position(opt.current(), 0);
+        assert!((p[0] - 0.52).abs() < 1.5e-5, "{}: {p:?}", method.name());
+        paths.push(path);
+    }
+    // The same structures at every iteration both runs took; the criteria (within the seam
+    // and the constraints for the null space) may end one a step apart.
+    for (k, (a, b)) in paths[0].iter().zip(&paths[1]).enumerate() {
+        assert!(
+            (0..3).all(|i| (a[i] - b[i]).abs() < 1e-12),
+            "iteration {k}: {a:?} {b:?}"
+        );
+    }
+    assert!(
+        paths[0].len().abs_diff(paths[1].len()) <= 1,
+        "{} and {} evaluations",
+        paths[0].len(),
+        paths[1].len()
+    );
+}
+
+#[test]
+fn a_difference_gradient_along_the_constraints_is_refused() {
+    // The first atom held on the plane x = 0.3 (its x coordinate fixed): the gap, x - 0.52,
+    // cannot change, and the seam cannot be reached.
+    for method in [ConstraintMethod::Projection, ConstraintMethod::NullSpace] {
+        let mut s = settings();
+        s.constraint_method = method;
+        s.constraints = vec![Constraint::at_start(ConstraintKind::Coordinate(
+            AtomId::new(0),
+            0,
+        ))];
+        let surface = two_states(
+            model_function("opt_mesx", None, None).unwrap(),
+            TaskSpec::whole("State2").spin_charge(SpinCharge::new(0, 3)),
+        )
+        .unwrap();
+        let mut opt = GeometryOptimizer::new(s, structure(&[[0.3, 0.2, 0.05]])).unwrap();
+        opt.set_surface(surface).unwrap();
+        let err = run(&mut opt, &SpinWells).expect_err("refused").to_string();
+        assert!(
+            err.contains("lies along the constraints"),
+            "{}: {err}",
+            method.name()
+        );
+    }
 }

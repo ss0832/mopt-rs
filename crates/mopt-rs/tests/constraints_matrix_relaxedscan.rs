@@ -7,6 +7,9 @@
 //! a variable cell cannot hold is refused with the reason, and each point's `settings.json`
 //! says what it holds.
 //!
+//! The molecule and the periodic cell run again with `-constraint_method nullspace` (2.5.0):
+//! the same assertions, and the log of the scan says that the null space was used.
+//!
 //! This file is part of mopt-rs.
 //! Copyright (C) 2023-2026 ss0832
 //! SPDX-License-Identifier: GPL-3.0-or-later
@@ -155,8 +158,29 @@ fn context(
         let settings =
             std::fs::read_to_string(dir.join(kind).join(&name0).join("settings.json")).unwrap();
         assert!(settings.contains(scan[1]), "{cell}: {settings}");
+        if calc.contains(&"nullspace") {
+            // Every point is an optimization within the null space (2.5.0).
+            assert!(settings.contains("nullspace"), "{cell}: {settings}");
+            assert!(null_space_logged(&dir.join(kind).join(&name0)), "{cell}");
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Whether a log file under `dir` (any depth) says that the null-space method was used.
+fn null_space_logged(dir: &std::path::Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let path = e.path();
+        if path.is_dir() {
+            null_space_logged(&path)
+        } else {
+            path.extension().is_some_and(|x| x == "log")
+                && std::fs::read_to_string(&path).is_ok_and(|t| t.contains("Null-space method:"))
+        }
+    })
 }
 
 #[test]
@@ -164,10 +188,36 @@ fn user_constraints_in_a_scan_of_a_molecule() {
     context(
         "molecule",
         BUTANE,
-        &["-os", "gfnff"],
+        &["-os", "gfnff", "-constraint_method", "projection"],
         ["bond", "1,5", "1.06,1.14"],
         [2, 3, 4, 1],
         (&[2, 8, 9], &[3, 10, 11]),
+        false,
+    );
+}
+
+#[test]
+fn user_constraints_in_a_scan_of_a_molecule_in_the_null_space() {
+    context(
+        "molecule_nullspace",
+        BUTANE,
+        &["-os", "gfnff", "-constraint_method", "nullspace"],
+        ["bond", "1,5", "1.06,1.14"],
+        [2, 3, 4, 1],
+        (&[2, 8, 9], &[3, 10, 11]),
+        false,
+    );
+}
+
+#[test]
+fn user_constraints_in_a_scan_in_a_periodic_cell_in_the_null_space() {
+    context(
+        "periodic_nullspace",
+        AR7,
+        &["-os", "lj", "-constraint_method", "nullspace"],
+        ["bond", "6,7", "4.00,4.20"],
+        [1, 2, 3, 4],
+        (&[1, 2], &[3, 4]),
         false,
     );
 }
@@ -177,7 +227,7 @@ fn user_constraints_in_a_scan_in_a_periodic_cell() {
     context(
         "periodic",
         AR7,
-        &["-os", "lj"],
+        &["-os", "lj", "-constraint_method", "projection"],
         ["bond", "6,7", "4.00,4.20"],
         [1, 2, 3, 4],
         (&[1, 2], &[3, 4]),

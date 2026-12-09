@@ -558,6 +558,7 @@ impl VectorOptimizer {
             cartesian_coordinates: true,
             frame: None,
             cartesian_gradient: Some(&gradient),
+            basis: None,
         };
         let mut proposals = Vec::with_capacity(self.methods.len());
         for m in &mut self.methods {

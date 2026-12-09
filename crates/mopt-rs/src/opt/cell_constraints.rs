@@ -40,7 +40,7 @@ use crate::domain::{AtomId, EvalOutput, MolecularSystem};
 use crate::error::{MoptError, MoptResult};
 use crate::math::ad::{angle_between, Scalar};
 use crate::pes::bias::engine::norm;
-use crate::pes::bias::restraints::dihedral_angle;
+use crate::pes::bias::restraints::{dihedral_angle, out_of_plane};
 use crate::pes::bias::{AdBias, Clock, Geom, GeometricBias};
 use crate::pes::constraint::{Constraint, ConstraintAnchor, ConstraintKind, GUARANTEE};
 use crate::pes::stress::{term_stress, Stress, DEFAULT_STRAIN_STEP};
@@ -55,6 +55,8 @@ enum Geometry {
     Distance(Vec<AtomId>, Vec<AtomId>),
     Angle([AtomId; 3]),
     Dihedral([AtomId; 4]),
+    /// `[c, a, b, d]`: `oop(c,a,b,d)` of `-uc` (2.5.0).
+    OutOfPlane([AtomId; 4]),
 }
 
 impl GeometricBias for Geometry {
@@ -63,6 +65,7 @@ impl GeometricBias for Geometry {
             Self::Distance(..) => "distance constraint",
             Self::Angle(_) => "angle constraint",
             Self::Dihedral(_) => "dihedral constraint",
+            Self::OutOfPlane(_) => "out-of-plane constraint",
         }
     }
 
@@ -70,7 +73,7 @@ impl GeometricBias for Geometry {
         match self {
             Self::Distance(a, b) => a.iter().chain(b).copied().collect(),
             Self::Angle(a) => a.to_vec(),
-            Self::Dihedral(a) => a.to_vec(),
+            Self::Dihedral(a) | Self::OutOfPlane(a) => a.to_vec(),
         }
     }
 
@@ -82,6 +85,9 @@ impl GeometricBias for Geometry {
             // check of the output with the name of the constraint.
             Self::Dihedral([a, b, c, d]) => dihedral_angle(g.d(*b, *a), g.d(*c, *b), g.d(*d, *c))
                 .unwrap_or(T::from_f64(f64::NAN)),
+            Self::OutOfPlane([c, a, b, d]) => {
+                out_of_plane(g.d(*a, *c), g.d(*b, *c), g.d(*d, *c)).unwrap_or(T::from_f64(f64::NAN))
+            }
         }
     }
 
@@ -254,13 +260,20 @@ pub fn cell_constraints(
                     target()?,
                 )?;
             }
-            (ConstraintKind::Dihedral(a), _) => {
+            (ConstraintKind::Dihedral(a) | ConstraintKind::Improper(a), _) => {
                 check_atoms(a.iter(), n)?;
                 set.push(
                     function(
                         Arc::new(AdBias::new(Geometry::Dihedral(*a))),
                         Some(2.0 * PI),
                     ),
+                    target()?,
+                )?;
+            }
+            (ConstraintKind::OutOfPlane(a), _) => {
+                check_atoms(a.iter(), n)?;
+                set.push(
+                    function(Arc::new(AdBias::new(Geometry::OutOfPlane(*a))), None),
                     target()?,
                 )?;
             }

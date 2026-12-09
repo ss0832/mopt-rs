@@ -233,6 +233,29 @@ pub fn run_command_with_parts(
     // this command goes to standard error (until the end of the command).
     let to_pipe = parsed.get_bool("print_xyz", false) || parsed.get_bool("print_molden", false);
     crate::core_infra::log::console_to_stderr(to_pipe);
+    // -constraint_method nullspace where the command itself takes no step with a Hessian: said
+    // once, not ignored silently (2.5.0).
+    // Only where it was asked for (it is the default from 2.5.0).
+    let null_space = constraints::constraint_method_given(&parsed)
+        && matches!(
+            constraints::parse_constraint_method(&parsed),
+            Ok(crate::pes::constraint::ConstraintMethod::NullSpace)
+        );
+    let what = match name {
+        "nebmain" | "ieipmain" => Some(
+            "the chain keeps its constraints by projection (its relaxation takes no step with a \
+             Hessian, so the steps are the same); the optimizations that follow it take the \
+             null-space method",
+        ),
+        "mdmain" => Some(
+            "the dynamics keeps its constraints as always (no Hessian enters it); the option \
+             changes nothing there",
+        ),
+        _ => None,
+    };
+    if let (true, Some(what)) = (null_space, what) {
+        console.info(&format!("{name}: -constraint_method nullspace: {what}"));
+    }
     let result = match name {
         "optmain" => optmain::OptmainConfig::from_args(&parsed)
             .and_then(|mut c| {

@@ -159,6 +159,9 @@ fn event_dict<'py>(py: Python<'py>, event: &IrcEvent) -> PyResult<Bound<'py, PyD
 /// `constraints`, `user_constraints`, `constraint_functions`, as for `Optimizer`): they are
 /// resolved once at `x` (every target that is not given is the value at `x`), as `ircmain`
 /// resolves them at its input, and every point of the path holds them to 1e-10.
+/// `constraint_method` is `"nullspace"` (the default: the steps of LQA within the null space of
+/// the constraints; HPC takes the steps of the projection with both) or `"projection"`
+/// (`-constraint_method`).
 #[pyclass(name = "Irc")]
 pub struct PyIrc {
     inner: Mutex<Irc>,
@@ -216,6 +219,7 @@ impl PyIrc {
         constraints = None,
         user_constraints = None,
         constraint_functions = None,
+        constraint_method = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -235,7 +239,14 @@ impl PyIrc {
         constraints: Option<Vec<String>>,
         user_constraints: Option<Vec<String>>,
         constraint_functions: Option<Vec<Bound<'_, PyAny>>>,
+        constraint_method: Option<&str>,
     ) -> PyResult<Self> {
+        let null_space = constraint_method
+            .map(mopt_rs::pes::constraint::ConstraintMethod::parse)
+            .transpose()
+            .map_err(err)?
+            .unwrap_or_default()
+            == mopt_rs::pes::constraint::ConstraintMethod::NullSpace;
         let held = super::held_constraints(
             fix_atoms,
             constraints,
@@ -278,7 +289,10 @@ impl PyIrc {
         } else {
             let resolved = resolve_for_run(&held, &sys).map_err(err)?;
             let set = ConstraintSet::new(&resolved, &sys, None).map_err(err)?;
-            space.with_constraints(set).map_err(err)?
+            space
+                .with_constraints(set)
+                .map_err(err)?
+                .with_null_space(null_space)
         };
         Self::with_space(
             space,

@@ -216,6 +216,7 @@ impl<'a> CommandJobs<'a> {
             Some(s) => s.clone(),
             None => IrcSettings {
                 project_updates: config.optmain.settings.project_updates,
+                constraint_method: config.optmain.settings.constraint_method,
                 ..IrcSettings::from_multioptpy("0.1", "300", "lqa")?
             },
         };

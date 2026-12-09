@@ -196,6 +196,18 @@ of the run (eigenvector constraints at the first Hessian). `freqmain` with const
 analyses one structure: `-path`, `-anharmonic`, `-local_modes`, `-partial_atoms`, the
 phonons, the orbitals, `-mf`, and `-oniom` are refused with them.
 
+With the null-space method (the default from 2.5.0; `-constraint_method projection` gives the
+projected analysis above) the Hessian of the Lagrangian is diagonalized
+within the null space of the constraint gradients and of the rigid motions taken out
+(`vib::transverse_modes`): the table lists only the vibrations within the constraints, without
+the modes of zero for the directions taken out, and the wavenumbers are those of the
+projection. With fixed atoms they agree with the partial Hessian of the other atoms in the
+frame of the fixed ones (`-partial_atoms ... -partial_hessian frozen`), which has one more
+mode: the rotation about the line through two fixed atoms, whose curvature comes from the
+forces on the fixed atoms (ethanol with its carbon atoms fixed, g-xTB: the twenty
+wavenumbers agree to 0.01 cm^-1, and the partial Hessian adds -14.6 cm^-1; test
+`null_space_constraints`).
+
 Example: water with GFN0-xTB and one O-H bond held at 1.8 Angstrom (far beyond the
 inflection of its curve). The bare Hessian has one imaginary frequency along the bond; on
 the constraint surface the two vibrations left are real (`imaginary_modes` 0 instead of 1;

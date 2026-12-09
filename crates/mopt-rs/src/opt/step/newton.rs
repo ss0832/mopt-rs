@@ -28,7 +28,7 @@
 
 use faer::{Col, Mat};
 
-use super::{StepGenerator, StepInput};
+use super::{NullSpaceStep, StepGenerator, StepInput};
 use crate::error::MoptResult;
 use crate::math::linalg::{symmetric_eigen, symmetrize};
 use crate::math::projection::{project_out_basis_mat, project_out_basis_vec};
@@ -133,6 +133,18 @@ impl StepGenerator for Newton {
 
     fn uses_hessian(&self) -> bool {
         true
+    }
+
+    fn null_space(&self) -> NullSpaceStep {
+        if self.momentum.is_some() {
+            NullSpaceStep::Unavailable(
+                "it keeps a Hessian of its own across steps, in coordinates that a null-space \
+                 basis changes at every step"
+                    .to_string(),
+            )
+        } else {
+            NullSpaceStep::Reduced
+        }
     }
 
     fn propose(&mut self, input: &StepInput<'_>) -> MoptResult<Col<f64>> {

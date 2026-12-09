@@ -756,7 +756,9 @@ pub fn phenomenological(r: &Resolved, high_pressure: Mat<f64>) -> MoptResult<Phe
             eigen_note = Some("fewer grains than species".to_string());
         } else if worst > 1e-8 {
             eigen_note = Some(format!(
-                "the slow eigenvectors are not resolved in double precision (their components                  on the species sum to {worst:.1e} of their largest instead of 0: the weights of                  the species span too many orders); the contraction is the result"
+                "the slow eigenvectors are not resolved in double precision (their components \
+                 on the species sum to {worst:.1e} of their largest instead of 0: the weights of \
+                 the species span too many orders); the contraction is the result"
             ));
         } else if inv.col_iter().all(|c| c.iter().all(|v| v.is_finite())) {
             let lambda = Mat::from_fn(

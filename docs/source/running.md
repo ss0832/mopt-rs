@@ -381,7 +381,9 @@ objective such as `"mb2d"`); or an `OniomCalculator`. `options` takes the option
 `inserted` (`-p`), `equal_spacing` (`-ad`), `coordinates` (`-coord`), `surrogate`
 (`-neb_opt gp=on`), and `update_projection` (`-update_proj`) override them. `Optimizer`, `Irc`
 (and `irc_path`), and `StepMethod` take `update_projection=False` as well (`-update_proj off`;
-`StepMethod.propose` takes the rigid motions of the point as `rigid_basis=`). With `symbols` the images are structures: `charge`,
+`StepMethod.propose` takes the rigid motions of the point as `rigid_basis=`). `Optimizer` and
+`Irc` (and `irc_path`) take `constraint_method="nullspace"` (the default from 2.5.0: the steps
+within the null space of their constraints) or `"projection"` (`-constraint_method`). With `symbols` the images are structures: `charge`,
 `multiplicity`, `cell_bohr` and `pbc` (as for `Optimizer`; every image in the cell of the
 first, every atom following its nearest periodic image), and the constraints `fix_atoms`,
 `constraints`, `user_constraints`, `constraint_functions` (the spelling of `Optimizer`) or

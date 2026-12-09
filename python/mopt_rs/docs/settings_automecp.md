@@ -43,7 +43,10 @@ minimizations.
 **One surface.** As in `run_mapper`, the keys of the surface are given once in
 `step1_settings`, and steps 2 and 3 take them where they do not set them; steps that differ
 there are refused. The file has no `shared_settings`, and the mapper refuses constraints and
-bias potentials with several states.
+bias potentials with several states (so `constraint_method` of a step block has nothing to act
+on here). A crossing point within hard constraints is searched with `optmain -mf opt_mesx`
+(or `opt_meci`) and `-pc`, `-fix`, `-uc`, with either method of `-constraint_method`
+([optimization](optimization.md), "Crossing points within constraints").
 
 ## The command line and the file
 

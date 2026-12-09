@@ -300,7 +300,9 @@ impl Walk {
             return Ok(None);
         }
         let kappa = (&tangent - &t0) * (1.0 / ds);
-        let (values, vectors) = symmetric_eigen(&self.model.total(&self.space, value))?;
+        let total = self.model.total(&self.space, value);
+        let within = self.space.hessian_within(&self.space.from_mw(q), &total)?;
+        let (values, vectors) = symmetric_eigen(&within)?;
         let n = values.nrows();
         let couplings = (0..n)
             .filter(|&k| values[k] > 1e-8)

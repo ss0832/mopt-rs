@@ -272,7 +272,7 @@ pub(crate) fn fractions_of(chain: &[Col<f64>], kind: ChainKind) -> Vec<f64> {
 /// The period of the residual of a constraint kind (`None`: not periodic).
 fn period_of(kind: &ConstraintKind) -> Option<f64> {
     match kind {
-        ConstraintKind::Dihedral(_) => Some(2.0 * PI),
+        ConstraintKind::Dihedral(_) | ConstraintKind::Improper(_) => Some(2.0 * PI),
         ConstraintKind::Function(f) => f.period,
         _ => None,
     }

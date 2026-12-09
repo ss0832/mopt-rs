@@ -337,6 +337,8 @@ fn free_energy(
     let mut settings = *settings;
     settings.project_rigid = project_rigid;
     settings.thermo.multiplicity = sys.spin_charge.multiplicity.max(1);
+    // The whole surface, no constraints: the method of keeping them changes nothing (2.5.0).
+    settings.null_space = false;
     let (analysis, found) = crate::vib::analyze_keeping(sys, hessian, energy, &settings, choices)?;
     let used = choices.copied().unwrap_or(found);
     let response =

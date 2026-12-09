@@ -25,7 +25,7 @@
 
 use faer::Col;
 
-use super::{StepGenerator, StepInput};
+use super::{NullSpaceStep, StepGenerator, StepInput};
 use crate::error::{MoptError, MoptResult};
 use crate::math::linalg::{col_dot, col_norm, symmetric_eigen, symmetrize};
 use crate::math::projection::{project_out_basis_mat, project_out_basis_vec};
@@ -255,6 +255,10 @@ impl StepGenerator for RestrictedPrfo {
 
     fn uses_hessian(&self) -> bool {
         true
+    }
+
+    fn null_space(&self) -> NullSpaceStep {
+        NullSpaceStep::Reduced
     }
 
     fn propose(&mut self, input: &StepInput<'_>) -> MoptResult<Col<f64>> {

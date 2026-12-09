@@ -30,7 +30,7 @@
 
 use faer::{Col, Mat};
 
-use super::{StepGenerator, StepInput};
+use super::{NullSpaceStep, StepGenerator, StepInput};
 use crate::error::{MoptError, MoptResult};
 use crate::math::linalg::{col_dot, col_norm, symmetric_eigen};
 use crate::math::projection::{project_out_basis_mat, project_out_basis_vec};
@@ -137,6 +137,22 @@ impl StepGenerator for ReflectedGradient {
 
     fn uses_hessian(&self) -> bool {
         self.mode_kill_order != Some(0)
+    }
+
+    fn null_space(&self) -> NullSpaceStep {
+        match self.mode_kill_order {
+            // The continuation of a mode kill (`-modekill_method hisd`), which the optimizer
+            // puts in place of the methods of a run after a converged structure with too many
+            // imaginary modes: it follows the directions retained in the optimizer's
+            // coordinates and takes the full input with the Hessian projected onto the
+            // constraints, the same steps as with the projection.
+            Some(_) => NullSpaceStep::SameAsProjection,
+            None => NullSpaceStep::Unavailable(
+                "it follows its directions from step to step in the optimizer's coordinates, \
+                 which a null-space basis changes at every structure"
+                    .to_string(),
+            ),
+        }
     }
 
     /// The steps at a saddle order read the bias Hessian whatever the mode kill does.

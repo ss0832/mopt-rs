@@ -1899,8 +1899,16 @@ pub fn run_with(
     }) {
         if !third.settings.constraints.is_empty() {
             result.surface.push(format!(
-                "Constraints of the surface (held by every step that has them): {}",
-                super::mapper_report_data::describe_constraints(&third.settings.constraints)
+                "Constraints of the surface (held by every step that has them): {}; kept by {}",
+                super::mapper_report_data::describe_constraints(&third.settings.constraints),
+                match third.settings.constraint_method {
+                    crate::pes::constraint::ConstraintMethod::Projection => {
+                        "projection (-constraint_method projection)"
+                    }
+                    crate::pes::constraint::ConstraintMethod::NullSpace => {
+                        "the null-space method (-constraint_method nullspace)"
+                    }
+                }
             ));
         }
         if !third.biases.is_empty() {

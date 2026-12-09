@@ -184,6 +184,16 @@ fn describe(config: &ConfsearchConfig, log: &Logger) {
         },
         c.seed
     ));
+    let s = &config.optmain.settings;
+    if !s.constraints.is_empty()
+        && s.constraint_method == crate::pes::constraint::ConstraintMethod::NullSpace
+    {
+        // The optimizations of the candidates keep no log of their own (2.5.0).
+        log.info(
+            "Null-space method: the optimizations of the candidates take their steps within \
+             the null space of the constraints (-constraint_method nullspace)",
+        );
+    }
     match &config.method {
         Method::Move(name) => {
             let settings: Vec<String> = config
@@ -545,6 +555,9 @@ fn frequencies(
         settings.project_rigid = project;
         if problem.constrained {
             super::freqmain::announce_constraint_surface(&problem.normals, project, &quiet);
+        } else {
+            // Without constraints the method of keeping them changes nothing (2.5.0).
+            settings.null_space = false;
         }
         let stem = format!("EQ{k}");
         let (_, wavenumbers) = super::freqmain::write_reports(

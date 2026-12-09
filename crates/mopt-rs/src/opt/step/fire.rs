@@ -141,6 +141,7 @@ mod tests {
             cartesian_coordinates: true,
             frame: None,
             cartesian_gradient: None,
+            basis: None,
         };
         let mut fire = Fire::default();
         // Iteration 0: dt -> 0.05, v = dt g, step = -dt^2 g.

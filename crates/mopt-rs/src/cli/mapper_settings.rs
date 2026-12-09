@@ -148,6 +148,7 @@ pub const SHARED_KEYS: &[&str] = &[
     "asymmetric_ellipsoidal_repulsive_potential_v2",
     "nano_reactor_potential",
     "update_projection",
+    "constraint_method",
 ];
 
 /// The options shared by every step: the block [`SHARED_BLOCK`] of `doc` with those of the
@@ -409,7 +410,9 @@ impl StepConfigs {
             let named: Vec<usize> = match &c.kind {
                 ConstraintKind::Distance(a, b) => a.iter().chain(b).map(|x| x.index()).collect(),
                 ConstraintKind::Angle(a) => a.iter().map(|x| x.index()).collect(),
-                ConstraintKind::Dihedral(a) => a.iter().map(|x| x.index()).collect(),
+                ConstraintKind::Dihedral(a)
+                | ConstraintKind::OutOfPlane(a)
+                | ConstraintKind::Improper(a) => a.iter().map(|x| x.index()).collect(),
                 ConstraintKind::Coordinate(a, _) => vec![a.index()],
                 ConstraintKind::Frozen(a) | ConstraintKind::Orientation(a) => {
                     a.iter().map(|x| x.index()).collect()
@@ -1097,6 +1100,7 @@ impl MapperConfig {
         };
         irc.exact_hessian_interval = minimum.settings.exact_hessian_interval;
         irc.project_updates = minimum.settings.project_updates;
+        irc.constraint_method = minimum.settings.constraint_method;
         for (name, c) in [
             ("step1_settings", &biased),
             ("step3_settings", &saddle),

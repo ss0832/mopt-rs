@@ -5,7 +5,7 @@ and periodic systems, maps reaction networks, and solves their kinetics. It is w
 Rust and runs as command-line programs, as a Python package (`mopt-py`, imported as
 `mopt_rs`), and as an MCP server for agents.
 
-> Status: `2.4.1`. The command-line options are listed in
+> Status: `2.5.0`. The command-line options are listed in
 > `docs/source/cli_reference.md`; what is known not to work is in
 > `docs/source/open_issues.md`.
 
@@ -14,7 +14,8 @@ Rust and runs as command-line programs, as a Python package (`mopt-py`, imported
 - **Geometry optimization** (`optmain`): minima and saddle points of any order with
   quasi-Newton, rational-function and trust-region methods, conjugate gradients, FIRE and
   others, in Cartesian, redundant internal, delocalized internal or user-defined
-  coordinates, with constraints, bias potentials, and fixed or variable periodic cells.
+  coordinates, with constraints (kept within their null space, or by projection with
+  `-constraint_method projection`), bias potentials, and fixed or variable periodic cells.
 - **Reaction paths**: chains of images (`nebmain`: NEB variants, string methods, DMF),
   growing and freezing strings (GSM, SE-GSM, FSM), iEIP (`ieipmain`), IDPP and geodesic
   interpolation, and the IRC (`ircmain`).

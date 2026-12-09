@@ -109,7 +109,13 @@ impl Walk {
     /// reaction path Hamiltonian), and gains `|g| s`.
     fn bend_limit(&self, arrival: &Arrival, eta: f64) -> Option<f64> {
         let kappa = self.history.curvature()?;
-        let hessian = self.model.total(&self.space, &arrival.value);
+        let total = self.model.total(&self.space, &arrival.value);
+        // With the null-space method the curvature of the path across the constraints (on a
+        // curved constraint surface) does not meet the stiffness there.
+        let hessian = self
+            .space
+            .hessian_within(&self.space.from_mw(&arrival.q), &total)
+            .unwrap_or(total);
         let n = kappa.nrows();
         let mut stiffness = 0.0;
         for i in 0..n {
@@ -242,7 +248,10 @@ impl Walk {
         if !self.settings.final_approach {
             return Ok(Approach::Path);
         }
-        let hessian = self.model.total(&self.space, &arrival.value);
+        let total = self.model.total(&self.space, &arrival.value);
+        let hessian = self
+            .space
+            .hessian_within(&self.space.from_mw(&arrival.q), &total)?;
         let (values, vectors) = symmetric_eigen(&hessian)?;
         let n = values.nrows();
         if !self.approaching {

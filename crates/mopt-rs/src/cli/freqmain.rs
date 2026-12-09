@@ -567,13 +567,24 @@ pub fn write_reports(
     settings.thermo.multiplicity = sys.spin_charge.multiplicity.max(1);
     log.info(settings.thermo.masses.describe());
     let (modes, analysis, thermo) = if sys.has_pbc() {
-        let modes = vib::normal_modes_with_masses(
-            sys,
-            hessian,
-            settings.project_rigid,
-            directions,
-            &settings.thermo.masses.masses(sys)?,
-        )?;
+        let masses = settings.thermo.masses.masses(sys)?;
+        let modes = if settings.null_space {
+            vib::transverse_modes_with_masses(
+                sys,
+                hessian,
+                settings.project_rigid,
+                directions,
+                &masses,
+            )?
+        } else {
+            vib::normal_modes_with_masses(
+                sys,
+                hessian,
+                settings.project_rigid,
+                directions,
+                &masses,
+            )?
+        };
         log.info(
             "Periodic cell: the modes at the zone centre. Thermodynamic functions of a \
              molecule do not apply and are not written.",
@@ -1236,10 +1247,23 @@ fn run_one(
         Some((pins, _, lagrangian, normals)) => {
             frequency.project_rigid = invariant && !pins;
             announce_constraint_surface(&normals, frequency.project_rigid, &log);
+            if frequency.null_space {
+                log.info(
+                    "Null-space method: the Hessian of the Lagrangian is diagonalized within the \
+                     null space of the constraints and of the rigid motions; only the vibrations \
+                     within the constraints are listed (no modes of zero for the directions \
+                     taken out)",
+                );
+            }
             directions.extend(normals);
             lagrangian
         }
-        None => hessian,
+        None => {
+            // Without constraints the method of keeping them changes nothing: the modes of
+            // the projection (2.5.0).
+            frequency.null_space = false;
+            hessian
+        }
     };
     let electronic = match single_point {
         Some(value) => {

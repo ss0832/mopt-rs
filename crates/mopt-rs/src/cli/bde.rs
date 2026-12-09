@@ -235,12 +235,16 @@ impl BdeConfig {
             .keys()
             .map(String::as_str)
             .filter(|k| {
-                (SHARED_KEYS.contains(k) && *k != "update_projection") || k.starts_with("oniom")
+                (SHARED_KEYS.contains(k)
+                    && !matches!(*k, "update_projection" | "constraint_method"))
+                    || k.starts_with("oniom")
             })
             .collect();
         if !naming_atoms.is_empty() {
             return Err(MoptError::parse(format!(
-                "run_bde: {} name atoms of the molecule, and the fragments have other numbers;                  run_bde takes no constraints, bias potentials or ONIOM layers (optimize the                  species with optmain for those)",
+                "run_bde: {} name atoms of the molecule, and the fragments have other numbers; \
+                 run_bde takes no constraints, bias potentials or ONIOM layers (optimize the \
+                 species with optmain for those)",
                 naming_atoms.join(", ")
             )));
         }
@@ -537,7 +541,8 @@ impl Runner<'_> {
                     }
                     Err(e) => {
                         notes.push(format!(
-                            "{name} with multiplicity {m} failed ({e}); the spins from it up were                              not tried, and the spin of lowest energy among those below is taken"
+                            "{name} with multiplicity {m} failed ({e}); the spins from it up were \
+                             not tried, and the spin of lowest energy among those below is taken"
                         ));
                         break;
                     }
@@ -591,7 +596,8 @@ impl Runner<'_> {
                     Err(e @ MoptError::Interrupted(_)) => return Err(e),
                     Err(e) => {
                         notes.push(format!(
-                            "{name}: the optimization displaced by {amplitude} Angstrom from                              its saddle point failed ({e}); the structure before is kept"
+                            "{name}: the optimization displaced by {amplitude} Angstrom from \
+                             its saddle point failed ({e}); the structure before is kept"
                         ));
                         break;
                     }

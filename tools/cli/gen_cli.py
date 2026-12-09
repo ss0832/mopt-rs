@@ -254,6 +254,22 @@ IMPLEMENTED = (
 # Options added by mopt-rs (not in MultiOptPy), appended to optmain and the commands built on it.
 EXTRA_OPTMAIN = [
     {
+        "names": ["-constraint_method", "--constraint_method"],
+        "type": "str",
+        "default": "nullspace",
+        "help": "how the hard constraints (-fix, -pc, -gfix, -uc, -vc_fix) are kept: nullspace "
+        "(the default from 2.5.0: the steps taken in the null space of the constraint "
+        "gradients, the rigid motions and, in a search for a crossing point, the directions of "
+        "the seam, with the Hessian of the Lagrangian; methods without a Hessian take the same "
+        "steps either way) or projection (the gradient and the Hessian projected onto their "
+        "surface, with a stiff curvature across it; the default up to 2.4.1). ircmain: the "
+        "steps of LQA within the null space (HPC takes those of the projection); freqmain and -freq: "
+        "only the vibrations within it are listed. Where the null space does not apply (-vc, "
+        "mnewton_<updater>, hisd or ggad at an order, a crossing search in other than "
+        "Cartesian coordinates) the default keeps the constraints by projection and says so; "
+        "nullspace given explicitly is refused there",
+    },
+    {
         "names": ["-print_xyz", "--print_xyz"],
         "action": "store_true",
         "default": False,
@@ -983,6 +999,13 @@ HELP_OVERRIDES = {
     "methods a name (FIRE, FIRELARS, CG, LBFGS, ...); two names, a first-order and a "
     "quasi-Newton method, switch to the second once the gradient is small. '-opt list' prints "
     "every method and exits",
+    "projection_constrain": "hard constraints: NAME ATOMS pairs held at the values of the "
+    "input, or manual NAME ATOMS VALUE groups (all groups then manual). NAME: bond (Angstrom), "
+    "fbond (the atoms of two fragments and the size of the first; the distance of their "
+    "centroids), angle, dihedral, oop (c,a,b,d: the angle of a above the plane of b and d "
+    "around c, as -uc oop; 2.5.0), improper (i,j,k,l with the centre i: the dihedral "
+    "i-j-k-l; 2.5.0) (degrees), x, y, z (one atom, Angstrom), rot, eigvec, atoms_pair (no "
+    "value). Kept by the method of -constraint_method",
     "electronic_charge": "total (formal) charge; one value, or one per state where a command "
     "takes several structures",
     "spin_multiplicity": "spin multiplicity 2S + 1 for every calculator (MultiOptPy asked for 2S "
@@ -3120,6 +3143,7 @@ NOTES.update(
 # Options of other commands that nebmain takes as well (MultiOptPy's nebmain has its own
 # parser with the calculator, bias, -fix, and -pc options only): `(command, option)`.
 NEBMAIN_SHARED = [
+    ("optmain", "-constraint_method"),
     ("ieipmain", "-gfix"),
     ("optmain", "-uc"),
     ("optmain", "-ubias"),
@@ -3188,6 +3212,7 @@ VARIABLE_CELL_HELP = {
 
 # Options of other commands that ieipmain takes as well.
 IEIPMAIN_SHARED = [
+    ("optmain", "-constraint_method"),
     ("optmain", "-fix"),
     ("optmain", "-pc"),
     ("optmain", "-uc"),
@@ -3265,6 +3290,7 @@ def ieipmain_shared(spec: dict[str, Any]) -> list[dict[str, Any]]:
 
 # Options of other commands that mdmain takes as well: `(command, option)`.
 MDMAIN_SHARED = [
+    ("optmain", "-constraint_method"),
     ("ieipmain", "-gfix"),
     ("optmain", "-uc"),
     ("optmain", "-ubias"),
@@ -3312,7 +3338,7 @@ WORKFLOW_SHARED = (
     + ["variable_cell_fix", "user_bias_expression"]
     + ["artificial_force", "orientation_bias", "pulling_force"]
     + BIAS_OPTIONS
-    + ["update_projection"]
+    + ["update_projection", "constraint_method"]
 )
 
 

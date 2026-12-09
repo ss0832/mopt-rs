@@ -146,6 +146,27 @@ The same push, the path relaxed twice (the direct MaxFlux method, then the chain
 IRC and the minimizations of its ends; `keep_pot` of `shared_settings` holds the distance of
 atoms 1 and 2 near 1.5 Angstrom in every step and every run.
 
+**Hard constraints and their method.** A distance held at 1.5 Angstrom in every step, and
+every optimization, IRC and vibrational analysis taking its steps and modes within the null
+space of the constraints (2.5.0, the default; [optimization](optimization.md), "How the hard
+constraints are kept"):
+
+```json
+{
+  "step1_method": "afir_ts",
+  "shared_settings": {"projection_constrain": ["manual", "bond", "1,2", "1.5"],
+                      "constraint_method": "nullspace"},
+  "step1_settings": {"othersoft": "gfn1xtb", "manual_AFIR": ["150", "1", "5"]},
+  "step2_settings": {"othersoft": "gfn1xtb"},
+  "step3_settings": {"othersoft": "gfn1xtb"}
+}
+```
+
+`projection_constrain` takes the words of `-pc` as a list of strings, a group after another
+(`["bond", "1,2", "oop", "3,1,4,5"]`; with `manual`, every group has its value:
+`["manual", "bond", "1,2", "1.5", "manual", "oop", "3,1,4,5", "20"]`). `constraint_method` is
+`nullspace` (the default from 2.5.0) or `projection`; a step that sets it in its own block wins.
+
 ## Every key
 
 The columns: the block, the key, its type, the default, what it does, the values it takes,
@@ -202,7 +223,7 @@ key itself wins over it.
 | Block | Key | Type | Default | Meaning | Allowed values | Acts in | Required |
 |---|---|---|---|---|---|---|---|
 | `shared_settings` | `fix_atoms` | list | none | `-fix`: atoms held fixed | as `optmain` | every step | no |
-| `shared_settings` | `projection_constrain` | list | none | `-pc`: constraints by projection, held at the values of the input of the run in every step | as `optmain` | every step | no |
+| `shared_settings` | `projection_constrain` | list | none | `-pc`: hard constraints, the words of `-pc` (`bond`, `fbond`, `angle`, `dihedral`, `oop` and `improper` (2.5.0), `x`, `y`, `z`, `rot`, `eigvec`, `atoms_pair`; with `manual` first, every group with its value; [optimization](optimization.md), "Kinds of `-pc`"), held at the values of the input of the run in every step; kept by the method of `constraint_method` | as `optmain` | every step | no |
 | `shared_settings` | `gradient_fix_atoms` | list | none | `-gfix`: groups of atoms moved rigidly | as `optmain` | every step | no |
 | `shared_settings` | `user_constraint` | list | none | `-uc`: constraints of the user | as `optmain` | every step | no |
 | `shared_settings` | `variable_cell_fix` | list | none | `-vc_fix`: refused (the chain of step 2 has no variable cell) | none | | no |
@@ -241,6 +262,7 @@ key itself wins over it.
 | `shared_settings` | `asymmetric_ellipsoidal_repulsive_potential_v2` | list | none | `-aerpv2` | as `optmain` | every step | no |
 | `shared_settings` | `nano_reactor_potential` | list | none | `-nrp` | as `optmain` | every step | no |
 | `shared_settings` | `update_projection` | text | `on` | `-update_proj`: the projection of the constraints out of the Hessian updates | as `optmain` | every step | no |
+| `shared_settings` | `constraint_method` | text | `nullspace` | `-constraint_method`: how the optimizations, IRCs and vibrational analyses keep the constraints: `projection` (a stiff curvature across them) or `nullspace` (the steps and modes within their null space; 2.5.0) | `projection`, `nullspace` | every step | no |
 
 ### The step blocks
 

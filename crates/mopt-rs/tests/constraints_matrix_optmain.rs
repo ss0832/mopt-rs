@@ -9,6 +9,10 @@
 //! `5e-12`, from the final structure files (12 decimals) `1e-10`; at the minima the
 //! vibrations on the constraint surface.
 //!
+//! Every cell but the variable cell runs again with `-constraint_method nullspace` (2.5.0): the
+//! steps of the methods with a Hessian within the null space of the constraints, the same
+//! assertions.
+//!
 //! This file is part of mopt-rs.
 //! Copyright (C) 2023-2026 ss0832
 //! SPDX-License-Identifier: GPL-3.0-or-later
@@ -281,7 +285,7 @@ fn molecule_cell(context: &str, extra: &[&str], geometry: &str) {
         args.push("gfnff".into());
         args.extend(extra.iter().map(|s| s.to_string()));
         args.extend(options.iter().cloned());
-        if context == "dic" && (kind == "frozen" || kind == "rot") {
+        if context.starts_with("dic") && (kind == "frozen" || kind == "rot") {
             // Internal coordinates have no position and orientation to hold a frozen atom in.
             let argv: Vec<&str> = args.iter().map(String::as_str).collect();
             let config = config_from_cli(&argv).unwrap();
@@ -296,6 +300,13 @@ fn molecule_cell(context: &str, extra: &[&str], geometry: &str) {
         }
         let out = run(&dir, &args);
         assert!(out.converged, "{cell}");
+        if extra.contains(&"nullspace") {
+            let log = std::fs::read_to_string(out.directory.join("mopt.log")).unwrap();
+            assert!(log.contains("Null-space method:"), "{cell}");
+            if context.starts_with("irc") {
+                assert!(log.contains("IRC: null-space method"), "{cell}");
+            }
+        }
         check_frames(
             &cell,
             &frames(&out.directory.join("mol_traj.xyz")),
@@ -346,7 +357,7 @@ fn molecule_cell(context: &str, extra: &[&str], geometry: &str) {
             }
             _ => {}
         }
-        if context == "minimum" {
+        if context.starts_with("minimum") {
             // The vibrations on the constraint surface: 3N - 6 - m without frozen atoms
             // (one scalar constraint), and with the frozen atom (three) the frame is pinned:
             // its rotations about the atom are left with no curvature and not listed.
@@ -368,7 +379,7 @@ fn molecule_cell(context: &str, extra: &[&str], geometry: &str) {
                 std::fs::read_to_string(out.directory.join("thermochemistry.txt")).unwrap();
             assert!(thermo.contains("constraint surface"), "{cell}");
         }
-        if context == "irc" {
+        if context.starts_with("irc") {
             let path = frames(&out.directory.join("irc_combined_path.xyz"));
             assert!(path.len() > 5, "{cell}: {}", path.len());
             // Written with 12 decimals.
@@ -386,47 +397,106 @@ fn molecule_cell(context: &str, extra: &[&str], geometry: &str) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The options of the null-space method.
+const NULL_SPACE: [&str; 2] = ["-constraint_method", "nullspace"];
+
+/// The options of the projection (no longer the default from 2.5.0).
+const PROJECTION: [&str; 2] = ["-constraint_method", "projection"];
+
+/// `extra` and [`NULL_SPACE`] or [`PROJECTION`].
+fn with_method<'a>(extra: &[&'a str], null_space: bool) -> Vec<&'a str> {
+    let mut all = extra.to_vec();
+    all.extend(if null_space { NULL_SPACE } else { PROJECTION });
+    all
+}
+
+fn at_a_minimum(context: &str, null_space: bool) {
+    molecule_cell(
+        context,
+        &with_method(&["-opt", "rsirfo_bfgs", "-freq", "-nosymm"], null_space),
+        STAGGERED,
+    );
+}
+
+fn at_a_transition_state(context: &str, null_space: bool) {
+    molecule_cell(
+        context,
+        &with_method(
+            &["-opt", "rsirfo_bofill", "-order", "1", "-fc", "1"],
+            null_space,
+        ),
+        ECLIPSED,
+    );
+}
+
+fn along_the_irc(context: &str, null_space: bool) {
+    molecule_cell(
+        context,
+        &with_method(
+            &[
+                "-opt",
+                "rsirfo_bofill",
+                "-order",
+                "1",
+                "-fc",
+                "1",
+                "-irc",
+                "0.1",
+                "40",
+                "lqa",
+            ],
+            null_space,
+        ),
+        ECLIPSED,
+    );
+}
+
 #[test]
 fn constraints_at_a_minimum() {
+    at_a_minimum("minimum", false);
+}
+
+#[test]
+fn constraints_at_a_minimum_in_the_null_space() {
+    at_a_minimum("minimum_nullspace", true);
+}
+
+#[test]
+fn constraints_at_a_transition_state() {
+    at_a_transition_state("saddle", false);
+}
+
+#[test]
+fn constraints_at_a_transition_state_in_the_null_space() {
+    at_a_transition_state("saddle_nullspace", true);
+}
+
+#[test]
+fn constraints_in_delocalized_internal_coordinates() {
     molecule_cell(
-        "minimum",
-        &["-opt", "rsirfo_bfgs", "-freq", "-nosymm"],
+        "dic",
+        &with_method(&["-opt", "rsirfo_bfgs", "-coord", "dic"], false),
         STAGGERED,
     );
 }
 
 #[test]
-fn constraints_at_a_transition_state() {
+fn constraints_in_delocalized_internal_coordinates_in_the_null_space() {
     molecule_cell(
-        "saddle",
-        &["-opt", "rsirfo_bofill", "-order", "1", "-fc", "1"],
-        ECLIPSED,
+        "dic_nullspace",
+        &with_method(&["-opt", "rsirfo_bfgs", "-coord", "dic"], true),
+        STAGGERED,
     );
-}
-
-#[test]
-fn constraints_in_delocalized_internal_coordinates() {
-    molecule_cell("dic", &["-opt", "rsirfo_bfgs", "-coord", "dic"], STAGGERED);
 }
 
 #[test]
 fn constraints_along_the_irc() {
-    molecule_cell(
-        "irc",
-        &[
-            "-opt",
-            "rsirfo_bofill",
-            "-order",
-            "1",
-            "-fc",
-            "1",
-            "-irc",
-            "0.1",
-            "40",
-            "lqa",
-        ],
-        ECLIPSED,
-    );
+    along_the_irc("irc", false);
+}
+
+#[test]
+fn constraints_along_the_irc_in_the_null_space() {
+    along_the_irc("irc_nullspace", true);
 }
 
 fn crystal_cell(context: &str, extra: &[&str]) {
@@ -454,6 +524,10 @@ fn crystal_cell(context: &str, extra: &[&str]) {
         args.extend(options.iter().cloned());
         let out = run(&dir, &args);
         assert!(out.converged, "{cell}");
+        if extra.contains(&"nullspace") {
+            let log = std::fs::read_to_string(out.directory.join("mopt.log")).unwrap();
+            assert!(log.contains("Null-space method:"), "{cell}");
+        }
         let path = frames(&out.directory.join("fcc_traj.xyz"));
         check_frames(&cell, &path, &options, &input, variable);
         if !variable {
@@ -482,11 +556,18 @@ fn crystal_cell(context: &str, extra: &[&str]) {
 
 #[test]
 fn constraints_in_a_fixed_periodic_cell() {
-    crystal_cell("fixed_cell", &[]);
+    crystal_cell("fixed_cell", &PROJECTION);
+}
+
+#[test]
+fn constraints_in_a_fixed_periodic_cell_in_the_null_space() {
+    crystal_cell("fixed_cell_nullspace", &NULL_SPACE);
 }
 
 #[test]
 fn constraints_in_a_variable_cell() {
+    // The default method: the null space does not apply to a variable cell, which keeps its
+    // constraints as before 2.5.0 (`-constraint_method nullspace` given there is refused).
     crystal_cell("variable_cell", &["-vc"]);
     // What has no meaning in a variable cell, and an IRC after a constrained one, are refused
     // with the reason.
@@ -596,13 +677,22 @@ fn a_constrained_variable_cell_agrees_with_a_stiff_penalty() {
 
 #[test]
 fn constraints_with_oniom_microiterations() {
-    let dir = scratch("oniom");
+    oniom_cell("oniom", false);
+}
+
+#[test]
+fn constraints_with_oniom_microiterations_in_the_null_space() {
+    oniom_cell("oniom_nullspace", true);
+}
+
+fn oniom_cell(context: &str, null_space: bool) {
+    let dir = scratch(context);
     let file = dir.join("ethanol.xyz");
     std::fs::write(&file, ETHANOL).unwrap();
     let input = read_xyz_file(&file, SpinCharge::default(), None).unwrap();
     // Atoms 2, 3, 4 (C, O, H) are in the model region of the core.
     for (kind, options) in kinds([2, 3, 4], "2,8,3,4,2") {
-        let cell = format!("oniom x {kind}");
+        let cell = format!("{context} x {kind}");
         let mut args: Vec<String> = [
             file.to_str().unwrap(),
             "-os",
@@ -618,10 +708,16 @@ fn constraints_with_oniom_microiterations() {
         .map(|s| s.to_string())
         .collect();
         args.extend(options.iter().cloned());
+        if null_space {
+            args.extend(NULL_SPACE.iter().map(|s| s.to_string()));
+        }
         let out = run(&dir, &args);
         assert!(out.converged, "{cell}");
         let log = std::fs::read_to_string(out.directory.join("mopt.log")).unwrap();
         assert!(log.contains("ONIOM microiterations"), "{cell}");
+        if null_space {
+            assert!(log.contains("Null-space method:"), "{cell}");
+        }
         // The trajectory and the result hold the whole system.
         // The trajectory is written again with the whole system after the run, with 12
         // decimals (`pes::oniom::micro::files`).

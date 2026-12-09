@@ -138,6 +138,7 @@ def irc_path(
     constraints: Sequence[str] | None = None,
     user_constraints: Sequence[str] | None = None,
     constraint_functions: Sequence[Any] | None = None,
+    constraint_method: str | None = None,
 ) -> IrcResult:
     """Follow the intrinsic reaction coordinate from ``x``.
 
@@ -164,6 +165,9 @@ def irc_path(
     (``-uc``), ``constraint_functions``. They are resolved once at ``x`` (a target that is not
     given is its value at ``x``), and every point of the path holds them to 1e-10 (frozen
     atoms exactly): the path of steepest descent within them, as ``ircmain`` follows it.
+    ``constraint_method`` is ``"nullspace"`` (the default from 2.5.0: the steps of LQA within the
+    null space of the constraints; HPC takes the steps of the projection with both) or
+    ``"projection"`` (``-constraint_method``).
     """
     x0 = np.asarray(x, dtype=np.float64).ravel()
     n = x0.size
@@ -211,6 +215,7 @@ def irc_path(
         constraints=None if constraints is None else list(constraints),
         user_constraints=None if user_constraints is None else list(user_constraints),
         constraint_functions=None if constraint_functions is None else list(constraint_functions),
+        constraint_method=constraint_method,
     )
     # A structure is moved to its centre of mass: the start of the path as it is followed.
     x0 = np.asarray(irc.start, dtype=np.float64)

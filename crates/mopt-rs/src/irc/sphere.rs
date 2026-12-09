@@ -25,6 +25,15 @@
 //! sphere is small, when the next step is short, or after the largest number of
 //! evaluations.
 //!
+//! With the null-space method of the constraints of the path (`-constraint_method nullspace`,
+//! [`IrcSpace::uses_null_space`]) the step and the gradient within the sphere are taken in one
+//! orthonormal basis of the complement of the radius and the constraint normals together
+//! ([`IrcSpace::null_space_with`]): the reduced Hessian has no stiffness across the
+//! constraints, and the gradient that ends the minimization is the one within both. (The
+//! curvature of the sphere is `(g . p) / r^2` with the radial part of the gradient, which is
+//! the multiplier of the sphere where the radius is orthogonal to the constraint normals, as
+//! for frozen atoms.)
+//!
 //! References: C. Gonzalez and H. B. Schlegel, J. Chem. Phys. 1989, 90, 2154 and J. Phys.
 //! Chem. 1990, 94, 5523 (the constrained step of GS2).
 //!
@@ -85,6 +94,9 @@ pub struct SphereMinimizer {
     /// The space of the path, whose rigid motions are taken out of the Hessian after every
     /// update ([`Self::with_rigid_motions`]; none by default).
     space: Option<IrcSpace>,
+    /// The space of the path where its steps are taken within the null space of its
+    /// constraints ([`Self::with_rigid_motions`]).
+    within: Option<IrcSpace>,
 }
 
 /// `v` scaled to the length `radius`.
@@ -128,15 +140,18 @@ impl SphereMinimizer {
             tangential_rms: f64::NAN,
             revisiting: false,
             space: None,
+            within: None,
         })
     }
 
     /// Take the rigid motions of the structure at each point of `space` out of the Hessian
     /// after every update ([`IrcSpace::project_hessian`]), where the space does so
-    /// ([`IrcSpace::projects_updates`]).
+    /// ([`IrcSpace::projects_updates`]), and the steps within the null space of its
+    /// constraints where it takes them there ([`IrcSpace::uses_null_space`]).
     #[must_use]
     pub fn with_rigid_motions(mut self, space: &IrcSpace) -> Self {
         self.space = space.projects_updates().then(|| space.clone());
+        self.within = space.uses_null_space().then(|| space.clone());
         self
     }
 
@@ -215,12 +230,30 @@ impl SphereMinimizer {
         let p = &best.q - &self.center;
         let radial = &p * (1.0 / self.radius);
         let slope = dot(&best.gradient, &radial);
-        let tangential = &best.gradient - &radial * slope;
+        let basis = match &self.within {
+            Some(space) => {
+                space.null_space_with(&space.from_mw(&best.q), std::slice::from_ref(&radial))?
+            }
+            None => None,
+        };
+        let tangential = match &basis {
+            Some(ns) => ns.expand(&ns.reduce(&best.gradient)),
+            None => &best.gradient - &radial * slope,
+        };
         self.tangential_rms = rms(&tangential);
         if !rejected && self.tangential_rms < self.settings.gradient_tolerance {
             return Ok(SphereStatus::Converged);
         }
-        let step = self.tangent_step(&radial, &tangential, slope / self.radius)?;
+        let step = match &basis {
+            // Nothing left to move on the sphere within the constraints.
+            Some(ns) if ns.dimension() == 0 => Col::zeros(p.nrows()),
+            Some(ns) => ns.expand(&self.newton_within(
+                &ns.reduce_matrix(&self.hessian),
+                &ns.reduce(&best.gradient),
+                slope / self.radius,
+            )?),
+            None => self.tangent_step(&radial, &tangential, slope / self.radius)?,
+        };
         let moved = on_sphere(&(&p + &step), self.radius)?;
         let length = norm(&(&moved - &p));
         if !rejected && length < self.settings.step_share * self.radius {
@@ -266,7 +299,20 @@ impl SphereMinimizer {
             self.hessian[(i, j)] - radial[i] * hr[j] - hr[i] * radial[j]
                 + rhr * radial[i] * radial[j]
         });
-        let (values, vectors) = symmetric_eigen(&projected)?;
+        self.newton_within(&projected, tangential, shift)
+    }
+
+    /// The Newton step with the Hessian `projected` within the sphere (a basis of the
+    /// tangent space or the full coordinates with the radius projected out) and the gradient
+    /// `tangential` there: see [`Self::tangent_step`].
+    fn newton_within(
+        &self,
+        projected: &Mat<f64>,
+        tangential: &Col<f64>,
+        shift: f64,
+    ) -> MoptResult<Col<f64>> {
+        let n = projected.nrows();
+        let (values, vectors) = symmetric_eigen(projected)?;
         let modes: Vec<(f64, f64, usize)> = (0..n)
             .filter(|&k| values[k].abs() >= SMALL_EIGENVALUE)
             .map(|k| {

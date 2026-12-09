@@ -17,6 +17,7 @@ pub mod linalg;
 pub mod line_search;
 pub mod minimize;
 pub mod mlp;
+pub mod null_space;
 pub mod projection;
 pub mod roots;
 pub mod simplex_qp;

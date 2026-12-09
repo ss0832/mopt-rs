@@ -58,6 +58,9 @@ const PLACE_TOLERANCE: f64 = 1e-12;
 /// Where the Newton iterations stall above this largest residual, no point of the
 /// constraints is near (the restore only polishes below it).
 const PLACE_REACHED: f64 = 1e-8;
+/// A placed point lies at most this many times farther off the tangent space of the minimum
+/// (along its normals) than from the minimum within it.
+const PLACE_OFF_TANGENT: f64 = 4.0;
 
 /// The coordinates asked for, the amounts along the normals at the minimum, and the point.
 type PlacedPoint = (Col<f64>, Col<f64>, Col<f64>);
@@ -204,6 +207,15 @@ impl ScaledCoordinates {
         }
         if size(&r) > PLACE_REACHED {
             // The Newton iterations stalled away from the constraints.
+            return Ok(None);
+        }
+        // Far off the tangent space, PLACE_OFF_TANGENT times farther than the point lies from
+        // the minimum within it (a manifold of curvature radius R is that far off only some
+        // 2 PLACE_OFF_TANGENT R away): not a point near the coordinates asked for. A
+        // constraint that flattens out far away (dist(1,3) - dist(2,3) with three atoms
+        // free; 2.5.0) let the iterations run off to a point 1e16 Bohr away that holds it
+        // (test `constraints_matrix_ieipmain`, 2PSHS with that constraint).
+        if col_norm(&(n0 * &c)) > PLACE_OFF_TANGENT * col_norm(&(&base - &self.origin)) {
             return Ok(None);
         }
         // The floor of the constraints (and fixed variables bit-identical); the coordinates

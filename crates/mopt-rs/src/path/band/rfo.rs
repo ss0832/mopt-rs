@@ -947,6 +947,7 @@ impl ChainRfo {
                 cartesian_coordinates: true,
                 frame: None,
                 cartesian_gradient: Some(gradient),
+                basis: None,
             };
             let mut step = slot
                 .generator

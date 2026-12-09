@@ -1,6 +1,7 @@
-//! The IRC within constraints: HCN <-> HNC with the built-in GFN0-xTB calculator, with the
-//! carbon atom fixed (`-fix`), with the C-N distance held (`-pc bond`), and after a
-//! constrained transition-state optimization (`optmain -irc` keeps its constraints).
+//! The IRC within constraints: HCN <-> HNC with the built-in GFN0-xTB calculator (g-xTB for
+//! one test of HPC), with the carbon atom fixed (`-fix`), with the C-N distance held (`-pc
+//! bond`), and after a constrained transition-state optimization (`optmain -irc` keeps its
+//! constraints).
 //!
 //! MultiOptPy: no counterpart (new in mopt-rs; MultiOptPy's IRC ignores constraints).
 //!
@@ -120,12 +121,18 @@ fn the_path_keeps_a_fixed_atom_and_a_held_bond_and_reaches_both_minima() {
     // The nitrogen atom fixed: before 2.4.1 the stiffness across the constraints grew a
     // hundredfold with every update of the Hessian, the path left the plane of the molecule at
     // its eleventh point and the IRC stopped with an eigendecomposition that did not converge.
-    for (name, arguments) in [
-        ("fixed", vec!["-fix", "1"]),
-        ("fixed_n", vec!["-fix", "2"]),
-        ("bond", vec!["-pc", "bond", "1,2"]),
+    // Both methods (the null space is the default from 2.5.0).
+    for (name, arguments, method) in [
+        ("fixed", vec!["-fix", "1"], "projection"),
+        ("fixed_n", vec!["-fix", "2"], "projection"),
+        ("bond", vec!["-pc", "bond", "1,2"], "projection"),
+        ("fixed", vec!["-fix", "1"], "nullspace"),
+        ("fixed_n", vec!["-fix", "2"], "nullspace"),
+        ("bond", vec!["-pc", "bond", "1,2"], "nullspace"),
     ] {
-        let base = scratch(name);
+        let base = scratch(&format!("{name}_{method}"));
+        let mut arguments = arguments.clone();
+        arguments.extend(["-constraint_method", method]);
         let run = irc(&base, &arguments);
         assert_eq!(run.irc.kind, Some(StartKind::TransitionState), "{name}");
         let end = run.irc.end.as_ref().unwrap();
@@ -178,7 +185,18 @@ fn a_fixed_atom_and_a_held_bond_together() {
     for (name, held) in [("fixed_ch", (0, 2)), ("fixed_cn", (0, 1))] {
         let base = scratch(name);
         let pair = format!("{},{}", held.0 + 1, held.1 + 1);
-        let run = irc(&base, &["-fix", "2", "-pc", "bond", &pair]);
+        let run = irc(
+            &base,
+            &[
+                "-fix",
+                "2",
+                "-pc",
+                "bond",
+                &pair,
+                "-constraint_method",
+                "projection",
+            ],
+        );
         assert_eq!(run.irc.kind, Some(StartKind::TransitionState), "{name}");
         let end = run.irc.end.as_ref().unwrap();
         assert!(
@@ -194,6 +212,125 @@ fn a_fixed_atom_and_a_held_bond_together() {
             }
             let (d, d0) = (distance(sys, held.0, held.1), distance(&ts, held.0, held.1));
             assert!((d - d0).abs() < 1e-7, "{name}: {d} {d0}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// `-constraint_method nullspace` (2.5.0): the steps of LQA within the null space of the
+/// constraints, with the Hessian of the Lagrangian there, follow the same paths as the
+/// projection (whose stiff curvature across the constraints leaves the steps within them in
+/// exact arithmetic): the same ends, about the same number of points, and the constraints
+/// held on every point. The minimizations on hyperspheres of GS2 (and of the correction of
+/// the first step) take their steps in one basis of the complement of the radius and the
+/// constraints; HPC takes the steps of the projection with both methods (the same path). The
+/// same minima at the ends (to the thresholds of the arrival).
+#[test]
+fn the_null_space_method_follows_the_same_paths() {
+    let ts = read_xyz_file(transition_state(), SpinCharge::default(), None).unwrap();
+    for (name, method, arguments) in [
+        ("ns_fixed_c", "lqa", vec!["-fix", "1"]),
+        ("ns_fixed_n", "lqa", vec!["-fix", "2"]),
+        ("ns_fixed_h", "lqa", vec!["-fix", "3"]),
+        ("ns_bond", "lqa", vec!["-pc", "bond", "1,2"]),
+        (
+            "ns_fixed_n_bond_ch",
+            "lqa",
+            vec!["-fix", "2", "-pc", "bond", "1,3"],
+        ),
+        ("ns_gs2_fixed_n", "gs2", vec!["-fix", "2"]),
+        ("ns_gs2_bond", "gs2", vec!["-pc", "bond", "1,2"]),
+        ("ns_hpc_fixed_c", "hpc", vec!["-fix", "1"]),
+        ("ns_hpc_fixed_n", "hpc", vec!["-fix", "2"]),
+        ("ns_hpc_bond", "hpc", vec!["-pc", "bond", "1,2"]),
+        (
+            "ns_hpc_fixed_n_bond_ch",
+            "hpc",
+            vec!["-fix", "2", "-pc", "bond", "1,3"],
+        ),
+    ] {
+        let arguments: Vec<&str> = arguments
+            .into_iter()
+            .chain(["-irc_method", method])
+            .collect();
+        let base = scratch(name);
+        for sub in ["projection", "nullspace"] {
+            std::fs::create_dir_all(base.join(sub)).unwrap();
+        }
+        let mut projection = arguments.clone();
+        projection.extend(["-constraint_method", "projection"]);
+        let projected = irc(&base.join("projection"), &projection);
+        let mut within = arguments.clone();
+        within.extend(["-constraint_method", "nullspace"]);
+        let null_space = irc(&base.join("nullspace"), &within);
+        let log = read(&null_space.irc.directory.join("mopt.log"));
+        assert!(log.contains("IRC: null-space method"), "{name}");
+        if method == "gs2" {
+            assert!(log.contains("Hypersphere minimization:"), "{name}");
+        }
+        let end = null_space.irc.end.as_ref().unwrap();
+        assert!(
+            end.branches.iter().all(|b| b.end == BranchEnd::Converged),
+            "{name}: {:?}",
+            end.branches
+        );
+        if method == "hpc" {
+            // HPC takes the steps of the projection with both methods: the same sides, point
+            // for point. Up to 2.4.1 HPC with the C-N distance held (and with the nitrogen atom
+            // fixed and the C-H distance held) ended both sides by an oscillation of the
+            // energy after 226 (354) gradients: its interpolant had the stiffness across the
+            // curved surface of the constraint in it.
+            let reference = projected.irc.end.as_ref().unwrap();
+            let kinds = |e: &mopt_rs::irc::IrcEnd| -> Vec<(BranchEnd, usize)> {
+                e.branches.iter().map(|b| (b.end, b.points)).collect()
+            };
+            assert_eq!(kinds(end), kinds(reference), "{name}");
+        }
+        // LQA: the same steps up to rounding (over up to 200 points: 2.5e-5 Bohr with the
+        // hydrogen atom fixed); GS2 and HPC: the same minima.
+        let bound = if method == "lqa" { 1e-4 } else { 2e-2 };
+        let (e0, e1) = (ends(&projected), ends(&null_space));
+        assert_eq!(e0.len(), e1.len(), "{name}");
+        for (a, b) in e0.iter().zip(e1.iter()) {
+            assert!(
+                (a.0 - b.0).abs() < bound && (a.1 - b.1).abs() < bound,
+                "{name}: {a:?} {b:?}"
+            );
+        }
+        let (n0, n1) = (path(&projected).len(), path(&null_space).len());
+        if method == "lqa" {
+            assert!(n0.abs_diff(n1) <= 2, "{name}: {n0} and {n1} points");
+        }
+        // Three atoms are always in a plane: leaving z = 0 is a rigid rotation about the fixed
+        // atom, which the energy does not see. About the light hydrogen atom both methods turn
+        // the molecule out of z = 0 along the path, by an amount that changes from run to run
+        // (1e-4 to 1e-3 Bohr; g-xTB: the projection 1.4e-4 Angstrom, the null space 1.8e-4);
+        // about carbon or nitrogen by 1e-8. The ends are compared by their distances above.
+        let in_plane = !name.contains("fixed_h");
+        for sys in &path(&null_space) {
+            assert!(
+                !in_plane || off_the_plane(sys) < 1e-4,
+                "{name}: {}",
+                off_the_plane(sys)
+            );
+            if arguments[0] == "-fix" {
+                let atom: usize = arguments[1].parse::<usize>().unwrap() - 1;
+                let (a, b) = (sys.coords_flat_bohr(), ts.coords_flat_bohr());
+                for k in 3 * atom..3 * atom + 3 {
+                    assert!((a[k] - b[k]).abs() < 1e-8, "{name}: {} {}", a[k], b[k]);
+                }
+            }
+            if let Some(k) = arguments.iter().position(|a| *a == "bond") {
+                let pair: Vec<usize> = arguments[k + 1]
+                    .split(',')
+                    .map(|s| s.parse::<usize>().unwrap() - 1)
+                    .collect();
+                let (d, d0) = (
+                    distance(sys, pair[0], pair[1]),
+                    distance(&ts, pair[0], pair[1]),
+                );
+                assert!((d - d0).abs() < 1e-7, "{name}: {d} {d0}");
+            }
         }
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -250,4 +387,48 @@ fn a_projection_for_crossings_is_refused() {
         assert!(ircmain::config_from_cli(&[&ts, "-os", "gfn0xtb", "-mf", name]).is_err());
     }
     assert!(ircmain::config_from_cli(&[&ts, "-os", "gfn0xtb", "-mf", "seam"]).is_ok());
+}
+
+/// HPC updates its Hessian with Bofill's formula (2.5.0): with the BFGS update of MultiOptPy
+/// and of 2.4.1, which presumes a positive definite Hessian, HCN (g-xTB) with its carbon or
+/// its nitrogen atom fixed "arrived" after 18 points at -93.389 and -93.394 Eh, halfway down,
+/// and with its C-H distance held at the transition state after 11 points. Both sides now
+/// reach the minima: H on C at one end, on N at the other; with C-H held, the side towards N
+/// goes down to the minimum within it (LQA's, 43 points).
+#[test]
+fn hpc_reaches_the_minima_with_a_fixed_atom_and_a_held_distance() {
+    let ts = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/quickstart/constraints_nullspace/hcn_ts.xyz");
+    for (name, arguments) in [
+        ("hpc_gxtb_fixed_c", vec!["-fix", "1"]),
+        ("hpc_gxtb_fixed_n", vec!["-fix", "2"]),
+        ("hpc_gxtb_bond_ch", vec!["-pc", "bond", "1,3"]),
+    ] {
+        let base = scratch(name);
+        let input = base.join("ts.xyz");
+        std::fs::copy(&ts, &input).unwrap();
+        let mut args = vec![input.to_str().unwrap(), "-os", "gxtb", "-irc_method", "hpc"];
+        args.extend_from_slice(&arguments);
+        let config = ircmain::config_from_cli(&args).unwrap();
+        let run = ircmain::run_with(&config, &base, None, &CalculatorRegistry::native())
+            .unwrap()
+            .remove(0);
+        let end = run.irc.end.as_ref().unwrap();
+        assert!(
+            end.branches.iter().all(|b| b.end == BranchEnd::Converged),
+            "{name}: {:?}",
+            end.branches
+        );
+        let found = ends(&run);
+        if name == "hpc_gxtb_bond_ch" {
+            // The C-H distance of the transition state held: one side stays near it, the
+            // other goes on (more than 30 points; 11 with BFGS).
+            let longest = end.branches.iter().map(|b| b.points).max().unwrap();
+            assert!(longest > 30, "{name}: {:?}", end.branches);
+        } else {
+            assert!(found[0].0 < 2.4 && found[0].1 > 3.7, "{name}: {found:?}");
+            assert!(found[1].1 < 2.3 && found[1].0 > 3.7, "{name}: {found:?}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

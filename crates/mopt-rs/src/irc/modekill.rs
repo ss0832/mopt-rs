@@ -263,7 +263,10 @@ impl Integrator for ModeKill {
             )));
         }
         self.model.observe(&self.space, &self.x, value)?;
-        let (values, vectors) = symmetric_eigen(&self.model.total(&self.space, value))?;
+        // With the null-space method the directions across the constraints have no
+        // curvature, not the stiffness (`IrcSpace::hessian_within`).
+        let total = self.model.total(&self.space, value);
+        let (values, vectors) = symmetric_eigen(&self.space.hessian_within(&self.x, &total)?)?;
         let nus = wavenumbers(&values);
         let imaginary: Vec<f64> = nus
             .iter()

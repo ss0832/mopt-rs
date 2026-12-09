@@ -270,6 +270,7 @@ class Optimizer:
         constraints: list[str] | None = None,
         user_constraints: list[str] | None = None,
         constraint_functions: list[TermCallback | dict[str, Any]] | None = None,
+        constraint_method: str | None = None,
         model_hessian: str | None = None,
         model_hessian_interval: int = 50,
         mode_kill: bool = False,
@@ -881,6 +882,7 @@ class Irc:
         constraints: list[str] | None = None,
         user_constraints: list[str] | None = None,
         constraint_functions: list[TermCallback | dict[str, Any]] | None = None,
+        constraint_method: str | None = None,
     ) -> None: ...
     def ask(self) -> dict[str, Any] | None: ...
     def tell(

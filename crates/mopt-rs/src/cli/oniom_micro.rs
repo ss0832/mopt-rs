@@ -210,7 +210,9 @@ pub fn touched_atoms(
         match &c.kind {
             ConstraintKind::Distance(a, b) => atoms.extend(a.iter().chain(b).map(|x| x.index())),
             ConstraintKind::Angle(a) => atoms.extend(a.iter().map(|x| x.index())),
-            ConstraintKind::Dihedral(a) => atoms.extend(a.iter().map(|x| x.index())),
+            ConstraintKind::Dihedral(a)
+            | ConstraintKind::OutOfPlane(a)
+            | ConstraintKind::Improper(a) => atoms.extend(a.iter().map(|x| x.index())),
             ConstraintKind::Coordinate(a, _) => atoms.push(a.index()),
             ConstraintKind::Orientation(a) => atoms.extend(a.iter().map(|x| x.index())),
             ConstraintKind::AtomPair(a) => atoms.extend(a.iter().map(|x| x.index())),
@@ -286,6 +288,12 @@ pub fn constraints_on_core(
             ConstraintKind::Angle(a) => ConstraintKind::Angle(array(on_core(a, "angle")?)?),
             ConstraintKind::Dihedral(a) => {
                 ConstraintKind::Dihedral(array(on_core(a, "dihedral")?)?)
+            }
+            ConstraintKind::OutOfPlane(a) => {
+                ConstraintKind::OutOfPlane(array(on_core(a, "out-of-plane angle")?)?)
+            }
+            ConstraintKind::Improper(a) => {
+                ConstraintKind::Improper(array(on_core(a, "improper angle")?)?)
             }
             ConstraintKind::Coordinate(a, axis) => {
                 let [b] = array(on_core(&[*a], "Cartesian coordinate")?)?;

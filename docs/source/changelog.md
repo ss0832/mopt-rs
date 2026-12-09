@@ -8,6 +8,125 @@ otherwise.
 This file is the source; `docs/source/changelog.md` and the copy in the Python package are
 made from it by `tools/docs/sync_package_docs.py`.
 
+## [2.5.0] - 2026-12-09
+
+### Added
+
+- **The null-space method of the hard constraints** (`-constraint_method nullspace`, the
+  default; see Changed). The steps of the methods with a Hessian (RS-I-RFO with every
+  updater and the `_block` methods, RS-P-RFO, P-RFO, `newton_<updater>`, the multi-fidelity
+  RS-I-RFO, CCQN) are taken in an orthonormal basis of the null space of the constraint
+  gradients, the rigid motions of the structure (six, five for a linear molecule, three
+  translations in a periodic cell; with constraints that pin the frame, also in a periodic
+  cell, the rigid motions that keep them) and, in a search for a crossing point, the branching
+  plane: the reduced gradient and the reduced Hessian of the Lagrangian `Z^T (H - C) Z`,
+  without the stiffness across the constraints that the projection adds. The basis is built
+  anew at every structure (`math::null_space`: frozen atoms and fixed components by index, the
+  other directions by a singular value decomposition with the relative rank tolerance 1e-8);
+  the log says how many coordinates are free and how many directions are redundant, and notes
+  nearly parallel ones; where the constraints leave nothing free no step is taken (as with the
+  projection). Methods without a
+  Hessian take the same steps as with the projection (said once), and so does the HiSD that
+  continues a mode kill; `mnewton_<updater>`, `hisd` and `ggad` at a saddle order, and a
+  variable cell refuse it with the reason. CCQN takes its axis (the lowest mode within the constraints, the reactive
+  bonds, the midpoint, a direction) into the basis; an axis along the constraints is an error.
+  - `ircmain`, `optmain -irc`: the steps of LQA within the null space; HPC takes the same
+    steps with both methods (its predictor with the stiff Hessian, its corrector on the
+    interpolant within the constraints; see Fixed), the minimizations on
+    hyperspheres of GS2 and of the correction of the first step in one basis of the radius and
+    the constraints together; mode kill, the final approach, the limit of the bend and the
+    couplings of the curvature of the path take the Hessian within the null space.
+  - `freqmain`, `optmain -freq` and the vibrational analyses of the workflows: the Hessian of
+    the Lagrangian diagonalized within the null space; only the vibrations within the
+    constraints are listed (the same wavenumbers as the projection; with fixed atoms those of
+    the partial Hessian of the other atoms in the frame of the fixed ones, less the rotation
+    about the line of two fixed atoms).
+  - Every command built on `optmain` (`relaxedscan`, `confsearch`, `orientsearch`, the
+    follow-up optimizations of `nebmain` and `ieipmain`, ONIOM microiterations), the key
+    `constraint_method` of `shared_settings` and of every step of `run_mapper` and
+    `run_autots`, Python (`Optimizer(..., constraint_method=...)`,
+    `irc_path(..., constraint_method=...)`). The chains of `nebmain` and `ieipmain` and the
+    dynamics of `mdmain` keep their constraints as before (no step with a Hessian) and say so.
+  - Measured with the built-in g-xTB (`docs/source/quickstart.md`): the same constrained
+    minima, transition states, IRC ends and wavenumbers as the projection; HNO on its
+    singlet and triplet surfaces with the N-O distance held: a crossing point in 8 iterations
+    (18 gradients) against 37 (76).
+- **`-pc oop c,a,b,d`**: the out-of-plane angle of `-uc oop(c,a,b,d)` (the angle of `a` above
+  the plane of `b` and `d` around the centre `c`; one function for both), targets beyond 80
+  degrees refused; **`-pc improper i,j,k,l`**: the improper angle with the centre `i` (the
+  dihedral `i-j-k-l`, as CHARMM). Both in `-pc` and `-pc manual` (degrees), in the follow-ups
+  of the chains, the mapper reports, and a variable cell.
+- Documentation: the settings pages of `run_mapper` and `run_autots` list every kind of
+  `projection_constrain` (with `oop` and `improper`) and the key `constraint_method`, with an
+  example of a settings file; `run_automecp`'s page says where crossing points within
+  constraints are searched; the option reference gives every kind of `-pc` (it had MultiOptPy's
+  one-line help); `optimization.md` has a table of the kinds of `-pc` and a section on the two
+  methods; the quick start has an example of both (`examples/quickstart/constraints_nullspace/`).
+- `run_mapper` and `confsearch` say in their logs when the null-space method keeps the
+  constraints (their jobs keep no log of their own).
+
+### Changed
+
+- **The hard constraints are kept within their null space by default**
+  (`-constraint_method nullspace`; `-constraint_method projection` is the method up to 2.4.1, and
+  the key `constraint_method` of the settings files and the keyword of Python take it as well).
+  In every measured case both give the same stationary points, IRC ends and wavenumbers, and the
+  null space needs fewer iterations for a crossing point within constraints
+  (`docs/source/quickstart.md`). Where the null space does not apply (a variable cell,
+  `mnewton_<updater>`, `hisd` and `ggad` at an order, a crossing search in other than Cartesian
+  coordinates) the default keeps the constraints by projection and says so once; given
+  explicitly, `nullspace` is refused there with the reason. Runs without hard constraints are not
+  changed. A search of order 1 with a frozen atom no longer keeps the rotations about that atom
+  in its steps: on a Lennard-Jones cluster with atom 3 fixed and a held distance the searches
+  from the estimates of GNT and SE-GSM had "converged" at the energy of the first minimum; they
+  now reach the constrained saddle 0.24 mEh above it (one imaginary frequency; test
+  `constrained_saddles_ieipmain`).
+- **HPC updates its Hessian with Bofill's formula** instead of BFGS (MultiOptPy's, applied where
+  `s.y > 1e-10`). The path starts at a saddle point; BFGS presumes a positive definite Hessian,
+  skipped the updates with negative curvature and could not hold one, and the interpolant built
+  on it ended paths where they are not stationary: HCN (g-xTB) with its carbon or its nitrogen
+  atom fixed "arrived" after 18 points at -93.389 and -93.394 Eh (the minimum: -93.4356), with
+  its C-H distance held at the energy of the transition state after 11 points. With Bofill's
+  formula (SR1 and PSB) these reach the minima; without constraints the paths of HCN end at the
+  same minima in the same number of points. Measured against FSB as well, which ended one side
+  of HCN without constraints (GFN0-xTB) halfway down. LQA keeps FSB (the same ends as Bofill's
+  in 28 runs of HCN with and without constraints).
+
+### Fixed
+
+- **Crossing points within constraints were not crossing points.** A search for a crossing
+  point by gradient projection (`-mf opt_mesx`, `opt_mesx_2`, `opt_meci`) with hard
+  constraints projected the pseudo-gradient of the combiner onto the constraints afterwards.
+  Where the difference gradient is not orthogonal to the constraint gradients the two
+  projections do not commute, and the projected pseudo-gradient vanished where the gap term
+  and the mean gradient cancelled: HNO with the N-O distance held "converged" in 26 iterations
+  with its two states 7.6 mEh (4.8 kcal/mol) apart. The gradient within the constraints is now
+  `2 dE P_c x1 + P_cb g_m` (`P_cb` the projection that removes the constraint gradients and the
+  branching plane together), which vanishes only at a crossing point that is stationary within
+  the seam and the constraints, and the multipliers of the constraints are those of the joint
+  fit of the mean gradient. Now: the states 5.2e-5 Eh apart at the normal criteria
+  (projection, 37 iterations) and 4e-9 Eh (null space, 8 iterations), at the same point. A
+  difference gradient along the constraints (no way to the seam within them) is an error.
+- Four messages (`run_bde`: the constraints of a molecule, a multiplicity that failed, a
+  displaced saddle point; the slow eigenvectors of the master equation) had lost the line
+  break of their continuation and carried a run of blanks in the middle.
+- `irc.md` said that `ircmain` takes no constraints; it keeps them along the path.
+- **HPC within hard constraints.** The interpolant of the corrector took the Hessians with the
+  stiffness across the constraints. On a curved surface (a held distance) a step of 0.1 lies some
+  6e-4 off the tangent plane, and the stiffness turned that into a gradient across the surface
+  ten times the one along the path of HCN: the descent of the corrector went back and forth
+  across the surface, the corrected points hardly moved, and the energy of the stiffness in the
+  interpolant ended both sides by an oscillation (`-pc bond 1,2`: 226 gradients; `-fix 2 -pc
+  bond 1,3`: 354). With a fixed atom the corrected steps were 0.02 to 0.08 long for a step size
+  of 0.1. The interpolant now has the gradient and the Hessian of each point on the surface
+  there, without the stiffness, the corrector descends within the tangent plane, and the
+  gradient of the corrected point is the one on the surface: 80 and 54 gradients to the minima,
+  and steps of the full length.
+- 2PSHS with a constraint that flattens out far away (`-uc "dist(1,3) - dist(2,3)"` with the three
+  atoms free) could put a point of a sphere 1e16 Bohr away, where the constraint holds again: a
+  point farther off the tangent space of the minimum than four times its distance from the
+  minimum within it now ends the search as one that can no longer follow the constraints.
+
 ## [2.4.1] - 2026-12-08
 
 ### Changed

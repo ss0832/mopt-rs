@@ -26,7 +26,7 @@ use faer::Col;
 use super::gradient_descent::isotope_masses;
 use super::mode_following::{ModeFollowing, ModeFollowingSettings};
 use super::rsirfo::{Rsirfo, RsirfoTrust};
-use super::{StepGenerator, StepInput};
+use super::{NullSpaceStep, StepGenerator, StepInput};
 use crate::error::MoptResult;
 
 /// Mode-following RS-I-RFO step generator.
@@ -69,6 +69,12 @@ impl StepGenerator for MfRsirfo {
         true
     }
 
+    fn null_space(&self) -> NullSpaceStep {
+        // The followed modes are compared in the optimizer's coordinates
+        // (`Rsirfo::propose_following`).
+        self.inner.null_space()
+    }
+
     fn take_notes(&mut self) -> Vec<String> {
         self.inner.take_notes()
     }
@@ -86,7 +92,7 @@ impl StepGenerator for MfRsirfo {
             self.masses_set = true;
             if let (Some(sys), true) = (input.system, input.cartesian_coordinates) {
                 let m = isotope_masses(sys);
-                if 3 * m.len() == input.gradient.nrows() {
+                if 3 * m.len() == input.coordinates() {
                     self.follower
                         .set_masses(Col::from_fn(3 * m.len(), |i| m[i / 3]));
                 }

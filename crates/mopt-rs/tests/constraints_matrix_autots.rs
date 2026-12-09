@@ -7,6 +7,9 @@
 //! where they are in the input; a step whose own constraints differ is reported by name; a
 //! variable cell with constraints is refused by name.
 //!
+//! The isolated cluster and the periodic cell run again with `-constraint_method nullspace`
+//! (2.5.0): the same assertions, and the logs say that the null space was used.
+//!
 //! This file is part of mopt-rs.
 //! Copyright (C) 2023-2026 ss0832
 //! SPDX-License-Identifier: GPL-3.0-or-later
@@ -85,21 +88,49 @@ fn xyz_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn context(name: &str, text: &str) {
-    context_with(name, text, SETTINGS, [1, 2, 6, 7], (&[1, 2, 6], &[4, 7]));
+    context_with(
+        name,
+        text,
+        SETTINGS,
+        [1, 2, 6, 7],
+        (&[1, 2, 6], &[4, 7]),
+        false,
+    );
+}
+
+/// [`context`] with `-constraint_method nullspace` (2.5.0): the same assertions, and the logs
+/// say that the null space was used.
+fn context_in_the_null_space(name: &str, text: &str) {
+    context_with(
+        name,
+        text,
+        SETTINGS,
+        [1, 2, 6, 7],
+        (&[1, 2, 6], &[4, 7]),
+        true,
+    );
 }
 
 /// [`context`] with the settings `settings` and the constraints of [`kinds`] on `atoms` and
-/// `fragments`.
+/// `fragments`; with `null_space`, `-constraint_method nullspace`.
 fn context_with(
     name: &str,
     text: &str,
     settings: &str,
     atoms: [usize; 4],
     fragments: (&[usize], &[usize]),
+    null_space: bool,
 ) {
     let dir = scratch("atsmatrix", name);
     for (kind, options) in kinds(atoms, fragments) {
         let cell = format!("{name} x {kind}");
+        let mut options = options.clone();
+        let method = if null_space {
+            "nullspace"
+        } else {
+            "projection"
+        };
+        options.extend(["-constraint_method".to_string(), method.to_string()]);
         let config = autots_config(&dir, kind, text, settings, &options);
         let input = read(&config.input);
         let base = config.input.parent().unwrap().to_path_buf();
@@ -150,6 +181,15 @@ fn context_with(
         );
         let page = std::fs::read_to_string(result.directory.join("autots_report.html")).unwrap();
         assert!(page.contains("Constraints of the surface"), "{cell}");
+        let kept = if null_space {
+            "kept by the null-space method"
+        } else {
+            "kept by projection"
+        };
+        assert!(page.contains(kept), "{cell}");
+        if null_space {
+            assert!(null_space_logged(&result.directory), "{cell}");
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -157,6 +197,16 @@ fn context_with(
 #[test]
 fn constraints_of_autots_on_an_isolated_cluster() {
     context("isolated", AR7);
+}
+
+#[test]
+fn constraints_of_autots_on_an_isolated_cluster_in_the_null_space() {
+    context_in_the_null_space("isolated_nullspace", AR7);
+}
+
+#[test]
+fn constraints_of_autots_in_a_periodic_cell_in_the_null_space() {
+    context_in_the_null_space("periodic_nullspace", AR7_CELL);
 }
 
 #[test]
@@ -172,7 +222,14 @@ fn constraints_of_autots_with_oniom_microiterations() {
         "{\"othersoft\": \"lj\",",
         "{\"othersoft\": \"lj\", \"oniom_flag\": [\"1-4\", \"none\", \"lj\"],",
     );
-    context_with("oniom", AR7, &settings, [1, 2, 3, 4], (&[1, 2], &[3, 4]));
+    context_with(
+        "oniom",
+        AR7,
+        &settings,
+        [1, 2, 3, 4],
+        (&[1, 2], &[3, 4]),
+        false,
+    );
 }
 
 #[test]
@@ -253,4 +310,20 @@ fn constraints_with_a_variable_cell_are_refused_by_the_irc() {
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Whether a log file under `dir` (any depth) says that the null-space method was used.
+fn null_space_logged(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let path = e.path();
+        if path.is_dir() {
+            null_space_logged(&path)
+        } else {
+            path.extension().is_some_and(|x| x == "log")
+                && std::fs::read_to_string(&path).is_ok_and(|t| t.contains("Null-space method:"))
+        }
+    })
 }

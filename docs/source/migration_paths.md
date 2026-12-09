@@ -917,7 +917,9 @@ Each entry names the regression test that shows the difference.
   not the IRC), and the starting Hessian, already mass-weighted, is mass-weighted twice
   more. Everything is done in mass-weighted coordinates. The corrector (Euler, 100 steps,
   as MultiOptPy) halves a step that would raise the energy, so the path ends in a minimum
-  instead of stepping across it until `MAX_STEP`. `tests/irc_muller_brown.rs`,
+  instead of stepping across it until `MAX_STEP`. The Hessian is updated with Bofill's formula
+  (2.5.0; MultiOptPy: BFGS where `s.y > 1e-10`, which presumes a positive definite Hessian and
+  ended paths of HCN with a fixed atom halfway down). `tests/irc_muller_brown.rs`,
   `irc::tests::every_integrator_reaches_both_minima_from_both_saddles`; the interpolant
   and the corrector away from minima agree with MultiOptPy (`tests/golden_irc.rs`).
 - **DVV** (`IRC/dvv.py`): every point is moved with the acceleration of the point before it,
@@ -986,7 +988,7 @@ The step counting (`range(1, max_step)`: `MAX_STEP - 1` points for LQA, HPC, DVV
 0.05 of it straight down the gradient (LQA, RK4), the 20000 steps in which LQA sums the
 length of its step and its limit of the gradient norm (1e-8; 1e-6 in the predictor of HPC),
 the modes with `|eigenvalue| < 1e-8` that LQA leaves out, `expm1` with its limit for small
-arguments, the FSB update of LQA and the BFGS update with `s.y > 1e-10` of RK4 and HPC, the
+arguments, the FSB update of LQA and the BFGS update with `s.y > 1e-10` of RK4 (HPC: Bofill's from 2.5.0), the
 100 Euler steps of the HPC corrector, DVV's `v0`, `dt0`, tolerance, and limits of the time
 step (0.025 to 3 fs), the oscillation rule (5 reversals in a row), the arrival thresholds
 and the 10 points before they are tested, ModeKill's overlap threshold 0.3 (its threshold on the modes is now the one criterion of the

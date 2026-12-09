@@ -9,7 +9,8 @@
 //! bit-identical in memory. A variable cell, the core of an ONIOM surface, an objective of plain
 //! variables, and dissociation channels asked for are refused by name. A second input off the
 //! constraints is put onto them; the network does not depend on the number of workers (batch
-//! schedule) and a run stopped at two points continues to the same network.
+//! schedule) and a run stopped at two points continues to the same network. The isolated
+//! cluster and the periodic cell run again with `-constraint_method nullspace` (2.5.0).
 //!
 //! This file is part of mopt-rs.
 //! Copyright (C) 2023-2026 ss0832
@@ -171,6 +172,12 @@ fn every_structure(
 }
 
 fn context(name: &str, text: &str) {
+    context_with(name, text, false);
+}
+
+/// [`context`], with `-constraint_method nullspace` (2.5.0) where `null_space`: the same
+/// assertions, and the logs say that the null space was used.
+fn context_with(name: &str, text: &str, null_space: bool) {
     let dir = scratch("mapmatrix", name);
     let file = write(&dir, "start.xyz", text);
     let input = read(&file);
@@ -178,6 +185,12 @@ fn context(name: &str, text: &str) {
         let cell = format!("{name} x {kind}");
         let mut extra = options.clone();
         extra.extend(["-map_opt".to_string(), "store=sqlite".to_string()]);
+        let method = if null_space {
+            "nullspace"
+        } else {
+            "projection"
+        };
+        extra.extend(["-constraint_method".to_string(), method.to_string()]);
         let config = mapper_config(&dir, &[&file], SETTINGS, kind, &extra);
         let constraints = config.steps.biased.settings.constraints.clone();
         assert!(!constraints.is_empty(), "{cell}");
@@ -200,6 +213,15 @@ fn context(name: &str, text: &str) {
         assert!(log.contains("held in every stage of every job"), "{cell}");
         let page = std::fs::read_to_string(run.directory.join("mapper_report.html")).unwrap();
         assert!(page.contains("Constraints (held in every stage"), "{cell}");
+        let kept = if null_space {
+            "kept by the null-space method"
+        } else {
+            "kept by projection"
+        };
+        assert!(page.contains(kept), "{cell}");
+        if null_space {
+            assert!(null_space_logged(&run.directory), "{cell}");
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -207,6 +229,16 @@ fn context(name: &str, text: &str) {
 #[test]
 fn constraints_of_a_network_of_an_isolated_cluster() {
     context("isolated", AR7);
+}
+
+#[test]
+fn constraints_of_a_network_of_an_isolated_cluster_in_the_null_space() {
+    context_with("isolated_nullspace", AR7, true);
+}
+
+#[test]
+fn constraints_of_a_network_in_a_periodic_cell_in_the_null_space() {
+    context_with("periodic_nullspace", AR7_CELL, true);
 }
 
 #[test]
@@ -463,4 +495,20 @@ fn a_constrained_network_does_not_depend_on_the_workers_or_on_a_restart() {
         every_structure(&format!("restart at {at}"), &done, &constraints, &input);
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Whether a log file under `dir` (any depth) says that the null-space method was used.
+fn null_space_logged(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let path = e.path();
+        if path.is_dir() {
+            null_space_logged(&path)
+        } else {
+            path.extension().is_some_and(|x| x == "log")
+                && std::fs::read_to_string(&path).is_ok_and(|t| t.contains("Null-space method:"))
+        }
+    })
 }

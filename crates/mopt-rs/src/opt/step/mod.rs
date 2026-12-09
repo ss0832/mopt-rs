@@ -89,6 +89,42 @@ pub struct StepInput<'a> {
     pub frame: Option<&'a CoordinateFrame>,
     /// Bias-including Cartesian gradient (Hartree/Bohr), when available.
     pub cartesian_gradient: Option<&'a Col<f64>>,
+    /// The orthonormal basis `Z` (optimizer coordinates x its columns) of the null space of the
+    /// constraints when the input is reduced to it (`-constraint_method nullspace`): the
+    /// vectors and matrices of this input are then coefficients along `Z`, the step comes back
+    /// as such, and a method that needs a vector in the optimizer's coordinates (a step size per
+    /// atom, the overlaps of followed modes) takes `Z v`. `None`: the full coordinates.
+    pub basis: Option<&'a Mat<f64>>,
+}
+
+impl StepInput<'_> {
+    /// `v` in the optimizer's coordinates: `Z v` with a null-space basis, `v` otherwise.
+    pub fn in_coordinates(&self, v: &Col<f64>) -> Col<f64> {
+        match self.basis {
+            Some(z) => z * v,
+            None => v.clone(),
+        }
+    }
+
+    /// The number of the optimizer's coordinates (that of the full space with a null-space
+    /// basis).
+    pub fn coordinates(&self) -> usize {
+        self.basis.map_or(self.gradient.nrows(), |z| z.nrows())
+    }
+}
+
+/// What a step method does with `-constraint_method nullspace` (2.5.0).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NullSpaceStep {
+    /// It takes the input reduced to the null space ([`StepInput::basis`]).
+    Reduced,
+    /// It takes the full coordinates, with the input of the projection: its steps are those of
+    /// the projection. A method without a Hessian has no stiffness to leave out; the
+    /// continuation of a mode kill by HiSD follows directions kept in the full coordinates.
+    SameAsProjection,
+    /// It cannot take a reduced input (the reason; it keeps a Hessian of its own across steps,
+    /// or reads the structure itself).
+    Unavailable(String),
 }
 
 /// Refuse a step with a component that is not finite (`methods` names its source).
@@ -115,6 +151,19 @@ pub trait StepGenerator: Send {
     /// Whether the generator uses the quasi-Newton Hessian (MultiOptPy's `newton_tag`).
     fn uses_hessian(&self) -> bool {
         false
+    }
+
+    /// What the method does with `-constraint_method nullspace` ([`NullSpaceStep`]). The
+    /// default: a method without a Hessian takes the same steps as with the projection; one with
+    /// a Hessian is unavailable unless it says it takes a reduced input.
+    fn null_space(&self) -> NullSpaceStep {
+        if self.uses_hessian() {
+            NullSpaceStep::Unavailable(
+                "it has not been taught to take its steps in a reduced basis".to_string(),
+            )
+        } else {
+            NullSpaceStep::SameAsProjection
+        }
     }
 
     /// Whether [`Self::propose`] reads the exact Hessian of the bias potentials

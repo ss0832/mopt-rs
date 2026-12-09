@@ -539,7 +539,7 @@
      ],
      "arity": "zero_or_more",
      "implicit": null,
-     "help": "apply constrain conditions with projection of gradient and hessian (ex.) [[(constraint condition name) (atoms(ex. 1,2))] ...] ",
+     "help": "hard constraints: NAME ATOMS pairs held at the values of the input, or manual NAME ATOMS VALUE groups (all groups then manual). NAME: bond (Angstrom), fbond (the atoms of two fragments and the size of the first; the distance of their centroids), angle, dihedral, oop (c,a,b,d: the angle of a above the plane of b and d around c, as -uc oop; 2.5.0), improper (i,j,k,l with the centre i: the dihedral i-j-k-l; 2.5.0) (degrees), x, y, z (one atom, Angstrom), rot, eigvec, atoms_pair (no value). Kept by the method of -constraint_method",
      "default": "",
      "implemented": true,
      "feature": ""
@@ -1061,6 +1061,19 @@
      "implicit": null,
      "help": "add nano reactor potential (ex.) [[inner wall (ang.)] [outer wall (ang.)] [contraction time (ps)] [expansion time (ps)] [contraction force const (kcal/mol/A^2)] [expansion force const (kcal/mol/A^2)]] (Recommendation: 8.0 14.0 1.5 0.5 1.0 0.5)",
      "default": "",
+     "implemented": true,
+     "feature": ""
+    },
+    {
+     "key": "constraint_method",
+     "flags": [
+      "-constraint_method",
+      "--constraint_method"
+     ],
+     "arity": "single",
+     "implicit": null,
+     "help": "how the hard constraints (-fix, -pc, -gfix, -uc, -vc_fix) are kept: nullspace (the default from 2.5.0: the steps taken in the null space of the constraint gradients, the rigid motions and, in a search for a crossing point, the directions of the seam, with the Hessian of the Lagrangian; methods without a Hessian take the same steps either way) or projection (the gradient and the Hessian projected onto their surface, with a stiff curvature across it; the default up to 2.4.1). ircmain: the steps of LQA within the null space (HPC takes those of the projection); freqmain and -freq: only the vibrations within it are listed. Where the null space does not apply (-vc, mnewton_<updater>, hisd or ggad at an order, a crossing search in other than Cartesian coordinates) the default keeps the constraints by projection and says so; nullspace given explicitly is refused there",
+     "default": "nullspace",
      "implemented": true,
      "feature": ""
     },
@@ -2384,7 +2397,7 @@
      ],
      "arity": "zero_or_more",
      "implicit": null,
-     "help": "apply constrain conditions with projection of gradient and hessian (ex.) [[(constraint condition name) (atoms(ex. 1,2))] ...] ",
+     "help": "hard constraints: NAME ATOMS pairs held at the values of the input, or manual NAME ATOMS VALUE groups (all groups then manual). NAME: bond (Angstrom), fbond (the atoms of two fragments and the size of the first; the distance of their centroids), angle, dihedral, oop (c,a,b,d: the angle of a above the plane of b and d around c, as -uc oop; 2.5.0), improper (i,j,k,l with the centre i: the dihedral i-j-k-l; 2.5.0) (degrees), x, y, z (one atom, Angstrom), rot, eigvec, atoms_pair (no value). Kept by the method of -constraint_method",
      "default": "",
      "implemented": true,
      "feature": ""
@@ -2971,6 +2984,19 @@
      "implicit": null,
      "help": "further settings of the chain relaxation as KEY=VALUE: tolerance (end when the largest force of the images that move is below it, Hartree/Bohr; 0.0003; 0: all -ns iterations are run, as MultiOptPy does and as form=multioptpy does without it), diis (chains of the last iterations that are extrapolated over, e.g. 5; off by default) and diis_start (largest force below which it begins, 0.005), sweep (on: the images get their quasi-Newton steps from the highest one down, and the step of the neighbour uphill enters the force of an image; off by default), global (on: one quasi-Newton step for all images at once, experimental; off by default) and global_memory (megabytes of Hessians of images held in memory during such a step, 256; the others are read from their files), failed (what is done with an image whose calculation fails: retry, the default: its step is taken again at half and a quarter of its length and the image is put back where it was calculated before, and it is taken out of the chain only if that fails; drop: it is taken out at once, as MultiOptPy does; stop: the run ends), gather (images gathered around the predicted maxima of -adpred, GATHER + 1 times as dense there; 1; 0: spread evenly), gather_width (width of the dense region in average distances of the images, 1), pairs (pairs of the Hessian updates of the images; 0: as many as the block updates keep, the default; 1: one, as MultiOptPy), projection (whole: the gradient along the one direction of the whole structure is removed, the default; atom: along the direction of every atom, as MultiOptPy does), tangent (higher: the direction of the chain at an image points to its higher neighbour, the default; top: it is carried outwards from the highest image by arcs and parabolas, as -qsmv2, while the profile has one maximum), form (consistent, the default; multioptpy: MultiOptPy's steps, alignment, and redistribution as they are), figures (on, the default; off), optimize (off, the default; on: optmain from the images of the relaxed chain, those at maxima to transition states, the ends and those at minima to minima; saddles, minima: one kind only), optimize_hessian (what such an optimization starts from: chain, the default: the Hessian the relaxation kept for the image; exact: the calculator's; none), optimize_settings (a settings file of optmain for these optimizations), optimize_check (which optimized structures get a vibrational analysis that counts their imaginary frequencies: saddles, the default; all; off), path (how the images between the structures that are read are made: geodesic, the default for structures; linear, MultiOptPy's way and the default with form=multioptpy; lst; idpp, also -idpp; sidpp; fbenm; cfbenm, also -cfbenm), gp (off, the default; on: between iterations that are calculated, a Gaussian process of the calculated points answers for up to gp_between iterations, 2, while its measured error is below gp_error, 0.1, of the largest force), gp_length (length scale of its kernel, Angstrom for structures, 0.4), gp_points (points used for one prediction, 12), gp_memory (points kept per image, 30), gp_reach (largest distance from a calculated point in length scales, 0.5), gp_uncertainty (largest posterior variance, 0.02), gp_features (what the model sees of a structure: points, the default; distances: its inverse interatomic distances, with gp_length in 1/Bohr, 0.1), spring_upper and spring_lower (the constants of the energy-weighted springs of -ewbneb at the highest image and at the energy of the higher end, Hartree/Bohr^2; 0.1 and 0.01); with -dmf: dmf_points (points that move towards the top of the energy profile, 3), dmf_guards (points between each end and those, 1), dmf_moves (on, the default; off: the points stay at equal shares of the length), dmf_beta (per eV, 10), dmf_segments (of the spline, 4), dmf_tolerance (largest component of the gradient of the objective, Hartree/Bohr, 7.8e-4), dmf_step (largest change of a coordinate of a control point in one iteration, Bohr, 0.3)",
      "default": "",
+     "implemented": true,
+     "feature": ""
+    },
+    {
+     "key": "constraint_method",
+     "flags": [
+      "-constraint_method",
+      "--constraint_method"
+     ],
+     "arity": "single",
+     "implicit": null,
+     "help": "how the hard constraints (-fix, -pc, -gfix, -uc, -vc_fix) are kept: nullspace (the default from 2.5.0: the steps taken in the null space of the constraint gradients, the rigid motions and, in a search for a crossing point, the directions of the seam, with the Hessian of the Lagrangian; methods without a Hessian take the same steps either way) or projection (the gradient and the Hessian projected onto their surface, with a stiff curvature across it; the default up to 2.4.1). ircmain: the steps of LQA within the null space (HPC takes those of the projection); freqmain and -freq: only the vibrations within it are listed. Where the null space does not apply (-vc, mnewton_<updater>, hisd or ggad at an order, a crossing search in other than Cartesian coordinates) the default keeps the constraints by projection and says so; nullspace given explicitly is refused there",
+     "default": "nullspace",
      "implemented": true,
      "feature": ""
     },
@@ -4326,6 +4352,19 @@
      "feature": ""
     },
     {
+     "key": "constraint_method",
+     "flags": [
+      "-constraint_method",
+      "--constraint_method"
+     ],
+     "arity": "single",
+     "implicit": null,
+     "help": "how the hard constraints (-fix, -pc, -gfix, -uc, -vc_fix) are kept: nullspace (the default from 2.5.0: the steps taken in the null space of the constraint gradients, the rigid motions and, in a search for a crossing point, the directions of the seam, with the Hessian of the Lagrangian; methods without a Hessian take the same steps either way) or projection (the gradient and the Hessian projected onto their surface, with a stiff curvature across it; the default up to 2.4.1). ircmain: the steps of LQA within the null space (HPC takes those of the projection); freqmain and -freq: only the vibrations within it are listed. Where the null space does not apply (-vc, mnewton_<updater>, hisd or ggad at an order, a crossing search in other than Cartesian coordinates) the default keeps the constraints by projection and says so; nullspace given explicitly is refused there",
+     "default": "nullspace",
+     "implemented": true,
+     "feature": ""
+    },
+    {
      "key": "fix_atoms",
      "flags": [
       "-fix",
@@ -4346,7 +4385,7 @@
      ],
      "arity": "zero_or_more",
      "implicit": null,
-     "help": "apply constrain conditions with projection of gradient and hessian (ex.) [[(constraint condition name) (atoms(ex. 1,2))] ...] ",
+     "help": "hard constraints: NAME ATOMS pairs held at the values of the input, or manual NAME ATOMS VALUE groups (all groups then manual). NAME: bond (Angstrom), fbond (the atoms of two fragments and the size of the first; the distance of their centroids), angle, dihedral, oop (c,a,b,d: the angle of a above the plane of b and d around c, as -uc oop; 2.5.0), improper (i,j,k,l with the centre i: the dihedral i-j-k-l; 2.5.0) (degrees), x, y, z (one atom, Angstrom), rot, eigvec, atoms_pair (no value). Kept by the method of -constraint_method",
      "default": "",
      "implemented": true,
      "feature": ""
@@ -5047,7 +5086,7 @@
      ],
      "arity": "zero_or_more",
      "implicit": null,
-     "help": "apply constrain conditions with projection of gradient and hessian (ex.) [[(constraint condition name) (atoms(ex. 1,2))] ...] ",
+     "help": "hard constraints: NAME ATOMS pairs held at the values of the input, or manual NAME ATOMS VALUE groups (all groups then manual). NAME: bond (Angstrom), fbond (the atoms of two fragments and the size of the first; the distance of their centroids), angle, dihedral, oop (c,a,b,d: the angle of a above the plane of b and d around c, as -uc oop; 2.5.0), improper (i,j,k,l with the centre i: the dihedral i-j-k-l; 2.5.0) (degrees), x, y, z (one atom, Angstrom), rot, eigvec, atoms_pair (no value). Kept by the method of -constraint_method",
      "default": "",
      "implemented": true,
      "feature": ""
@@ -5582,6 +5621,19 @@
      "implicit": null,
      "help": "the inputs are run directories of mdmain or trajectory files (XYZ, with <stem>_velocities.xyz and md_properties.csv next to them when there are): analyze them with the settings of -analysis (all analyses without it) and run no dynamics",
      "default": "false",
+     "implemented": true,
+     "feature": ""
+    },
+    {
+     "key": "constraint_method",
+     "flags": [
+      "-constraint_method",
+      "--constraint_method"
+     ],
+     "arity": "single",
+     "implicit": null,
+     "help": "how the hard constraints (-fix, -pc, -gfix, -uc, -vc_fix) are kept: nullspace (the default from 2.5.0: the steps taken in the null space of the constraint gradients, the rigid motions and, in a search for a crossing point, the directions of the seam, with the Hessian of the Lagrangian; methods without a Hessian take the same steps either way) or projection (the gradient and the Hessian projected onto their surface, with a stiff curvature across it; the default up to 2.4.1). ircmain: the steps of LQA within the null space (HPC takes those of the projection); freqmain and -freq: only the vibrations within it are listed. Where the null space does not apply (-vc, mnewton_<updater>, hisd or ggad at an order, a crossing search in other than Cartesian coordinates) the default keeps the constraints by projection and says so; nullspace given explicitly is refused there",
+     "default": "nullspace",
      "implemented": true,
      "feature": ""
     },
@@ -6580,7 +6632,7 @@
      ],
      "arity": "zero_or_more",
      "implicit": null,
-     "help": "apply constrain conditions with projection of gradient and hessian (ex.) [[(constraint condition name) (atoms(ex. 1,2))] ...] ",
+     "help": "hard constraints: NAME ATOMS pairs held at the values of the input, or manual NAME ATOMS VALUE groups (all groups then manual). NAME: bond (Angstrom), fbond (the atoms of two fragments and the size of the first; the distance of their centroids), angle, dihedral, oop (c,a,b,d: the angle of a above the plane of b and d around c, as -uc oop; 2.5.0), improper (i,j,k,l with the centre i: the dihedral i-j-k-l; 2.5.0) (degrees), x, y, z (one atom, Angstrom), rot, eigvec, atoms_pair (no value). Kept by the method of -constraint_method",
      "default": "",
      "implemented": true,
      "feature": ""
@@ -7102,6 +7154,19 @@
      "implicit": null,
      "help": "add nano reactor potential (ex.) [[inner wall (ang.)] [outer wall (ang.)] [contraction time (ps)] [expansion time (ps)] [contraction force const (kcal/mol/A^2)] [expansion force const (kcal/mol/A^2)]] (Recommendation: 8.0 14.0 1.5 0.5 1.0 0.5)",
      "default": "",
+     "implemented": true,
+     "feature": ""
+    },
+    {
+     "key": "constraint_method",
+     "flags": [
+      "-constraint_method",
+      "--constraint_method"
+     ],
+     "arity": "single",
+     "implicit": null,
+     "help": "how the hard constraints (-fix, -pc, -gfix, -uc, -vc_fix) are kept: nullspace (the default from 2.5.0: the steps taken in the null space of the constraint gradients, the rigid motions and, in a search for a crossing point, the directions of the seam, with the Hessian of the Lagrangian; methods without a Hessian take the same steps either way) or projection (the gradient and the Hessian projected onto their surface, with a stiff curvature across it; the default up to 2.4.1). ircmain: the steps of LQA within the null space (HPC takes those of the projection); freqmain and -freq: only the vibrations within it are listed. Where the null space does not apply (-vc, mnewton_<updater>, hisd or ggad at an order, a crossing search in other than Cartesian coordinates) the default keeps the constraints by projection and says so; nullspace given explicitly is refused there",
+     "default": "nullspace",
      "implemented": true,
      "feature": ""
     },
@@ -8334,7 +8399,7 @@
      ],
      "arity": "zero_or_more",
      "implicit": null,
-     "help": "apply constrain conditions with projection of gradient and hessian (ex.) [[(constraint condition name) (atoms(ex. 1,2))] ...] ",
+     "help": "hard constraints: NAME ATOMS pairs held at the values of the input, or manual NAME ATOMS VALUE groups (all groups then manual). NAME: bond (Angstrom), fbond (the atoms of two fragments and the size of the first; the distance of their centroids), angle, dihedral, oop (c,a,b,d: the angle of a above the plane of b and d around c, as -uc oop; 2.5.0), improper (i,j,k,l with the centre i: the dihedral i-j-k-l; 2.5.0) (degrees), x, y, z (one atom, Angstrom), rot, eigvec, atoms_pair (no value). Kept by the method of -constraint_method",
      "default": "",
      "implemented": true,
      "feature": ""
@@ -8856,6 +8921,19 @@
      "implicit": null,
      "help": "add nano reactor potential (ex.) [[inner wall (ang.)] [outer wall (ang.)] [contraction time (ps)] [expansion time (ps)] [contraction force const (kcal/mol/A^2)] [expansion force const (kcal/mol/A^2)]] (Recommendation: 8.0 14.0 1.5 0.5 1.0 0.5)",
      "default": "",
+     "implemented": true,
+     "feature": ""
+    },
+    {
+     "key": "constraint_method",
+     "flags": [
+      "-constraint_method",
+      "--constraint_method"
+     ],
+     "arity": "single",
+     "implicit": null,
+     "help": "how the hard constraints (-fix, -pc, -gfix, -uc, -vc_fix) are kept: nullspace (the default from 2.5.0: the steps taken in the null space of the constraint gradients, the rigid motions and, in a search for a crossing point, the directions of the seam, with the Hessian of the Lagrangian; methods without a Hessian take the same steps either way) or projection (the gradient and the Hessian projected onto their surface, with a stiff curvature across it; the default up to 2.4.1). ircmain: the steps of LQA within the null space (HPC takes those of the projection); freqmain and -freq: only the vibrations within it are listed. Where the null space does not apply (-vc, mnewton_<updater>, hisd or ggad at an order, a crossing search in other than Cartesian coordinates) the default keeps the constraints by projection and says so; nullspace given explicitly is refused there",
+     "default": "nullspace",
      "implemented": true,
      "feature": ""
     },
@@ -10049,7 +10127,7 @@
      ],
      "arity": "zero_or_more",
      "implicit": null,
-     "help": "apply constrain conditions with projection of gradient and hessian (ex.) [[(constraint condition name) (atoms(ex. 1,2))] ...] ",
+     "help": "hard constraints: NAME ATOMS pairs held at the values of the input, or manual NAME ATOMS VALUE groups (all groups then manual). NAME: bond (Angstrom), fbond (the atoms of two fragments and the size of the first; the distance of their centroids), angle, dihedral, oop (c,a,b,d: the angle of a above the plane of b and d around c, as -uc oop; 2.5.0), improper (i,j,k,l with the centre i: the dihedral i-j-k-l; 2.5.0) (degrees), x, y, z (one atom, Angstrom), rot, eigvec, atoms_pair (no value). Kept by the method of -constraint_method",
      "default": "",
      "implemented": true,
      "feature": ""
@@ -10571,6 +10649,19 @@
      "implicit": null,
      "help": "add nano reactor potential (ex.) [[inner wall (ang.)] [outer wall (ang.)] [contraction time (ps)] [expansion time (ps)] [contraction force const (kcal/mol/A^2)] [expansion force const (kcal/mol/A^2)]] (Recommendation: 8.0 14.0 1.5 0.5 1.0 0.5)",
      "default": "",
+     "implemented": true,
+     "feature": ""
+    },
+    {
+     "key": "constraint_method",
+     "flags": [
+      "-constraint_method",
+      "--constraint_method"
+     ],
+     "arity": "single",
+     "implicit": null,
+     "help": "how the hard constraints (-fix, -pc, -gfix, -uc, -vc_fix) are kept: nullspace (the default from 2.5.0: the steps taken in the null space of the constraint gradients, the rigid motions and, in a search for a crossing point, the directions of the seam, with the Hessian of the Lagrangian; methods without a Hessian take the same steps either way) or projection (the gradient and the Hessian projected onto their surface, with a stiff curvature across it; the default up to 2.4.1). ircmain: the steps of LQA within the null space (HPC takes those of the projection); freqmain and -freq: only the vibrations within it are listed. Where the null space does not apply (-vc, mnewton_<updater>, hisd or ggad at an order, a crossing search in other than Cartesian coordinates) the default keeps the constraints by projection and says so; nullspace given explicitly is refused there",
+     "default": "nullspace",
      "implemented": true,
      "feature": ""
     },
@@ -11293,7 +11384,7 @@
      ],
      "arity": "zero_or_more",
      "implicit": null,
-     "help": "apply constrain conditions with projection of gradient and hessian (ex.) [[(constraint condition name) (atoms(ex. 1,2))] ...]  (shared by every step: merged into every step block of the settings file, where a step that sets it itself wins; also the block shared_settings of the settings file)",
+     "help": "hard constraints: NAME ATOMS pairs held at the values of the input, or manual NAME ATOMS VALUE groups (all groups then manual). NAME: bond (Angstrom), fbond (the atoms of two fragments and the size of the first; the distance of their centroids), angle, dihedral, oop (c,a,b,d: the angle of a above the plane of b and d around c, as -uc oop; 2.5.0), improper (i,j,k,l with the centre i: the dihedral i-j-k-l; 2.5.0) (degrees), x, y, z (one atom, Angstrom), rot, eigvec, atoms_pair (no value). Kept by the method of -constraint_method",
      "default": "",
      "implemented": true,
      "feature": ""
@@ -11672,6 +11763,19 @@
      "implicit": null,
      "help": "add nano reactor potential (ex.) [[inner wall (ang.)] [outer wall (ang.)] [contraction time (ps)] [expansion time (ps)] [contraction force const (kcal/mol/A^2)] [expansion force const (kcal/mol/A^2)]] (Recommendation: 8.0 14.0 1.5 0.5 1.0 0.5) (shared by every step: merged into every step block of the settings file, where a step that sets it itself wins; also the block shared_settings of the settings file)",
      "default": "",
+     "implemented": true,
+     "feature": ""
+    },
+    {
+     "key": "constraint_method",
+     "flags": [
+      "-constraint_method",
+      "--constraint_method"
+     ],
+     "arity": "single",
+     "implicit": null,
+     "help": "how the hard constraints (-fix, -pc, -gfix, -uc, -vc_fix) are kept: nullspace (the default from 2.5.0: the steps taken in the null space of the constraint gradients, the rigid motions and, in a search for a crossing point, the directions of the seam, with the Hessian of the Lagrangian; methods without a Hessian take the same steps either way) or projection (the gradient and the Hessian projected onto their surface, with a stiff curvature across it; the default up to 2.4.1). ircmain: the steps of LQA within the null space (HPC takes those of the projection); freqmain and -freq: only the vibrations within it are listed. Where the null space does not apply (-vc, mnewton_<updater>, hisd or ggad at an order, a crossing search in other than Cartesian coordinates) the default keeps the constraints by projection and says so; nullspace given explicitly is refused there (shared by every step: merged into every step block of the settings file, where a step that sets it itself wins; also the block shared_settings of the settings file)",
+     "default": "nullspace",
      "implemented": true,
      "feature": ""
     },
@@ -12206,7 +12310,7 @@
      ],
      "arity": "zero_or_more",
      "implicit": null,
-     "help": "apply constrain conditions with projection of gradient and hessian (ex.) [[(constraint condition name) (atoms(ex. 1,2))] ...]  (shared by every step: merged into every step block of the settings file, where a step that sets it itself wins; also the block shared_settings of the settings file)",
+     "help": "hard constraints: NAME ATOMS pairs held at the values of the input, or manual NAME ATOMS VALUE groups (all groups then manual). NAME: bond (Angstrom), fbond (the atoms of two fragments and the size of the first; the distance of their centroids), angle, dihedral, oop (c,a,b,d: the angle of a above the plane of b and d around c, as -uc oop; 2.5.0), improper (i,j,k,l with the centre i: the dihedral i-j-k-l; 2.5.0) (degrees), x, y, z (one atom, Angstrom), rot, eigvec, atoms_pair (no value). Kept by the method of -constraint_method",
      "default": "",
      "implemented": true,
      "feature": ""
@@ -12585,6 +12689,19 @@
      "implicit": null,
      "help": "add nano reactor potential (ex.) [[inner wall (ang.)] [outer wall (ang.)] [contraction time (ps)] [expansion time (ps)] [contraction force const (kcal/mol/A^2)] [expansion force const (kcal/mol/A^2)]] (Recommendation: 8.0 14.0 1.5 0.5 1.0 0.5) (shared by every step: merged into every step block of the settings file, where a step that sets it itself wins; also the block shared_settings of the settings file)",
      "default": "",
+     "implemented": true,
+     "feature": ""
+    },
+    {
+     "key": "constraint_method",
+     "flags": [
+      "-constraint_method",
+      "--constraint_method"
+     ],
+     "arity": "single",
+     "implicit": null,
+     "help": "how the hard constraints (-fix, -pc, -gfix, -uc, -vc_fix) are kept: nullspace (the default from 2.5.0: the steps taken in the null space of the constraint gradients, the rigid motions and, in a search for a crossing point, the directions of the seam, with the Hessian of the Lagrangian; methods without a Hessian take the same steps either way) or projection (the gradient and the Hessian projected onto their surface, with a stiff curvature across it; the default up to 2.4.1). ircmain: the steps of LQA within the null space (HPC takes those of the projection); freqmain and -freq: only the vibrations within it are listed. Where the null space does not apply (-vc, mnewton_<updater>, hisd or ggad at an order, a crossing search in other than Cartesian coordinates) the default keeps the constraints by projection and says so; nullspace given explicitly is refused there (shared by every step: merged into every step block of the settings file, where a step that sets it itself wins; also the block shared_settings of the settings file)",
+     "default": "nullspace",
      "implemented": true,
      "feature": ""
     },
@@ -13656,7 +13773,7 @@
      ],
      "arity": "zero_or_more",
      "implicit": null,
-     "help": "apply constrain conditions with projection of gradient and hessian (ex.) [[(constraint condition name) (atoms(ex. 1,2))] ...] ",
+     "help": "hard constraints: NAME ATOMS pairs held at the values of the input, or manual NAME ATOMS VALUE groups (all groups then manual). NAME: bond (Angstrom), fbond (the atoms of two fragments and the size of the first; the distance of their centroids), angle, dihedral, oop (c,a,b,d: the angle of a above the plane of b and d around c, as -uc oop; 2.5.0), improper (i,j,k,l with the centre i: the dihedral i-j-k-l; 2.5.0) (degrees), x, y, z (one atom, Angstrom), rot, eigvec, atoms_pair (no value). Kept by the method of -constraint_method",
      "default": "",
      "implemented": true,
      "feature": ""
@@ -14178,6 +14295,19 @@
      "implicit": null,
      "help": "add nano reactor potential (ex.) [[inner wall (ang.)] [outer wall (ang.)] [contraction time (ps)] [expansion time (ps)] [contraction force const (kcal/mol/A^2)] [expansion force const (kcal/mol/A^2)]] (Recommendation: 8.0 14.0 1.5 0.5 1.0 0.5)",
      "default": "",
+     "implemented": true,
+     "feature": ""
+    },
+    {
+     "key": "constraint_method",
+     "flags": [
+      "-constraint_method",
+      "--constraint_method"
+     ],
+     "arity": "single",
+     "implicit": null,
+     "help": "how the hard constraints (-fix, -pc, -gfix, -uc, -vc_fix) are kept: nullspace (the default from 2.5.0: the steps taken in the null space of the constraint gradients, the rigid motions and, in a search for a crossing point, the directions of the seam, with the Hessian of the Lagrangian; methods without a Hessian take the same steps either way) or projection (the gradient and the Hessian projected onto their surface, with a stiff curvature across it; the default up to 2.4.1). ircmain: the steps of LQA within the null space (HPC takes those of the projection); freqmain and -freq: only the vibrations within it are listed. Where the null space does not apply (-vc, mnewton_<updater>, hisd or ggad at an order, a crossing search in other than Cartesian coordinates) the default keeps the constraints by projection and says so; nullspace given explicitly is refused there",
+     "default": "nullspace",
      "implemented": true,
      "feature": ""
     },
@@ -15371,7 +15501,7 @@
      ],
      "arity": "zero_or_more",
      "implicit": null,
-     "help": "apply constrain conditions with projection of gradient and hessian (ex.) [[(constraint condition name) (atoms(ex. 1,2))] ...] ",
+     "help": "hard constraints: NAME ATOMS pairs held at the values of the input, or manual NAME ATOMS VALUE groups (all groups then manual). NAME: bond (Angstrom), fbond (the atoms of two fragments and the size of the first; the distance of their centroids), angle, dihedral, oop (c,a,b,d: the angle of a above the plane of b and d around c, as -uc oop; 2.5.0), improper (i,j,k,l with the centre i: the dihedral i-j-k-l; 2.5.0) (degrees), x, y, z (one atom, Angstrom), rot, eigvec, atoms_pair (no value). Kept by the method of -constraint_method",
      "default": "",
      "implemented": true,
      "feature": ""
@@ -15893,6 +16023,19 @@
      "implicit": null,
      "help": "add nano reactor potential (ex.) [[inner wall (ang.)] [outer wall (ang.)] [contraction time (ps)] [expansion time (ps)] [contraction force const (kcal/mol/A^2)] [expansion force const (kcal/mol/A^2)]] (Recommendation: 8.0 14.0 1.5 0.5 1.0 0.5)",
      "default": "",
+     "implemented": true,
+     "feature": ""
+    },
+    {
+     "key": "constraint_method",
+     "flags": [
+      "-constraint_method",
+      "--constraint_method"
+     ],
+     "arity": "single",
+     "implicit": null,
+     "help": "how the hard constraints (-fix, -pc, -gfix, -uc, -vc_fix) are kept: nullspace (the default from 2.5.0: the steps taken in the null space of the constraint gradients, the rigid motions and, in a search for a crossing point, the directions of the seam, with the Hessian of the Lagrangian; methods without a Hessian take the same steps either way) or projection (the gradient and the Hessian projected onto their surface, with a stiff curvature across it; the default up to 2.4.1). ircmain: the steps of LQA within the null space (HPC takes those of the projection); freqmain and -freq: only the vibrations within it are listed. Where the null space does not apply (-vc, mnewton_<updater>, hisd or ggad at an order, a crossing search in other than Cartesian coordinates) the default keeps the constraints by projection and says so; nullspace given explicitly is refused there",
+     "default": "nullspace",
      "implemented": true,
      "feature": ""
     },
@@ -18104,7 +18247,7 @@
      ],
      "arity": "zero_or_more",
      "implicit": null,
-     "help": "apply constrain conditions with projection of gradient and hessian (ex.) [[(constraint condition name) (atoms(ex. 1,2))] ...] ",
+     "help": "hard constraints: NAME ATOMS pairs held at the values of the input, or manual NAME ATOMS VALUE groups (all groups then manual). NAME: bond (Angstrom), fbond (the atoms of two fragments and the size of the first; the distance of their centroids), angle, dihedral, oop (c,a,b,d: the angle of a above the plane of b and d around c, as -uc oop; 2.5.0), improper (i,j,k,l with the centre i: the dihedral i-j-k-l; 2.5.0) (degrees), x, y, z (one atom, Angstrom), rot, eigvec, atoms_pair (no value). Kept by the method of -constraint_method",
      "default": "",
      "implemented": true,
      "feature": ""
@@ -18626,6 +18769,19 @@
      "implicit": null,
      "help": "add nano reactor potential (ex.) [[inner wall (ang.)] [outer wall (ang.)] [contraction time (ps)] [expansion time (ps)] [contraction force const (kcal/mol/A^2)] [expansion force const (kcal/mol/A^2)]] (Recommendation: 8.0 14.0 1.5 0.5 1.0 0.5)",
      "default": "",
+     "implemented": true,
+     "feature": ""
+    },
+    {
+     "key": "constraint_method",
+     "flags": [
+      "-constraint_method",
+      "--constraint_method"
+     ],
+     "arity": "single",
+     "implicit": null,
+     "help": "how the hard constraints (-fix, -pc, -gfix, -uc, -vc_fix) are kept: nullspace (the default from 2.5.0: the steps taken in the null space of the constraint gradients, the rigid motions and, in a search for a crossing point, the directions of the seam, with the Hessian of the Lagrangian; methods without a Hessian take the same steps either way) or projection (the gradient and the Hessian projected onto their surface, with a stiff curvature across it; the default up to 2.4.1). ircmain: the steps of LQA within the null space (HPC takes those of the projection); freqmain and -freq: only the vibrations within it are listed. Where the null space does not apply (-vc, mnewton_<updater>, hisd or ggad at an order, a crossing search in other than Cartesian coordinates) the default keeps the constraints by projection and says so; nullspace given explicitly is refused there",
+     "default": "nullspace",
      "implemented": true,
      "feature": ""
     },
@@ -20169,7 +20325,7 @@
      ],
      "arity": "zero_or_more",
      "implicit": null,
-     "help": "apply constrain conditions with projection of gradient and hessian (ex.) [[(constraint condition name) (atoms(ex. 1,2))] ...] ",
+     "help": "hard constraints: NAME ATOMS pairs held at the values of the input, or manual NAME ATOMS VALUE groups (all groups then manual). NAME: bond (Angstrom), fbond (the atoms of two fragments and the size of the first; the distance of their centroids), angle, dihedral, oop (c,a,b,d: the angle of a above the plane of b and d around c, as -uc oop; 2.5.0), improper (i,j,k,l with the centre i: the dihedral i-j-k-l; 2.5.0) (degrees), x, y, z (one atom, Angstrom), rot, eigvec, atoms_pair (no value). Kept by the method of -constraint_method",
      "default": "",
      "implemented": true,
      "feature": ""
@@ -20691,6 +20847,19 @@
      "implicit": null,
      "help": "add nano reactor potential (ex.) [[inner wall (ang.)] [outer wall (ang.)] [contraction time (ps)] [expansion time (ps)] [contraction force const (kcal/mol/A^2)] [expansion force const (kcal/mol/A^2)]] (Recommendation: 8.0 14.0 1.5 0.5 1.0 0.5)",
      "default": "",
+     "implemented": true,
+     "feature": ""
+    },
+    {
+     "key": "constraint_method",
+     "flags": [
+      "-constraint_method",
+      "--constraint_method"
+     ],
+     "arity": "single",
+     "implicit": null,
+     "help": "how the hard constraints (-fix, -pc, -gfix, -uc, -vc_fix) are kept: nullspace (the default from 2.5.0: the steps taken in the null space of the constraint gradients, the rigid motions and, in a search for a crossing point, the directions of the seam, with the Hessian of the Lagrangian; methods without a Hessian take the same steps either way) or projection (the gradient and the Hessian projected onto their surface, with a stiff curvature across it; the default up to 2.4.1). ircmain: the steps of LQA within the null space (HPC takes those of the projection); freqmain and -freq: only the vibrations within it are listed. Where the null space does not apply (-vc, mnewton_<updater>, hisd or ggad at an order, a crossing search in other than Cartesian coordinates) the default keeps the constraints by projection and says so; nullspace given explicitly is refused there",
+     "default": "nullspace",
      "implemented": true,
      "feature": ""
     },
@@ -21949,7 +22118,7 @@
      ],
      "arity": "zero_or_more",
      "implicit": null,
-     "help": "apply constrain conditions with projection of gradient and hessian (ex.) [[(constraint condition name) (atoms(ex. 1,2))] ...] ",
+     "help": "hard constraints: NAME ATOMS pairs held at the values of the input, or manual NAME ATOMS VALUE groups (all groups then manual). NAME: bond (Angstrom), fbond (the atoms of two fragments and the size of the first; the distance of their centroids), angle, dihedral, oop (c,a,b,d: the angle of a above the plane of b and d around c, as -uc oop; 2.5.0), improper (i,j,k,l with the centre i: the dihedral i-j-k-l; 2.5.0) (degrees), x, y, z (one atom, Angstrom), rot, eigvec, atoms_pair (no value). Kept by the method of -constraint_method",
      "default": "",
      "implemented": true,
      "feature": ""
@@ -22471,6 +22640,19 @@
      "implicit": null,
      "help": "add nano reactor potential (ex.) [[inner wall (ang.)] [outer wall (ang.)] [contraction time (ps)] [expansion time (ps)] [contraction force const (kcal/mol/A^2)] [expansion force const (kcal/mol/A^2)]] (Recommendation: 8.0 14.0 1.5 0.5 1.0 0.5)",
      "default": "",
+     "implemented": true,
+     "feature": ""
+    },
+    {
+     "key": "constraint_method",
+     "flags": [
+      "-constraint_method",
+      "--constraint_method"
+     ],
+     "arity": "single",
+     "implicit": null,
+     "help": "how the hard constraints (-fix, -pc, -gfix, -uc, -vc_fix) are kept: nullspace (the default from 2.5.0: the steps taken in the null space of the constraint gradients, the rigid motions and, in a search for a crossing point, the directions of the seam, with the Hessian of the Lagrangian; methods without a Hessian take the same steps either way) or projection (the gradient and the Hessian projected onto their surface, with a stiff curvature across it; the default up to 2.4.1). ircmain: the steps of LQA within the null space (HPC takes those of the projection); freqmain and -freq: only the vibrations within it are listed. Where the null space does not apply (-vc, mnewton_<updater>, hisd or ggad at an order, a crossing search in other than Cartesian coordinates) the default keeps the constraints by projection and says so; nullspace given explicitly is refused there",
+     "default": "nullspace",
      "implemented": true,
      "feature": ""
     },

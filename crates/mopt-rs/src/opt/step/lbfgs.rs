@@ -187,6 +187,7 @@ mod tests {
                 cartesian_coordinates: true,
                 frame: None,
                 cartesian_gradient: None,
+                basis: None,
             };
             let s = opt.propose(&input).unwrap();
             prev = Some(PreviousPoint {

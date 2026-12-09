@@ -226,7 +226,19 @@ impl Integrator for Lqa {
                     w.downhill(&arrival.g, FIRST_STEP_SHARE * s)
                 } else {
                     let hessian = w.model.total(&w.space, &arrival.value);
-                    let dq = lqa_step(&hessian, &arrival.g, s, 1e-8)?;
+                    // Within the null space of the constraints, the stiffness across them is
+                    // not part of the problem (`-constraint_method nullspace`).
+                    let dq = match w.space.null_space_at(&w.x)? {
+                        // Nothing left to move: no step.
+                        Some(ns) if ns.dimension() == 0 => Col::zeros(w.x.nrows()),
+                        Some(ns) => ns.expand(&lqa_step(
+                            &ns.reduce_matrix(&hessian),
+                            &ns.reduce(&arrival.g),
+                            s,
+                            1e-8,
+                        )?),
+                        None => lqa_step(&hessian, &arrival.g, s, 1e-8)?,
+                    };
                     w.space.displaced(&w.x, &dq)
                 }
             }

@@ -217,6 +217,62 @@ point at 1.857 Angstrom, 59.8 kcal/mol above the lowest point; 407 gradients); w
 built-in GFN1-xTB the highest point is the first one, the end of the scan at 1.3 Angstrom,
 and no candidate is named (216 gradients).
 
+### Hard constraints within their null space (`-constraint_method`)
+
+From 2.5.0 every command with hard constraints (`-fix`, `-pc`, `-gfix`, `-uc`) takes the steps
+of its methods with a Hessian within the null space of the constraints, by default: the reduced
+Hessian of the Lagrangian without the stiffness across the constraints that the projection adds
+(see [optimization](optimization.md), "How the hard constraints are kept"). `-constraint_method
+projection` keeps them by projection, as up to 2.4.1. The inputs are in
+`constraints_nullspace/`; every command was run with both methods (`-constraint_method
+nullspace`, which is what the commands below do without the option, and `-constraint_method
+projection`; built-in g-xTB):
+
+```bash
+cd constraints_nullspace
+optmain ethanol.xyz -os gxtb -pc manual bond 2,3 1.60 -constraint_method nullspace
+optmain butane.xyz -os gxtb -pc manual dihedral 1,2,3,4 90 -constraint_method nullspace
+optmain ammonia.xyz -os gxtb -pc manual oop 1,2,3,4 15 -constraint_method nullspace
+ircmain hcn_ts.xyz -os gxtb -fix 2 -constraint_method nullspace
+ircmain hcn_ts.xyz -os gxtb -fix 2 -irc_method gs2 -constraint_method nullspace
+freqmain ethanol_fixed.xyz -os gxtb -fix 1,2 -constraint_method nullspace
+optmain hno.xyz -os gxtb -mf opt_mesx 0 3 -pc bond 1,2 -constraint_method nullspace
+```
+
+| Run | Held | Projection | Null space |
+|---|---|---|---|
+| ethanol, minimum | C-O at 1.60 Angstrom | 17 iterations, -155.020107894 | the same |
+| butane, minimum | C-C-C-C dihedral at 90 degrees | 57 iterations, -158.407152411 | the same |
+| ammonia, minimum | out-of-plane angle of one N-H at 15 degrees (`oop` is `-uc oop(c,a,b,d)`) | 7 iterations, -56.543122694 | the same |
+| HCN, IRC (LQA) | nitrogen fixed | 99 gradients; ends -93.424252403 and -93.435637471 | the same |
+| HCN, IRC (GS2) | nitrogen fixed | 267 gradients; ends -93.424252364 and -93.435637380 | the same |
+| ethanol, vibrations | both carbon atoms fixed | 20 vibrations, 233.43, 244.56, 302.12, ... cm^-1 | the same 20 (only the vibrations within the constraints are listed) |
+| HNO, singlet-triplet crossing | N-O distance (at the input) | 37 iterations, 76 gradients; the states 5.2e-5 Hartree apart | 8 iterations, 18 gradients; 4e-9 Hartree apart, mean energy -130.454604086 |
+
+Energies in Hartree; every run took at most 1.1 s. Where the steps are those of the projection
+in exact arithmetic (RS-I-RFO, LQA, the vibrations) both methods give the same numbers. The
+crossing point differs: the null-space method closes the gap between the two states by a Newton
+step along the difference gradient within the constraints, the projection by its gap term in
+the gradient, which stops at the convergence criteria. (Up to 2.4.1 the projection stopped
+after 26 iterations with the states 7.6 mEh apart, which was not a crossing point; see the
+changelog.)
+
+The workflows take the method as an option shared by every step, on the command line or in
+`shared_settings` of the settings file (`"constraint_method": "nullspace"`; [settings of
+`run_mapper`](settings_mapper.md), [of `run_autots`](settings_autots.md)):
+
+```bash
+run_autots ieip_test/hcn_A.xyz ieip_test/hcn_B.xyz -cfg autots_hcn/config_gsm.json --run_step4 \
+    -pc bond 1,2 -constraint_method nullspace
+```
+
+HCN and HNC with the C-N distance held at that of `hcn_A.xyz` (2.4 s): one transition state,
+-93.35066256 Hartree with both methods (runs differ by a few 1e-9), whose IRC ends at the two minima
+within the constraint; the barriers are 52.9 and 46.2 kcal/mol with both methods. The page
+`autots_report.html` names the constraints and the method that kept them. From Python:
+`Optimizer(..., fix_atoms=[1], constraint_method="nullspace")` and
+`irc_path(..., constraint_method="nullspace")`.
+
 ### A minimum under a bias potential (an artificial force, `-ma`)
 
 MultiOptPy: `optmain SN2.xyz -ma 150 1 6 -pyscf -elec -1 -spin 0 -opt rsirfo_block_fsb

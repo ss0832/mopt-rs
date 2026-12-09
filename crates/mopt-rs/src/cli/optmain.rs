@@ -281,6 +281,8 @@ impl OptmainConfig {
                 first_f64(p, "dissociate_check", 10.0)? * Units::ANGSTROM_TO_BOHR,
             )),
             constraints: parse_constraints(p)?,
+            constraint_method: super::constraints::parse_constraint_method(p)?,
+            constraint_method_given: super::constraints::constraint_method_given(p),
             model_hessian: p.get_opt_str("use_model_hessian").map(str::to_string),
             model_hessian_interval: p.get_usize("calc_model_hess", 50)?,
             mode_kill: p
@@ -460,6 +462,8 @@ pub fn frequency_settings(p: &ParsedArgs) -> MoptResult<FrequencySettings> {
         } else {
             Some(p.get_f64("symmetry_tolerance", 0.01)?)
         },
+        null_space: super::constraints::parse_constraint_method(p)?
+            == crate::pes::constraint::ConstraintMethod::NullSpace,
         ..defaults
     })
 }
@@ -657,6 +661,9 @@ pub fn write_frequency_analysis(
     };
     if problem.constrained {
         super::freqmain::announce_constraint_surface(&problem.normals, settings.project_rigid, log);
+    } else {
+        // Without constraints the method of keeping them changes nothing (2.5.0).
+        settings.null_space = false;
     }
     directions.extend(problem.normals);
     let (energy, hessian, held) = (problem.energy, problem.hessian, problem.held);

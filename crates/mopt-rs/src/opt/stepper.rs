@@ -50,6 +50,7 @@ pub fn plain_input<'a>(
         cartesian_coordinates: true,
         frame: None,
         cartesian_gradient: Some(gradient),
+        basis: None,
     }
 }
 

@@ -102,6 +102,18 @@ impl DwiSurface {
     /// goes on stepping back and forth across it, and its paths do not arrive
     /// (`docs/source/migration_paths.md`). Away from a minimum the two are the same.
     pub fn descend(&self, start: &Col<f64>, length: f64, steps: usize) -> Col<f64> {
+        self.descend_along(start, length, steps, None)
+    }
+
+    /// [`Self::descend`] within the plane orthogonal to the orthonormal columns of `normals`
+    /// (the tangent plane of hard constraints at `start`; the whole space with `None`).
+    pub fn descend_along(
+        &self,
+        start: &Col<f64>,
+        length: f64,
+        steps: usize,
+        normals: Option<&Mat<f64>>,
+    ) -> Col<f64> {
         let mut h = length / steps.max(1) as f64;
         let smallest = 1e-10 * h;
         let mut remaining = length;
@@ -112,7 +124,10 @@ impl DwiSurface {
             if remaining <= smallest || h <= smallest {
                 break;
             }
-            let g = self.gradient(&x);
+            let mut g = self.gradient(&x);
+            if let Some(q) = normals {
+                g -= q * (q.transpose() * &g);
+            }
             let size = norm(&g);
             if size < 1e-9 {
                 break;

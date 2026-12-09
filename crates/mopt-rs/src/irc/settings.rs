@@ -211,6 +211,11 @@ pub struct IrcSettings {
     /// (`-update_proj`; on by default). For the commands; a state machine is given it with its
     /// [`crate::irc::IrcSpace::with_update_projection`].
     pub project_updates: bool,
+    /// `-constraint_method`: the steps of the integrators with a Hessian (LQA, the predictor
+    /// of HPC) within the null space of the constraints instead of the Hessian with a stiff
+    /// curvature across them (2.5.0). For the commands; a state machine is given it with its
+    /// [`crate::irc::IrcSpace::with_null_space`].
+    pub constraint_method: crate::pes::constraint::ConstraintMethod,
     /// Test and correction of the first point.
     pub first_step: FirstStepSettings,
     /// The minimizations on hyperspheres of GS2.
@@ -244,6 +249,7 @@ impl Default for IrcSettings {
             sides: Sides::Both,
             masses: Masses::Standard,
             project_updates: true,
+            constraint_method: crate::pes::constraint::ConstraintMethod::NullSpace,
             first_step: FirstStepSettings::default(),
             sphere: SphereSettings::default(),
         }

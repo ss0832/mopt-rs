@@ -18,6 +18,29 @@ completes and something is not as one would expect.
   `run_mapper`** (the IRC of atoms and cell holds no constraints), and `-vc_fix` is refused in
   `run_autots`. `optmain`, `relaxedscan`, `nebmain` and `ieipmain` take them.
 
+- **An IRC with one fixed light atom turns the molecule about it** (*minor*). With a single
+  frozen atom on a surface that does not change under rotations, the rotations about that atom
+  keep the constraint and are zero modes; they are left in the steps (taking them out of the
+  Hessian of a step made the path of HCN zigzag, 2.4.1), and the integration error of LQA moves
+  the structure along them. HCN with its hydrogen atom fixed (g-xTB, 212 gradients) turns out of
+  its plane by 1.4e-4 Angstrom with the projection and 1.8e-4 with the null-space method, and by
+  1e-4 to 1e-3 Bohr from run to run with GFN0-xTB; with carbon or nitrogen fixed by 1e-8. The
+  energies and the internal coordinates of the path do not see it (test `irc_constraints`).
+- **HPC ends short of the minimum with a fixed atom** (HCN, g-xTB, `-fix 1` or `-fix 2`): its
+  arrival is judged on the gradient of the interpolant, and it has no final approach; the ends
+  lie 0.3 and 0.7 mEh above the minimum that LQA reaches to 1e-7 Eh. Without constraints the
+  ends are within 2e-5 Eh of LQA's.
+- **A transition-state search from a guess with a frozen atom can end elsewhere** (GFN-FF, the
+  HCN guess with one atom fixed, RS-I-RFO or RS-P-RFO with exact Hessians). The projection keeps
+  the rotations about the frozen atom in the Hessian of its steps, whose curvature is not zero
+  away from a stationary point, maximizes along one of them and "converges" to a minimum (also
+  in 2.4.1); the null space has no such mode and climbs until the hydrogen atom leaves. With
+  g-xTB both find the transition state.
+  The same on a Lennard-Jones cluster of five argon atoms with atom 3 fixed and the distance of
+  atoms 1 and 2 held (test `constrained_saddles_ieipmain`): the projection's search of order 1
+  from the estimates of GNT and SE-GSM "converged" at the energy of the minimum; within the null
+  space both reach the saddle 0.24 mEh above it.
+
 ## Workflows
 
 - **A network on a variable cell can depend on the last digits of the input** (*silent*). In

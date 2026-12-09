@@ -5,6 +5,9 @@
 //! conformer the command writes holds the constraints at the values of the input, and the
 //! frozen atoms stay where they are in the input.
 //!
+//! The molecule and the periodic cell run again with `-constraint_method nullspace` (2.5.0):
+//! the same assertions, and the log of the search says that the null space was used.
+//!
 //! This file is part of mopt-rs.
 //! Copyright (C) 2023-2026 ss0832
 //! SPDX-License-Identifier: GPL-3.0-or-later
@@ -112,8 +115,28 @@ fn context(
         }
         let log = std::fs::read_to_string(out.directory.join("mopt.log")).unwrap();
         assert!(log.contains("off the constraints"), "{cell}");
+        if calc.contains(&"nullspace") {
+            // The optimizations of the candidates within the null space (2.5.0).
+            assert!(null_space_logged(&out.directory), "{cell}");
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Whether a log file under `dir` (any depth) says that the null-space method was used.
+fn null_space_logged(dir: &std::path::Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let path = e.path();
+        if path.is_dir() {
+            null_space_logged(&path)
+        } else {
+            path.extension().is_some_and(|x| x == "log")
+                && std::fs::read_to_string(&path).is_ok_and(|t| t.contains("Null-space method:"))
+        }
+    })
 }
 
 #[test]
@@ -121,10 +144,42 @@ fn constraints_of_conformers_of_a_molecule() {
     context(
         "molecule",
         BUTANE,
-        &["-os", "gfnff"],
+        &["-os", "gfnff", "-constraint_method", "projection"],
         [1, 2, 3, 4],
         (&[1, 5, 6, 7], &[4, 12, 13, 14]),
         "move_radius=0.4",
+    );
+}
+
+#[test]
+fn constraints_of_conformers_of_a_molecule_in_the_null_space() {
+    context(
+        "molecule_nullspace",
+        BUTANE,
+        &["-os", "gfnff", "-constraint_method", "nullspace"],
+        [1, 2, 3, 4],
+        (&[1, 5, 6, 7], &[4, 12, 13, 14]),
+        "move_radius=0.4",
+    );
+}
+
+#[test]
+fn constraints_of_conformers_in_a_periodic_cell_in_the_null_space() {
+    context(
+        "periodic_nullspace",
+        AR7,
+        &[
+            "-os",
+            "lj",
+            "-ns",
+            "1000",
+            "-lcc",
+            "-constraint_method",
+            "nullspace",
+        ],
+        [1, 2, 3, 4],
+        (&[1, 2, 3], &[4, 5, 6]),
+        "move_radius=0.7",
     );
 }
 
@@ -133,7 +188,15 @@ fn constraints_of_conformers_in_a_periodic_cell() {
     context(
         "periodic",
         AR7,
-        &["-os", "lj", "-ns", "1000", "-lcc"],
+        &[
+            "-os",
+            "lj",
+            "-ns",
+            "1000",
+            "-lcc",
+            "-constraint_method",
+            "projection",
+        ],
         [1, 2, 3, 4],
         (&[1, 2, 3], &[4, 5, 6]),
         "move_radius=0.7",

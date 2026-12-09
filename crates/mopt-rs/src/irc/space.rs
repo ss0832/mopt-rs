@@ -25,8 +25,9 @@ use faer::{Col, Mat};
 use super::constraints::IrcConstraints;
 use super::types::PointValue;
 use crate::domain::MolecularSystem;
-use crate::error::{MoptError, MoptResult};
+use crate::error::{MoptError, MoptResult, ResultExt};
 use crate::math::linalg::orthonormalize_columns;
+use crate::math::null_space::NullSpaceBasis;
 use crate::math::projection::{build_tr_rot_basis, project_out_basis_mat};
 use crate::parameters::isotope_masses::MOST_ABUNDANT_ISOTOPE_MASS_U;
 use crate::pes::constraint::ConstraintSet;
@@ -52,6 +53,9 @@ pub struct IrcSpace {
     /// ([`Self::placed`], [`Self::kept`]), returned by the next [`Self::constrained`]: a
     /// point off the constraints is never evaluated as if it were on them.
     restore_failure: Arc<Mutex<Option<MoptError>>>,
+    /// Whether the steps with a Hessian are taken in the null space of the constraints
+    /// ([`Self::null_space_at`]; `-constraint_method nullspace`).
+    null_space: bool,
 }
 
 /// The masses of the most abundant isotopes of the atoms of `sys` (amu), which MultiOptPy's
@@ -86,6 +90,7 @@ impl IrcSpace {
             rigid_surface: project_rigid,
             project_updates: true,
             restore_failure: Arc::default(),
+            null_space: false,
         }
     }
 
@@ -122,6 +127,7 @@ impl IrcSpace {
             rigid_surface: project_rigid,
             project_updates: true,
             restore_failure: Arc::default(),
+            null_space: false,
         })
     }
 
@@ -136,6 +142,7 @@ impl IrcSpace {
             rigid_surface: false,
             project_updates: true,
             restore_failure: Arc::default(),
+            null_space: false,
         }
     }
 
@@ -155,6 +162,7 @@ impl IrcSpace {
             rigid_surface: false,
             project_updates: true,
             restore_failure: Arc::default(),
+            null_space: false,
         })
     }
 
@@ -205,6 +213,77 @@ impl IrcSpace {
             self.project_hessian(mw_hessian, x)
         } else {
             Ok(mw_hessian.clone())
+        }
+    }
+
+    /// The space with the steps of the integrators that use a Hessian taken in the null space
+    /// of the constraints ([`Self::null_space_at`]; 2.5.0).
+    pub fn with_null_space(mut self, on: bool) -> Self {
+        self.null_space = on;
+        self
+    }
+
+    /// The null space of the constraints at `x` in mass-weighted coordinates when the steps are
+    /// taken in it (`None` otherwise, or without constraints): the coordinates of frozen atoms
+    /// and fixed components by index, the other constraint normals by their rank. The rigid
+    /// motions are not taken out of it: they are treated as with the projection (the motions
+    /// that keep constraints pinning the frame stay in the Hessian of a step, whose couplings to
+    /// the other motions a path needs; taking them out made the path of HCN with its carbon atom
+    /// fixed zigzag, 2.4.1), and the free rigid motions are zero modes of the projected
+    /// Hessians, which LQA leaves out.
+    pub fn null_space_at(&self, x: &Col<f64>) -> MoptResult<Option<NullSpaceBasis>> {
+        self.null_space_with(x, &[])
+    }
+
+    /// Whether the steps and the analyses with a Hessian are taken within the null space of
+    /// the constraints (`-constraint_method nullspace` with constraints).
+    pub fn uses_null_space(&self) -> bool {
+        self.null_space && self.constraints.is_some()
+    }
+
+    /// [`Self::null_space_at`] with the mass-weighted directions `extra` taken out together
+    /// with the constraints, in one basis (the radius of a hypersphere: the projections onto
+    /// the sphere and onto the constraints one after the other would not commute).
+    pub fn null_space_with(
+        &self,
+        x: &Col<f64>,
+        extra: &[Col<f64>],
+    ) -> MoptResult<Option<NullSpaceBasis>> {
+        let (true, Some(c)) = (self.null_space, &self.constraints) else {
+            return Ok(None);
+        };
+        let q = c.normals(x)?;
+        let n = q.nrows();
+        let mut pinned = Vec::new();
+        let mut others = Vec::new();
+        for k in 0..q.ncols() {
+            let column = Col::from_fn(n, |i| q[(i, k)]);
+            let nonzero: Vec<usize> = (0..n).filter(|&i| column[i].abs() > 1e-14).collect();
+            match nonzero.as_slice() {
+                [i] if (column[*i].abs() - 1.0).abs() < 1e-12 => pinned.push(*i),
+                _ => others.push(column),
+            }
+        }
+        others.extend(extra.iter().cloned());
+        NullSpaceBasis::new(n, &pinned, &others)
+            .map(Some)
+            .context("IRC within constraints (-constraint_method nullspace)")
+    }
+
+    /// The mass-weighted Hessian `mw_hessian` at `x` as the analyses of the path take it
+    /// (its eigenvectors for mode kill and the final approach, the curvature of the path
+    /// against it for the limit of the bend and the couplings): with the null-space method
+    /// its part within the null space of the constraints, `Z (Z^T H Z) Z^T`, which leaves the
+    /// directions across them with no curvature instead of the stiffness; otherwise as it is.
+    pub fn hessian_within(&self, x: &Col<f64>, mw_hessian: &Mat<f64>) -> MoptResult<Mat<f64>> {
+        match self.null_space_at(x)? {
+            Some(ns) => {
+                let z = ns.full_basis();
+                let mut within = &z * ns.reduce_matrix(mw_hessian) * z.transpose();
+                crate::math::linalg::symmetrize(&mut within);
+                Ok(within)
+            }
+            None => Ok(mw_hessian.clone()),
         }
     }
 

@@ -33,7 +33,7 @@
 use faer::Col;
 
 use super::prfo::partitioned_rfo_step;
-use super::{StepGenerator, StepInput};
+use super::{NullSpaceStep, StepGenerator, StepInput};
 use crate::error::MoptResult;
 use crate::math::linalg::{col_dot, col_norm, symmetric_eigen, symmetrize};
 use crate::math::projection::{project_out_basis_mat, project_out_basis_vec};
@@ -194,6 +194,10 @@ impl StepGenerator for Rsprfo {
         true
     }
 
+    fn null_space(&self) -> NullSpaceStep {
+        NullSpaceStep::Reduced
+    }
+
     fn propose(&mut self, input: &StepInput<'_>) -> MoptResult<Col<f64>> {
         let p = self.params;
         if let (Some((e_prev, predicted)), Some(prev)) = (self.last.take(), input.previous) {
@@ -232,14 +236,18 @@ impl StepGenerator for Rsprfo {
         let live: Vec<usize> = (0..n).filter(|&k| vals[k].abs() >= NULL_MODE).collect();
         let lam: Vec<f64> = live.iter().map(|&k| vals[k]).collect();
         let column = |k: usize| Col::from_fn(n, |r| vecs[(r, k)]);
+        // The followed mode is kept and compared in the optimizer's coordinates: a null-space
+        // basis (`input.basis`) is built anew at every structure, and where its directions are
+        // degenerate (the rotations about a frozen atom) its columns turn from one structure to
+        // the next, so that coefficients along them do not compare.
         let overlaps = self.ts_mode.as_ref().map(|t| {
             live.iter()
-                .map(|&k| col_dot(&column(k), t).abs())
+                .map(|&k| col_dot(&input.in_coordinates(&column(k)), t).abs())
                 .collect::<Vec<f64>>()
         });
         let maxed = self.select_modes(&lam, overlaps, input.saddle_order);
         if let Some(&lead) = maxed.first() {
-            self.ts_mode = Some(column(live[lead]));
+            self.ts_mode = Some(input.in_coordinates(&column(live[lead])));
         }
         // Maximized modes first, the others in ascending order.
         let order: Vec<usize> = maxed

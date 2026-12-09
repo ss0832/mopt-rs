@@ -745,6 +745,8 @@ pub fn describe_constraints(constraints: &[crate::pes::constraint::Constraint]) 
             ),
             ConstraintKind::Angle(a) => format!("angle {} {}", atoms(a), angle(c.target)),
             ConstraintKind::Dihedral(a) => format!("dihedral {} {}", atoms(a), angle(c.target)),
+            ConstraintKind::OutOfPlane(a) => format!("oop {} {}", atoms(a), angle(c.target)),
+            ConstraintKind::Improper(a) => format!("improper {} {}", atoms(a), angle(c.target)),
             ConstraintKind::Coordinate(a, axis) => format!(
                 "{} of atom {} {}",
                 ["x", "y", "z"].get(*axis).copied().unwrap_or("?"),

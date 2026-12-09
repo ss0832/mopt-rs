@@ -923,6 +923,16 @@ fn run_inner(
             steps.constraints().len(),
             super::mapper_report_data::describe_constraints(steps.constraints())
         ));
+        if steps.biased.settings.constraint_method
+            == crate::pes::constraint::ConstraintMethod::NullSpace
+        {
+            // The optimizations of the jobs keep no log of their own (2.5.0).
+            log.info(
+                "Null-space method: the optimizations, IRCs and vibrational analyses of the \
+                 jobs take their steps and modes within the null space of the constraints \
+                 (-constraint_method nullspace)",
+            );
+        }
     }
     for line in &put_back {
         log.warn(line);
@@ -1156,8 +1166,16 @@ fn run_inner(
     network.surface.clear();
     if !steps.constraints().is_empty() {
         network.surface.push(format!(
-            "Constraints (held in every stage at the values of the first input): {}",
-            super::mapper_report_data::describe_constraints(steps.constraints())
+            "Constraints (held in every stage at the values of the first input): {}; kept by {}",
+            super::mapper_report_data::describe_constraints(steps.constraints()),
+            match steps.biased.settings.constraint_method {
+                crate::pes::constraint::ConstraintMethod::Projection => {
+                    "projection (-constraint_method projection)"
+                }
+                crate::pes::constraint::ConstraintMethod::NullSpace => {
+                    "the null-space method (-constraint_method nullspace)"
+                }
+            }
         ));
     }
     if !bias_terms.is_empty() {

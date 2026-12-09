@@ -212,6 +212,18 @@ pub(super) fn run(
 ) -> MoptResult<OptmainResult> {
     let s = &config.settings;
     let map = cell.coordinates(start)?;
+    // The default null space does not apply here: the constraints are kept in the variables
+    // of the atoms and the cell, as before 2.5.0; given explicitly, it is refused.
+    if !constraints.is_empty()
+        && s.constraint_method == crate::pes::constraint::ConstraintMethod::NullSpace
+        && s.constraint_method_given
+    {
+        return Err(MoptError::unsupported(
+            "-constraint_method nullspace with a variable cell (-vc): the constraints of the \
+             atoms and the cell are kept by projection in its variables; use \
+             -constraint_method projection",
+        ));
+    }
     if !constraints.is_empty() && config.irc.is_some() {
         return Err(MoptError::unsupported(
             "-irc after a constrained -vc: the IRC of the atoms and the cell follows the \

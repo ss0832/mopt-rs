@@ -40,5 +40,11 @@ The directories below were made for mopt-rs 2.4.0:
 | `mapper_states/` | N2O (bent a little) and HNO, and settings of `run_mapper` with the singlet and the triplet (crossing points; transition states for HNO) | made for this page |
 | `automecp/o2_ethylene.xyz`, `automecp/o2_benzene.xyz` | triplet O2 with ethylene and with benzene, and the settings of `run_automecp` (built-in g-xTB) | made for this page |
 
+Made for mopt-rs 2.5.0:
+
+| Directory | What it is | Source |
+|---|---|---|
+| `constraints_nullspace/` | ethanol, butane and ammonia (from SMILES with `moledit smiles`, UFF), the transition state of HCN and HNC and ethanol with its carbon atoms fixed (both optimized with the built-in g-xTB), and HNO (a guess), for the two ways of keeping hard constraints (`-constraint_method projection` and `nullspace`) | made for this page |
+
 The commands that use them are in the README at the top of the repository and, with what
 each run did, in `docs/source/quickstart.md`.

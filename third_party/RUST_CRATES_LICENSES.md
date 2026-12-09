@@ -1,7 +1,7 @@
 # Licenses of the Rust dependencies
 
 mopt-rs (the Python package `mopt-py`) links these crates directly. The versions are those
-resolved in `Cargo.lock` for v2.4.1. Each entry gives the license expression from the crate's
+resolved in `Cargo.lock` for v2.5.0. Each entry gives the license expression from the crate's
 `Cargo.toml`, the copyright line, and the license text as the crate ships it. The standard
 Apache License 2.0 text is reproduced once in Appendix A and referred to from the entries that
 offer that option. The third-party notices that faer ships for the algorithms it ports are in

@@ -461,6 +461,7 @@ impl PyOptimizer {
         constraints = None,
         user_constraints = None,
         constraint_functions = None,
+        constraint_method = None,
         model_hessian = None,
         model_hessian_interval = 50,
         mode_kill = false,
@@ -500,6 +501,7 @@ impl PyOptimizer {
         constraints: Option<Vec<String>>,
         user_constraints: Option<Vec<String>>,
         constraint_functions: Option<Vec<Bound<'_, PyAny>>>,
+        constraint_method: Option<&str>,
         model_hessian: Option<String>,
         model_hessian_interval: usize,
         mode_kill: bool,
@@ -677,6 +679,12 @@ impl PyOptimizer {
                 .map(|d| Quantity::<Bohr>::new(d * Units::ANGSTROM_TO_BOHR)),
             ccqn,
             constraints: held,
+            constraint_method: constraint_method
+                .map(mopt_rs::pes::constraint::ConstraintMethod::parse)
+                .transpose()
+                .map_err(err)?
+                .unwrap_or_default(),
+            constraint_method_given: constraint_method.is_some(),
             model_hessian,
             model_hessian_interval,
             mode_kill: mode_kill.then(mopt_rs::opt::mode_kill::ModeKillSettings::default),

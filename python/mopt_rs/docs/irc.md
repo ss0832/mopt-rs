@@ -30,9 +30,10 @@ optmain guess.xyz -os gfn0xtb -opt rsirfo_bofill -order 1 -fc 1 -irc 0.1 300 lqa
   differences of its gradients where it has none, or by O1NumHess with `-modelhess
   o1numhess`). `-fc N` asks for the exact Hessian at every N-th point of the path as well;
   without it the Hessian is updated along the path.
-- Constraints (`-fix`, `-pc`, ...), `-mf`, and `-vc` are not available: the path is that of
-  all atoms on the surface of one state in a fixed cell. `optmain -irc` after a constrained
-  optimization follows the path without the constraints (as MultiOptPy) and says so.
+- The constraints (`-fix`, `-pc`, `-gfix`, `-uc`) are kept along the path ([below](#constraints-and-combined-surfaces));
+  From 2.5.0 the steps are taken within their null space by default (`-constraint_method`).
+  `-mf` of a crossing search by gradient projection is refused (its gradient is not that of
+  an energy); `-vc` follows the atoms and the cell together without constraints.
 - `ircmain` creates `<stem>_IRC_<time>/` next to the input. A `STOP` file in the run
   directory ends the run after the evaluation in progress (exit code 3);
   `ircmain --restart RUN_DIR` (`optmain --restart RUN_DIR`) continues it: the evaluations
@@ -88,6 +89,33 @@ of the input, not the values at the optimized structure. Eigenvector constraints
 direction on, so that `optmain -irc` keeps them too; `ircmain -pc eigvec` has no Hessian of
 its own to resolve them at the start and is refused there. `-gfix` (the distances between
 the atoms of each group) is a constraint like `-pc bond` in `optmain` and `ircmain`.
+
+With the null-space method (the default from 2.5.0, `-constraint_method nullspace`;
+[optimization](optimization.md)) the steps of LQA
+are taken in an orthonormal basis of the null space of the mass-weighted constraint gradients,
+with the Hessian of the Lagrangian there and no stiffness. HPC takes the same steps with both
+methods: its predictor is the LQA step with the stiff Hessian of the projection, and its corrector
+works on the surface of the constraints (below).
+
+HPC within hard constraints (2.5.0): the interpolant of the corrector has, at each of its two
+points, the gradient and the Hessian on the surface of the constraints there (the Hessian of the
+Lagrangian, without the stiffness across the surface), the corrector descends within the
+tangent plane of the last point, the corrected point is put back onto the constraints, and its
+gradient is the one on the surface. With the stiffness in the interpolant (up to 2.4.1) a held
+distance gave the corrector a gradient across the curved surface ten times the one along the
+path, and both sides of HCN ended by an oscillation of the energy. HPC updates its Hessian with
+Bofill's formula (2.5.0; MultiOptPy: BFGS): the BFGS update presumes a positive definite
+Hessian, which a path from a saddle point does not have, and with it HCN (g-xTB) with a fixed
+atom "arrived" halfway down.
+The minimizations on hyperspheres of GS2 and of the correction of the first step take their
+Newton steps in one basis of the complement of the radius and the constraint normals together
+(the projections onto the sphere and onto the constraints, one after the other, would not
+commute), and end on the gradient within both. Mode kill, the final approach, the limit of the
+bend, and the couplings of the curvature of the path take the Hessian within the null space,
+whose directions across the constraints have no curvature instead of the stiffness. The
+restore onto the constraints after every step is the same. HCN with one atom fixed or a
+distance held (g-xTB, LQA): the same ends and evaluations as the projection (tests
+`irc_constraints`, GS2 and HPC included).
 
 The surface of the path is that of the last iteration of the optimization: a bias with a
 ramp (`-ma 100,200`, `-kp 0.1,0.3`, `-ubias` with `it`) is held at the value it had where

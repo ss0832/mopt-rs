@@ -266,12 +266,33 @@ def test_constraints_from_python() -> None:
         methods=["rsirfo_bfgs"],
         fix_atoms=[4],
         constraints=["manual", "bond", "1,2", "4.0"],
+        constraint_method="projection",
     )
     result = run(opt, NativeCalculator("lj"))
     assert result.converged
     x = result.positions_bohr
     assert abs(float(np.linalg.norm(x[0] - x[1])) - 4.0 * ANG) < 1e-6
     assert np.allclose(x[3], np.asarray(pos[9:12]), atol=1e-9)
+    # The null-space method of the constraints (2.5.0) reaches the same structure.
+    within = Optimizer(
+        ["Ar"] * 4,
+        pos,
+        methods=["rsirfo_bfgs"],
+        fix_atoms=[4],
+        constraints=["manual", "bond", "1,2", "4.0"],
+        constraint_method="nullspace",
+    )
+    other = run(within, NativeCalculator("lj"))
+    assert other.converged
+    assert abs(other.energies[-1] - result.energies[-1]) < 1e-8
+    # The same structure as far as the default criteria place it on this soft cluster: the two
+    # ends were 9.4e-4 Bohr apart at most (2.5.0), with the energies the same to 1e-8.
+    assert np.allclose(other.positions_bohr, x, atol=2e-3)
+    y = other.positions_bohr
+    assert abs(float(np.linalg.norm(y[0] - y[1])) - 4.0 * ANG) < 1e-6
+    assert np.allclose(y[3], np.asarray(pos[9:12]), atol=1e-9)
+    with pytest.raises(ValueError, match="neither projection nor nullspace"):
+        Optimizer(["Ar"] * 4, pos, constraint_method="lagrange")
 
 
 def _distance_difference(

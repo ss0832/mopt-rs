@@ -26,7 +26,7 @@ use faer::{Col, Mat};
 
 use super::mode_following::ModeFollowing;
 use super::rfo_core::{rs_step, solve_rfo, RfoParams};
-use super::{StepGenerator, StepInput};
+use super::{NullSpaceStep, StepGenerator, StepInput};
 use crate::error::MoptResult;
 use crate::math::linalg::{col_dot, col_norm, symmetric_eigen, symmetrize};
 use crate::math::projection::{project_out_basis_mat, project_out_basis_vec};
@@ -488,8 +488,14 @@ impl Rsirfo {
             Some(f) if input.saddle_order > 0 => {
                 let live: Vec<usize> = (0..n).filter(|&k| eigvals[k].abs() > 1e-10).collect();
                 let sub = Mat::from_fn(n, live.len(), |r, c| eigvecs[(r, live[c])]);
+                // The followed modes are compared in the optimizer's coordinates: a null-space
+                // basis changes from step to step, so its coefficients do not compare.
+                let (sub, along) = match input.basis {
+                    Some(z) => (z * &sub, z * &gradient),
+                    None => (sub, gradient.clone()),
+                };
                 let picked = if f.is_initialized() {
-                    f.matched_indices(&sub, Some(&gradient))?
+                    f.matched_indices(&sub, Some(&along))?
                 } else {
                     f.set_references(&sub)
                 };
@@ -599,31 +605,32 @@ impl Rsirfo {
         };
         let metric = self.trust.metric;
         let cartesian = input.cartesian_coordinates;
-        let step_t = if metric == StepMetric::Norm || !cartesian || n % 3 != 0 {
-            rs_step(&lam, &gt, self.radius, &self.rfo)
-        } else {
-            // The restricted step on the sphere whose step moves no atom farther than the
-            // radius: the largest atomic displacement grows with the radius of the sphere, so
-            // the radius is corrected by the ratio until the displacement is on the bound.
-            let target = self.radius;
-            if metric.size(&to_full(&free_step), cartesian) <= target {
-                free_step
+        let step_t =
+            if metric == StepMetric::Norm || !cartesian || !input.coordinates().is_multiple_of(3) {
+                rs_step(&lam, &gt, self.radius, &self.rfo)
             } else {
-                let mut r = target;
-                let mut t = rs_step(&lam, &gt, r, &self.rfo);
-                for _ in 0..ATOM_STEP_SEARCH {
-                    let m = metric.size(&to_full(&t), cartesian);
-                    if m <= 0.0 || (m - target).abs() <= 1e-3 * target {
-                        break;
+                // The restricted step on the sphere whose step moves no atom farther than the
+                // radius: the largest atomic displacement grows with the radius of the sphere, so
+                // the radius is corrected by the ratio until the displacement is on the bound.
+                let target = self.radius;
+                if metric.size(&input.in_coordinates(&to_full(&free_step)), cartesian) <= target {
+                    free_step
+                } else {
+                    let mut r = target;
+                    let mut t = rs_step(&lam, &gt, r, &self.rfo);
+                    for _ in 0..ATOM_STEP_SEARCH {
+                        let m = metric.size(&input.in_coordinates(&to_full(&t)), cartesian);
+                        if m <= 0.0 || (m - target).abs() <= 1e-3 * target {
+                            break;
+                        }
+                        r = (r * target / m).min(free);
+                        t = rs_step(&lam, &gt, r, &self.rfo);
                     }
-                    r = (r * target / m).min(free);
-                    t = rs_step(&lam, &gt, r, &self.rfo);
+                    t
                 }
-                t
-            }
-        };
+            };
         let mut step = to_full(&step_t);
-        self.last_metric = metric.size(&step, cartesian);
+        self.last_metric = metric.size(&input.in_coordinates(&step), cartesian);
         if !step.iter().all(|v| v.is_finite()) {
             self.notes.push(
                 "RS-I-RFO: the step was not finite; a steepest-descent step within the trust radius is taken instead."
@@ -668,6 +675,12 @@ impl StepGenerator for Rsirfo {
 
     fn uses_hessian(&self) -> bool {
         true
+    }
+
+    fn null_space(&self) -> NullSpaceStep {
+        // The molecular frames of the `_block` methods are followed only without constraints
+        // (`GeometryOptimizer::molecules_here`), where the null space does not enter.
+        NullSpaceStep::Reduced
     }
 
     fn propose(&mut self, input: &StepInput<'_>) -> MoptResult<Col<f64>> {
@@ -736,6 +749,7 @@ mod tests {
             cartesian_coordinates: true,
             frame: None,
             cartesian_gradient: None,
+            basis: None,
         }
     }
 

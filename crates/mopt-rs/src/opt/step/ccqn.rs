@@ -36,7 +36,7 @@ use faer::{Col, Mat};
 use super::cone::exact_cone_step;
 use super::prfo::{PrfoTrust, RestrictedPrfo};
 use super::rsirfo::{Rsirfo, RsirfoTrust};
-use super::{StepGenerator, StepInput};
+use super::{NullSpaceStep, StepGenerator, StepInput};
 use crate::coord::system::CoordinateFrame;
 use crate::domain::{AtomId, MolecularSystem, Units};
 use crate::error::{MoptError, MoptResult};
@@ -693,6 +693,53 @@ impl Ccqn {
         Ok(e)
     }
 
+    /// The unit axis of the uphill phase in the reduced coordinates of a step within the
+    /// null space of the constraints (`input.basis`; `-constraint_method nullspace`): the
+    /// lowest mode of the reduced Hessian (kept in the full coordinates of the optimizer, as
+    /// the basis changes from step to step), or the axis of the reactive bonds, the midpoint,
+    /// or the direction given, taken into the basis.
+    fn axis_within(
+        &mut self,
+        input: &StepInput<'_>,
+        gradient: &Col<f64>,
+        pairs: (&Col<f64>, &Mat<f64>),
+    ) -> MoptResult<Col<f64>> {
+        let Some(z) = input.basis else {
+            return Err(MoptError::config("CCQN: no basis of the null space"));
+        };
+        let full = match &self.settings.axis {
+            CcqnAxis::LowestMode => match self.mode.as_ref().filter(|e| e.nrows() == z.nrows()) {
+                Some(e) => e.clone(),
+                None => {
+                    let (e, curvature) = lowest_mode_axis(gradient, pairs.0, pairs.1)?;
+                    let e = z * &e;
+                    self.notes.push(format!(
+                        "CCQN axis: the lowest mode of the Hessian within the null space of the \
+                         constraints (curvature {curvature:.4} Hartree/Bohr^2) (other axes: \
+                         -ccqn_bonds, -ccqn_product)"
+                    ));
+                    self.mode = Some(e.clone());
+                    e
+                }
+            },
+            axis if input.cartesian_coordinates => {
+                axis.direction_at(input.system, &input.in_coordinates(input.gradient))?
+            }
+            axis => {
+                let (frame, g_x) = cartesian_parts(input)?;
+                frame.displacement_to_q(&axis.direction_at(input.system, g_x)?)
+            }
+        };
+        let e = z.transpose() * &full;
+        let n = col_norm(&e);
+        if !(n.is_finite() && n > 1e-12 * col_norm(&full).max(1e-300)) {
+            return Err(MoptError::config(
+                "the CCQN axis lies along the constraints: it has no part within their null space",
+            ));
+        }
+        Ok(e * (1.0 / n))
+    }
+
     /// Phase of the last step.
     pub fn phase(&self) -> Option<CcqnPhase> {
         self.phase
@@ -774,6 +821,17 @@ impl StepGenerator for Ccqn {
         let lowest = vals.iter().copied().fold(f64::INFINITY, f64::min);
         self.say_variant();
 
+        if !indefinite && input.basis.is_some() {
+            let e = self.axis_within(input, &gradient, (&vals, &vecs))?;
+            self.enter(CcqnPhase::Uphill, lowest);
+            self.prfo.forget_last_step();
+            self.rsirfo.forget_last_step();
+            let (r, cphi) = (self.settings.uphill_radius, self.settings.cos_phi);
+            return match self.settings.cone_solver {
+                ConeSolver::Exact => exact_cone_step(&gradient, &h, &e, r, cphi, None),
+                ConeSolver::Alm => cone_step(&gradient, &h, &e, r, cphi, &self.settings.alm),
+            };
+        }
         if !indefinite {
             let e_x = match (&self.settings.axis, input.cartesian_coordinates) {
                 (CcqnAxis::LowestMode, _) => {
@@ -837,6 +895,12 @@ impl StepGenerator for Ccqn {
         self.rsirfo.reset();
         self.phase = None;
         self.mode = None;
+    }
+
+    fn null_space(&self) -> NullSpaceStep {
+        // The cone step and the saddle step (RS-P-RFO, RS-I-RFO) take the reduced Hessian; the
+        // axis is taken into the basis (`Self::axis_within`).
+        NullSpaceStep::Reduced
     }
 }
 

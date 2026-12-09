@@ -183,12 +183,22 @@ fn every_method_finds_the_constrained_saddle() {
             moved,
         ));
     }
-    // The methods from one structure reach the constrained saddle: the search of order 1
-    // from their estimates converges nearby.
+    // The methods from one structure reach a constrained saddle: the search of order 1 from
+    // their estimates converges nearby, above both ends (not at a minimum). Up to 2.4.1 the
+    // searches from GNT and SE-GSM (then by projection) "converged" at the energy of the
+    // first minimum, within 1 Angstrom of the estimate: the rotations about the fixed atom,
+    // which keep both constraints, stayed in the Hessian of their steps. Within the null
+    // space (the default from 2.5.0) both reach the saddle 0.24 mEh above the ends, 1.65
+    // and 1.79 Angstrom from their estimates (the free atoms of the flat cluster move);
+    // ADDF reaches the one at 0.34 mEh, 0.1 Angstrom away.
+    let ends = energy_a.max(energy_b);
     let mut saddle = f64::INFINITY;
     for (name, _, converged, energy, moved) in &results {
         if ["addf", "gnt", "se_gsm"].contains(name) {
-            assert!(*converged && *moved < 1.0, "{name}: {converged} {moved}");
+            assert!(
+                *converged && *moved < 2.0 && *energy > ends + 1e-4,
+                "{name}: {converged} {moved} {energy} (ends {ends})"
+            );
             saddle = saddle.min(*energy);
         }
     }
@@ -197,7 +207,6 @@ fn every_method_finds_the_constrained_saddle() {
     // the lowest constrained saddle between them, and above both ends. (On this flat cluster
     // the search of order 1 from these estimates does not always converge within 1000
     // steps, so its result is not compared.)
-    let ends = energy_a.max(energy_b);
     for (name, estimate, _, _, _) in &results {
         if !["addf", "gnt", "se_gsm"].contains(name) {
             assert!(
