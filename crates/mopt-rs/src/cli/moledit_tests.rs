@@ -286,6 +286,38 @@ fn the_command_line_names_the_actions() {
     assert!(config(&["a.xyz", "--igm", "nci"]).is_err());
 }
 
+/// A charged or open-shell structure written by `moledit` keeps its state in the line `charge
+/// multiplicity` that every command reads (2.4.1: the pyridinium cation of a SMILES was written
+/// with the SMILES in that line and read as neutral); a neutral singlet keeps its comment.
+#[test]
+fn a_charged_or_open_shell_structure_keeps_its_state_in_the_file() {
+    let (cation, _) = ops::from_smiles("c1cc[nH+]cc1", 0).unwrap();
+    assert_eq!(cation.comment, "1 1");
+    assert_eq!(
+        crate::io::xyz::state_of_xyz(&cation.xyz()),
+        Some((1, 1)),
+        "{}",
+        cation.xyz()
+    );
+    let (anion, _) = ops::from_smiles("C[O-]", 0).unwrap();
+    assert_eq!(anion.comment, "-1 1");
+    let (neutral, _) = ops::from_smiles("CCO", 0).unwrap();
+    assert!(neutral.comment.starts_with("CCO (moledit smiles"));
+    // Water: a triplet is kept, a doublet does not fit its ten electrons (a singlet then).
+    assert_eq!(
+        ops::state_comment(&[8, 1, 1], 0, Some(3), "w".to_string()),
+        "0 3"
+    );
+    assert_eq!(
+        ops::state_comment(&[8, 1, 1], 0, Some(2), "w".to_string()),
+        "w"
+    );
+    assert_eq!(
+        ops::state_comment(&[6, 1, 1, 1], 0, None, "m".to_string()),
+        "0 2"
+    );
+}
+
 /// The structure of SMILES and every edit of the command equal those of mopt-chem called
 /// directly (the code the page runs as WebAssembly), coordinates included.
 #[test]
@@ -1141,5 +1173,70 @@ fn the_page_with_automatic_fragments() {
     if let Some(to) = std::env::var_os("MOPT_MOLEDIT_PAGE") {
         std::fs::write(to, &html).unwrap();
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `moledit -`: the text of a pipe is saved as `moledit_stdin.xyz` (or `.molden`) and read as
+/// the input; an empty pipe and the log of a command without `-print_xyz` are refused with the
+/// reason.
+#[test]
+fn a_pipe_is_saved_and_read_as_the_input() {
+    let dir = scratch("pipe");
+    let water = "3\n0 1\nO 0 0 0.117\nH 0 0.757 -0.469\nH 0 -0.757 -0.469\n";
+    let two = format!("{water}{water}");
+    let path = save_piped(&two, &dir).unwrap();
+    assert_eq!(path, dir.join("moledit_stdin.xyz"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), two);
+    let mut c = config(&["-"]).unwrap();
+    assert_eq!(c.input.as_deref(), Some(Path::new("-")));
+    c.input = Some(path);
+    let out = run_with(&c, &CalculatorRegistry::native()).unwrap();
+    assert!(
+        out.written
+            .iter()
+            .any(|w| w.ends_with("moledit_stdin_editor.html")),
+        "{:?}",
+        out.written
+    );
+    let molden = "[Molden Format]\n[Atoms] Angs\nO 1 8 0 0 0.117\n";
+    assert_eq!(
+        save_piped(molden, &dir).unwrap(),
+        dir.join("moledit_stdin.molden")
+    );
+    let empty = save_piped("  \n", &dir).unwrap_err().to_string();
+    assert!(empty.contains("empty"), "{empty}");
+    // `cat atoms.xyz | moledit -` with lines of atoms alone: the count and a comment are put
+    // in front, and an edit reads the file.
+    let bare = "O 0 0 0.117\nH 0 0.757 -0.469\nH 0 -0.757 -0.469\n";
+    let path = save_piped(bare, &dir).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!("3\n\n{bare}")
+    );
+    let mut relax = config(&["relax", "-"]).unwrap();
+    relax.input = Some(path);
+    run_with(&relax, &CalculatorRegistry::native()).unwrap();
+    assert!(dir.join("moledit_stdin_uff.xyz").is_file());
+    let log = "Symmetry: C2v\nOptimized structure file path: ./w_optimized.xyz\n";
+    let why = save_piped(log, &dir).unwrap_err().to_string();
+    assert!(
+        why.contains("-print_xyz") && why.contains("Symmetry"),
+        "{why}"
+    );
+    // What Windows may hand on: a byte order mark, UTF-16, CR LF.
+    let plain = "3\n0 1\nO 0 0 0\n";
+    let crlf = "3\r\n0 1\r\nO 0 0 0\r\n";
+    assert_eq!(piped_text(crlf.as_bytes()), plain);
+    let mut bom = vec![0xEF, 0xBB, 0xBF];
+    bom.extend_from_slice(crlf.as_bytes());
+    assert_eq!(piped_text(&bom), plain);
+    let mut le = vec![0xFF, 0xFE];
+    let mut be = vec![0xFE, 0xFF];
+    for u in crlf.encode_utf16() {
+        le.extend_from_slice(&u.to_le_bytes());
+        be.extend_from_slice(&u.to_be_bytes());
+    }
+    assert_eq!(piped_text(&le), plain);
+    assert_eq!(piped_text(&be), plain);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -390,6 +390,7 @@ Every key of this table but `states` and `crossings` needs `states`; `crossing_p
 | `mapper_settings` | `crossing_parallel_gradient` | number | 0.01 | the difference of the two gradients below which the states count as parallel (Hartree/Bohr) | above 0 | `crossing_parallel_stop` | no |
 | `mapper_settings` | `crossing_parallel_steps` | whole number | 10 | the iterations in a row that end such a search | 1 or more | `crossing_parallel_stop` | no |
 | `mapper_settings` | `crossing_seam_check` | true or false | true | every accepted crossing point is analysed within the seam with the Hessians of both states | | crossing searches | no |
+| `mapper_settings` | `crossing_free_energy` | true or false | true | every crossing point the check analysed keeps its vibrations within the seam and gets the free energy of them (2.4.1; that of a conical intersection is an estimate) | | the free energies, the kinetics, the report | no |
 | `mapper_settings` | `crossing_descend` | true or false | true | the meta-IRC on each of the two states from every crossing point and the minimization of its end | | step 4 | no |
 
 #### The report, the files, and the stores

@@ -8,7 +8,7 @@
 //! `g = dE/dX = -1/8 (H0[D] + A1 S + S B1 + S A0 S)`,
 //! `dE/dS = -1/8 (A0 N^T + M^T A0 + X^T A1 + B1 X^T)`.
 //!
-//! A component is symmetric or antisymmetric ([`Parity`]; `N = +-M^T`, `B1 = +-A1^T`) except
+//! A component is symmetric or antisymmetric (`Parity`; `N = +-M^T`, `B1 = +-A1^T`) except
 //! the two of the spin-flip block of a G density, so that most products are formed once; of
 //! the spin-flip block the transposes (equal energies) are not formed at all.
 //!

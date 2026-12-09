@@ -14,7 +14,8 @@
 //! search has found no crossing point, which is said in a warning, and no meta-IRC runs from
 //! its end. An accepted point is checked within the seam (`crossing_seam_check`, on by
 //! default; `vib::seam_analysis`, as `freqmain` does it): the number of its imaginary modes
-//! there.
+//! there, and its vibrations within the seam, which the node keeps for its free energy
+//! (`crossing_free_energy`, on by default; [`crate::workflow::mapper::free_energy`]).
 //!
 //! The AFIR paths towards crossing points (`crossing_afir`) run on a model function of the two
 //! states whose minima lie near their crossing points: for states of different spin or charge
@@ -46,7 +47,7 @@ use crate::workflow::irc_cell::CellStates;
 use crate::workflow::mapper::network::{CrossingKind, SeamCheck};
 use crate::workflow::mapper::{
     crossing_kind, surface_name, Configuration, CrossingPath, CrossingSearch, ElectronicState,
-    FrameSink, MetaIrc, OptimizeRequest, Optimized, Stage,
+    FrameSink, MetaIrc, OptimizeRequest, Optimized, SeamVibrations, Stage,
 };
 use crate::workflow::CalculatorSet;
 
@@ -65,16 +66,18 @@ fn capped(max: Option<Quantity<crate::domain::Bohr>>, cap: f64) -> Quantity<crat
 
 /// The number of imaginary modes within the seam at the end `end` of the crossing search
 /// `opt` (its surface of two states), by the one criterion
-/// (`opt::mode_kill::IMAGINARY_CURVATURE`): the analysis of `freqmain` at a crossing, the
-/// Hessians of both states and, for a conical intersection, the second direction of the
-/// branching plane from the gradients at displaced structures
+/// (`opt::mode_kill::IMAGINARY_CURVATURE`), and the vibrations within the seam: the analysis
+/// of `freqmain` at a crossing, the Hessians of both states and, for a conical intersection,
+/// the second direction of the branching plane from the gradients at displaced structures
 /// ([`crate::cli::freqmain::probed_plane`]; from the Hessians where that gives none; none
 /// where the two states cross without a cone, and where the search went on without one).
+/// The vibrations of a branching plane of two directions are an estimate (the curvature of
+/// the coupling within the seam is left out).
 fn seam_modes(
     calc: &dyn Calculator,
     opt: &GeometryOptimizer,
     end: &MolecularSystem,
-) -> MoptResult<usize> {
+) -> MoptResult<(usize, SeamVibrations)> {
     let tasks = opt.hessian_tasks(end)?;
     let results = CalculatorSet::single(calc).evaluate(&tasks)?;
     let crossing = opt
@@ -101,7 +104,14 @@ fn seam_modes(
         second,
         rigid,
     )?;
-    Ok(seam.modes.imaginary_modes())
+    let imaginary = seam.modes.imaginary_modes();
+    Ok((
+        imaginary,
+        SeamVibrations {
+            estimate: seam.plane.len() == 2,
+            wavenumbers: seam.modes.wavenumbers,
+        },
+    ))
 }
 
 /// `sys` with the charge and multiplicity of `state`.
@@ -256,6 +266,7 @@ impl CommandJobs<'_> {
                 interrupted: true,
                 seam_check_failed: false,
                 seam: None,
+                vibrations: None,
             });
         }
         // Both states at the end.
@@ -304,19 +315,34 @@ impl CommandJobs<'_> {
                 "not converged"
             }
         ));
-        // The check to second order within the seam of an accepted point.
-        let seam = converged.then(|| match (&searched, models.seam_check) {
-            (_, false) => SeamCheck::NotChecked("switched off, crossing_seam_check=off".into()),
-            (None, true) => SeamCheck::NotChecked(
-                "a variable cell: the analysis within the seam is that of the atoms in a fixed \
-                 cell"
-                    .into(),
-            ),
-            (Some(opt), true) => match seam_modes(calc, opt, &end_a) {
-                Ok(n) => SeamCheck::Checked(n),
-                Err(e) => SeamCheck::NotChecked(format!("the analysis failed: {e}")),
-            },
-        });
+        // The check to second order within the seam of an accepted point, and its vibrations
+        // there for the free energy of the node (crossing_free_energy).
+        let (seam, vibrations) = if converged {
+            let (check, vibrations) = match (&searched, models.seam_check) {
+                (_, false) => (
+                    SeamCheck::NotChecked("switched off, crossing_seam_check=off".into()),
+                    None,
+                ),
+                (None, true) => (
+                    SeamCheck::NotChecked(
+                        "a variable cell: the analysis within the seam is that of the atoms in a \
+                         fixed cell"
+                            .into(),
+                    ),
+                    None,
+                ),
+                (Some(opt), true) => match seam_modes(calc, opt, &end_a) {
+                    Ok((n, modes)) => (SeamCheck::Checked(n), Some(modes)),
+                    Err(e) => (
+                        SeamCheck::NotChecked(format!("the analysis failed: {e}")),
+                        None,
+                    ),
+                },
+            };
+            (Some(check), vibrations.filter(|_| models.free_energy))
+        } else {
+            (None, None)
+        };
         Ok(CrossingSearch {
             point: Configuration::Structure(end_a),
             energy: 0.5 * (ea + eb) + pv,
@@ -329,6 +355,7 @@ impl CommandJobs<'_> {
             interrupted: false,
             seam_check_failed,
             seam,
+            vibrations,
         })
     }
 
@@ -637,6 +664,13 @@ mod tests {
 
     /// The MECP search from `start` and the count of imaginary modes within the seam at its end.
     fn checked_from(start: [f64; 3]) -> (MolecularSystem, usize) {
+        let (end, n, _) = analysed_from(start);
+        (end, n)
+    }
+
+    /// The MECP search from `start`, the count of imaginary modes within the seam at its end,
+    /// and the vibrations there.
+    fn analysed_from(start: [f64; 3]) -> (MolecularSystem, usize, SeamVibrations) {
         let sys = MolecularSystem::from_flat_bohr(
             vec![Element::H],
             &faer::Col::from_fn(3, |i| start[i]),
@@ -662,8 +696,8 @@ mod tests {
         .unwrap();
         let out = run_optimization(&mut opt, &SeamHill, &mut []).unwrap();
         assert_eq!(out.termination, Some(Termination::Converged));
-        let n = seam_modes(&SeamHill, &opt, &out.system).unwrap();
-        (out.system, n)
+        let (n, vibrations) = seam_modes(&SeamHill, &opt, &out.system).unwrap();
+        (out.system, n, vibrations)
     }
 
     #[test]
@@ -682,5 +716,103 @@ mod tests {
             "{p:?}"
         );
         assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn a_crossing_point_has_the_free_energy_of_its_vibrations_within_the_seam() {
+        use crate::domain::Units;
+        use crate::workflow::mapper::free_energy::{fill, FreeEnergyConditions};
+        use crate::workflow::mapper::network::{
+            CrossingKind, ElectronicState, Level, Network, Node, NodeKind, Origin,
+        };
+        // Both states have the same Hessian, so that the Hessian within the seam is that of the
+        // mean energy, y^2 / 2 + 2 (y^2 - 1/4)^2 + z^2 / 2 with the direction across the seam
+        // (x) removed: the curvatures 24 y^2 - 1 along y (1 at the minimum of the seam,
+        // y^2 = 1/8, plus 1 from the wells: 2) and 1 along z (Hartree/Bohr^2).
+        let (end, n, seam) = analysed_from([0.3, 0.4, 0.1]);
+        assert_eq!(n, 0);
+        assert!(
+            !seam.estimate,
+            "two spin states have one direction across the seam"
+        );
+        let p = end.coords_flat_bohr();
+        let mass = end.masses_amu()[0];
+        let along_y = 24.0 * p[1] * p[1] - 1.0;
+        assert!((along_y - 2.0).abs() < 2e-2, "{along_y}");
+        let mut expected = [
+            crate::irc::eigenvalue_to_wavenumber(1.0 / mass),
+            crate::irc::eigenvalue_to_wavenumber(along_y / mass),
+        ];
+        expected.sort_by(f64::total_cmp);
+        let mut found = seam.wavenumbers.clone();
+        found.sort_by(f64::total_cmp);
+        assert_eq!(found.len(), 2, "{found:?}");
+        for (f, e) in found.iter().zip(expected) {
+            assert!((f - e).abs() < 1e-6 * e, "{found:?} against {expected:?}");
+        }
+        // The node of the crossing point of the singlet and the triplet there: its energy is
+        // the mean of the two states.
+        let mut triplet = end.clone();
+        triplet.spin_charge = SpinCharge::new(0, 3);
+        let e1 = SeamHill
+            .evaluate(&end, &EvalRequest::ENERGY_ONLY)
+            .unwrap()
+            .energy
+            .value();
+        let e2 = SeamHill
+            .evaluate(&triplet, &EvalRequest::ENERGY_ONLY)
+            .unwrap()
+            .energy
+            .value();
+        assert!((e1 - e2).abs() < 1e-6, "{e1} {e2}");
+        let energy = 0.5 * (e1 + e2);
+        let state = |multiplicity| ElectronicState {
+            charge: 0,
+            multiplicity,
+            excited_state: 0,
+        };
+        let states = [state(1), state(3)];
+        let mut network = Network::new(end.elements.clone());
+        let mut node = Node::new(
+            NodeKind::Crossing {
+                kind: CrossingKind::Mecp,
+                states,
+            },
+            Level::Exploration,
+            Configuration::Structure(end.clone()),
+            energy,
+            states[0],
+            Origin::default(),
+        );
+        node.frequencies = Some(seam.wavenumbers.clone());
+        let id = network.add_node(node).unwrap();
+        let t = 298.15;
+        assert_eq!(fill(&mut network, &FreeEnergyConditions::at(t)), 1);
+        let g = network.nodes[id].free_energy.unwrap();
+        // Its free energy from the analytic vibrations: harmonic oscillators far above the
+        // cutoff of Grimme's treatment (100 cm^-1), the translation of one atom of the ideal gas
+        // at 1 atm (Sackur-Tetrode; an atom does not rotate), and one spin channel (the singlet
+        // couples with one combination of the three components of the triplet: no -kT ln g).
+        let kt = Units::BOLTZMANN_HARTREE_PER_K * t;
+        let vibrations: f64 = expected
+            .iter()
+            .map(|w| {
+                let x = w * Units::HC_OVER_KB_CM_K / t;
+                kt * (0.5 * x + (-(-x).exp()).ln_1p())
+            })
+            .sum();
+        let kt_joule = Units::BOLTZMANN_J_PER_K * t;
+        let m = mass * Units::AMU_TO_KG;
+        let q_trans = (2.0 * std::f64::consts::PI * m * kt_joule
+            / (Units::PLANCK_J_S * Units::PLANCK_J_S))
+            .powf(1.5)
+            * kt_joule
+            / 101_325.0;
+        let analytic = energy + vibrations - kt * q_trans.ln();
+        assert!(
+            (g - analytic).abs() < 1e-8,
+            "{g} against {analytic} ({} Hartree)",
+            g - analytic
+        );
     }
 }

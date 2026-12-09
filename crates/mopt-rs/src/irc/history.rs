@@ -193,15 +193,21 @@ impl SurfaceModel {
                     match space.constraints() {
                         // On the surface of constraints: the update with the parts of the
                         // step and of the change of the gradient on it, and the Hessian put
-                        // back on it.
+                        // back on it. The stiffness across the surface is taken anew from the
+                        // Hessian on it: the Hessian before holds the stiffness of the point
+                        // before, and from its diagonal the stiffness grew a hundredfold at
+                        // every update (before 2.4.1: 5e3, 5e5, ... 5e51 within 26 points of
+                        // HCN with its nitrogen atom fixed, until the rounding of it gave
+                        // curvatures of -1e13 across the plane, the path left the plane, and
+                        // an eigendecomposition did not converge).
                         Some(c) => {
                             let normals = c.normals(x)?;
                             self.apply(
                                 &IrcConstraints::along_surface(&s, &normals),
                                 &IrcConstraints::along_surface(&y, &normals),
                             );
-                            self.hessian =
-                                IrcConstraints::on_surface(&self.hessian, &normals, true);
+                            let on = IrcConstraints::on_surface(&self.hessian, &normals, false);
+                            self.hessian = IrcConstraints::on_surface(&on, &normals, true);
                         }
                         None => self.apply(&s, &y),
                     }
@@ -320,5 +326,65 @@ mod tests {
         model.observe(&space, &a, &at(&a, false)).unwrap();
         model.observe(&space, &b, &at(&b, false)).unwrap();
         assert_eq!(model.hessian(), &h0);
+    }
+
+    /// The stiffness across the surface of constraints stays that of the Hessian on it through
+    /// the updates (before 2.4.1 every update multiplied it by a hundred: 5e51 after 26 points of
+    /// HCN with its nitrogen atom fixed, and the IRC failed).
+    #[test]
+    fn the_stiffness_across_constraints_does_not_grow_with_the_updates() {
+        use crate::domain::{AtomId, Element, MolecularSystem, SpinCharge};
+        use crate::pes::constraint::{Constraint, ConstraintKind, ConstraintSet};
+        let x0 = Col::from_fn(9, |k| [0.0, 0.0, 0.2, 1.4, 0.0, -0.9, -1.4, 0.1, -0.9][k]);
+        let elements = ["O", "H", "H"]
+            .iter()
+            .map(|s| Element::parse_token(s).unwrap())
+            .collect();
+        let sys =
+            MolecularSystem::from_flat_bohr(elements, &x0, SpinCharge::default(), None).unwrap();
+        let frozen = Constraint::at_start(ConstraintKind::Frozen(vec![
+            AtomId::from_one_based(1).unwrap()
+        ]));
+        let set = ConstraintSet::new(&[frozen], &sys, None).unwrap();
+        let space = IrcSpace::molecule(&sys, true)
+            .with_constraints(set)
+            .unwrap();
+        let normals = space.constraints().unwrap().normals(&x0).unwrap();
+        let start = Mat::from_fn(9, 9, |i, j| if i == j { 1.0 } else { 0.0 });
+        let start = IrcConstraints::on_surface(&start, &normals, true);
+        let largest = |h: &Mat<f64>| (0..9).fold(0.0_f64, |m, i| m.max(h[(i, i)].abs()));
+        assert!((largest(&start) - 100.0).abs() < 1e-9);
+        // Points along a path with the oxygen atom where it is, gradients of a quadratic.
+        let curvature = Mat::from_fn(
+            9,
+            9,
+            |i, j| {
+                if i == j {
+                    0.3 + 0.05 * i as f64
+                } else {
+                    0.01
+                }
+            },
+        );
+        let mut model = SurfaceModel::new(start, HessianUpdate::Fsb);
+        for k in 0..8 {
+            let x = Col::from_fn(9, |i| {
+                if i < 3 {
+                    x0[i]
+                } else {
+                    x0[i] + 0.02 * k as f64 * ((i * 7 + k) as f64).sin()
+                }
+            });
+            let g = &curvature * &(&x - &x0);
+            assert!(!model
+                .observe(&space, &x, &PointValue::plain(0.0, g, None))
+                .unwrap());
+            // 100 times the largest curvature on the surface (about 1 here), not 100^k.
+            assert!(
+                largest(model.hessian()) < 300.0,
+                "point {k}: {}",
+                largest(model.hessian())
+            );
+        }
     }
 }

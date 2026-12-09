@@ -809,8 +809,14 @@ pub const ANALYSIS_SCRIPT: &str = r##"<script>
     var P = A && A.pcca, slot = document.getElementById('pcca-result');
     if (!P || !slot || !P.rates.length) return;
     var W = 780, H = 220, L0 = 56, R0 = 16, T0 = 26, B0 = 36, pw = W - L0 - R0, ph = H - T0 - B0, n = P.rates.length;
-    var times = P.rates.map(function (mu) { return Math.log(1 / mu) / Math.LN10; }), lo = Math.min.apply(null, times), hi = Math.max.apply(null, times);
-    lo = Math.floor(lo) - 1; hi = Math.ceil(hi);
+    // A rate that is zero, missing or below the smallest number has no finite time: it is left
+    // out of the scale (and drawn at its top), and the grid has at most 40 lines.
+    var times = P.rates.map(function (mu) { return typeof mu === 'number' && mu > 0 && isFinite(mu) ? Math.log(1 / mu) / Math.LN10 : Infinity; });
+    var finite = times.filter(function (tv) { return isFinite(tv); });
+    if (!finite.length) return;
+    var lo = Math.floor(Math.min.apply(null, finite)) - 1, hi = Math.ceil(Math.max.apply(null, finite));
+    if (hi - lo > 40) lo = hi - 40;
+    times = times.map(function (tv) { return isFinite(tv) ? Math.max(tv, lo) : hi; });
     var slotW = pw / n;
     function Y(v) { return T0 + ph * (hi - v) / (hi - lo); }
     var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" ' + FIG + ' role="img" aria-label="The slowest relaxation times" xmlns="http://www.w3.org/2000/svg">';
@@ -1026,7 +1032,7 @@ pub const ANALYSIS_SCRIPT: &str = r##"<script>
       } else {
         var place = A.maps[m];
         if (warn) warn.hidden = true;
-        C.mapFigure.load(place.x, place.y, [SHORT[m] + '1', SHORT[m] + '2', m === 'pca' ? ' (Å amu½)' : '']);
+        C.mapFigure.load(place.x, place.y, [SHORT[m] + '1', SHORT[m] + '2', m === 'pca' && !D.variables ? ' (Å amu½)' : '']);
       }
       C.store('mopt-mapper-method', m);
     };

@@ -843,6 +843,7 @@ pub fn refine_crossing(
         gap,
         gradient_difference: found.gradient_difference,
         seam: found.seam.clone(),
+        vibrations: found.vibrations.clone(),
         ends,
         paths,
         settles,

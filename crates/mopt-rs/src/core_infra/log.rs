@@ -78,7 +78,22 @@ pub trait LogSink: Send {
 /// longer than this per evaluation nothing changes: every message is written when it is made.
 pub const WRITE_PACE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Standard output (standard error for errors and warnings).
+/// Whether the console writes every line to standard error ([`console_to_stderr`]).
+static CONSOLE_TO_STDERR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Send the lines of every console sink to standard error (`on`), or the usual lines back to
+/// standard output: for an option that writes a result to standard output for a pipe
+/// (`optmain -print_xyz | moledit -`), which the log must not mix with.
+pub fn console_to_stderr(on: bool) {
+    CONSOLE_TO_STDERR.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn console_on_stderr() -> bool {
+    CONSOLE_TO_STDERR.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Standard output (standard error for errors and warnings, and for every line while
+/// [`console_to_stderr`] is on).
 ///
 /// The lines of a message for standard output are collected and written together when the
 /// message is whole: standard output is written line by line otherwise, and the 20 to 30
@@ -96,6 +111,13 @@ impl ConsoleSink {
     fn write_pending(&mut self) -> std::io::Result<()> {
         if self.pending.is_empty() {
             return Ok(());
+        }
+        if console_on_stderr() {
+            let mut err = std::io::stderr().lock();
+            let written = err.write_all(self.pending.as_bytes());
+            self.pending.clear();
+            written?;
+            return err.flush();
         }
         let mut out = std::io::stdout().lock();
         let written = out.write_all(self.pending.as_bytes());
@@ -120,7 +142,11 @@ impl LogSink for ConsoleSink {
 
     fn flush(&mut self) -> std::io::Result<()> {
         self.write_pending()?;
-        std::io::stdout().flush()
+        if console_on_stderr() {
+            std::io::stderr().flush()
+        } else {
+            std::io::stdout().flush()
+        }
     }
 }
 

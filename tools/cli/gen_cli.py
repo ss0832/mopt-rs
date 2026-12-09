@@ -254,6 +254,15 @@ IMPLEMENTED = (
 # Options added by mopt-rs (not in MultiOptPy), appended to optmain and the commands built on it.
 EXTRA_OPTMAIN = [
     {
+        "names": ["-print_xyz", "--print_xyz"],
+        "action": "store_true",
+        "default": False,
+        "help": "write the result to standard output as xyz (optmain: the optimized "
+        "structure of every input; ircmain: the whole path through the transition state; "
+        "nebmain: every image of the last chain) and the log to standard error, for a pipe: "
+        "optmain mol.xyz -os gxtb -print_xyz | moledit -",
+    },
+    {
         "names": ["-descriptors", "--descriptors"],
         "action": "store_true",
         "default": False,
@@ -1142,6 +1151,15 @@ EXTRA_COMMAND_OPTIONS = {
     ],
     "nebmain": [
         {
+            "names": ["-print_xyz", "--print_xyz"],
+            "action": "store_true",
+            "default": False,
+            "help": "write the result to standard output as xyz (optmain: the optimized "
+            "structure of every input; ircmain: the whole path through the transition state; "
+            "nebmain: every image of the last chain) and the log to standard error, for a pipe: "
+            "optmain mol.xyz -os gxtb -print_xyz | moledit -",
+        },
+        {
             "names": ["-neb_opt", "--neb_options"],
             "nargs": "*",
             "default": [],
@@ -1489,6 +1507,15 @@ EXTRA_COMMAND_OPTIONS = {
         },
     ],
     "freqmain": [
+        {
+            "names": ["-print_molden", "--print_molden"],
+            "action": "store_true",
+            "default": False,
+            "help": "write the Molden file of the run (the structure, its normal modes and, "
+            "where the calculator gives them, its orbitals) to standard output and the log to "
+            "standard error, for a pipe: freqmain mol.xyz -os gxtb -print_molden | moledit - "
+            "(one input)",
+        },
         {
             "names": ["-path", "--path"],
             "action": "store_true",
@@ -1978,7 +2005,12 @@ EXTRA_COMMAND_OPTIONS["run_mapper"] = [
         "crossing_seam_check (on, the default: every accepted crossing point is analysed "
         "within the seam with the Hessians of both states, and one with an imaginary mode "
         "there is kept as a saddle point on the seam, not a minimum-energy crossing point; "
-        "off: not checked), crossing_descend (on, the default: from every crossing point a "
+        "off: not checked), crossing_free_energy (on, the default: every crossing point that "
+        "the check analysed keeps its vibrations within the seam and gets the free energy of "
+        "them, as a transition state, with the smaller multiplicity of its two states as its "
+        "electronic degeneracy; that of a conical intersection is an estimate; off: crossing "
+        "points are counted by their electronic energies), "
+        "crossing_descend (on, the default: from every crossing point a "
         "meta-IRC runs down on each of the two states and its end is minimized; off: the "
         "crossing point is kept without them, as run_automecp does without step3_settings); the "
         "network of a run on another surface: -remap",
@@ -1989,7 +2021,8 @@ EXTRA_COMMAND_OPTIONS["run_mapper"] = [
         "default": [],
         "help": "settings of the HTML report (mapper_report.html, written after jobs) as "
         "KEY=VALUE: unit (kcal, the default; kj, ev, hartree), temperature (298.15: K of the "
-        "Boltzmann populations of the minima), energy_window (none, the default: every node; a "
+        "Boltzmann populations of the minima and the analyses; a page with free energies takes "
+        "temperature_K of the run, at which they were computed), energy_window (none, the default: every node; a "
         "number: only the nodes at most this far above the lowest minimum, in the unit), "
         "max_minima (all, the default; N: the lowest N minima shown, with the links between "
         "them), structures "
@@ -2337,7 +2370,9 @@ EXTRA_COMMAND_OPTIONS["moledit"] = [
         "molden or fchk with orbitals and modes; none: an empty page); 'smiles SMILES' builds a "
         "3D structure; 'edit OPERATION FILE' runs replace, delete, insert, contract, resize, "
         "excise or ligand; 'relax FILE' relaxes with UFF; 'descriptors FILE' prints the "
-        "descriptors. FILE may be smiles:SMILES (built first, with its bond graph)",
+        "descriptors. FILE may be smiles:SMILES (built first, with its bond graph), or - for "
+        "standard input (an xyz or Molden text, saved as moledit_stdin.xyz or .molden: "
+        "optmain mol.xyz -print_xyz | moledit -)",
     },
     {
         "names": ["-o", "--output"],
@@ -3338,7 +3373,12 @@ def options_of(spec: dict[str, Any], command: str) -> list[dict[str, Any]]:
     if command in EXTENDS_OPTMAIN:
         own = {dest(o) for o in opts}
         # The standalone post-processing choice does not change a workflow's endpoint policy.
-        opts += [o for o in optmain_options(spec) if dest(o) not in own | {"mode_kill_method"}]
+        opts += [
+            o
+            for o in optmain_options(spec)
+            if dest(o) not in own | {"mode_kill_method"}
+            and (dest(o) != "print_xyz" or command == "ircmain")
+        ]
     return opts
 
 
@@ -3529,8 +3569,9 @@ def gen_markdown(spec: dict[str, Any]) -> str:
         "`tools/cli/gen_cli.py`). Each command is also available as a subcommand:",
         "`mopt-py optmain input.xyz ...` (Python) or `mopt optmain input.xyz ...` (Rust binary).",
         "A hyphen may stand for the underscore of a name: `mopt run-bde ...` is `mopt run_bde",
-        "...`, and the package installs `run-kinetics`, `run-biasopt`, `run-bde` and",
-        "`run-descriptors` beside `run_kinetics`, `run_biasopt`, `run_bde` and `run_descriptors`.",
+        "...`, and the package installs every `run_` command with a hyphen as well:",
+        "`run-autots`, `run-mapper`, `run-rcmc`, `run-kinetics`, `run-automecp`, `run-biasopt`,",
+        "`run-bde` and `run-descriptors`.",
         "",
         "The *Implemented* column says whether an option works in this version. Options that",
         "are not implemented yet are parsed and rejected with exit code 2 when they are given a",

@@ -590,7 +590,7 @@ impl<'a> Derivatives<'a> {
 /// at `T > 0` that of the free energy).
 ///
 /// Tests: against Richardson-extrapolated central differences of the analytic gradient for
-/// water, O2 (U, RO, G), ions, Ni(CO)4, [CuCl4]2-, CeF4, scalene H3 (non-collinear G), with
+/// water, O2 (U, RO, G), ions, Ni(CO)4, \[CuCl4\]2-, CeF4, scalene H3 (non-collinear G), with
 /// Fermi smearing (R, U), in the three EEQ-BC models; against `tests/golden/gxtb_*.json`
 /// (gxtb-rs); symmetry and sum rules; 1, 4 and 16 threads; G at a collinear state equals U.
 pub fn hessian(

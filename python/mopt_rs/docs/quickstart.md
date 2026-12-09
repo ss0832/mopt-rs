@@ -73,8 +73,8 @@ uses:
 and the inputs made for this page: `model_surfaces/` (surfaces of two variables),
 `autots_hcn/` (six two-point methods), `mapper_hcn/`, `mapper_lj7/`, `mapper_c8h10/`,
 `mapper_entrance/` and `mapper_states/` (reaction networks), `automecp/` (crossing points),
-`etmain/` (electron transfer), and `biasopt_lj7/`, `biasopt_pd/` (constants of bias
-potentials); `README.md` in the directory lists them file by file.
+`etmain/` (electron transfer), and `biasopt_lj7/`, `biasopt_pd/`, `biasopt_descriptors/`
+(constants of bias potentials); `README.md` in the directory lists them file by file.
 
 ```bash
 cd examples/quickstart
@@ -396,6 +396,40 @@ it, the hydrogen cannot move over to the nitrogen, and the run ends with HCN alo
 Each run directory has `mapper_report.html` (the network, its energy diagram, the species,
 and the analyses of the network: transition path theory, metastable sets, maps), `nodes.csv`,
 `ts_edges.csv`, and a page per job under `jobs/`.
+
+#### A Claisen rearrangement with a kinetic priority: allyl vinyl ether
+
+```bash
+cd examples/quickstart/mapper_claisen
+run_mapper allyl_vinyl_ether.xyz -cfg config_mapper_claisen_gxtb.json
+```
+
+The built-in g-xTB (`rgxtb`, restricted) explores allyl vinyl ether, CH2=CH-O-CH2-CH=CH2. The
+pushes act only between the six heavy atoms (`active_atoms` 1, 4, 5, 7, 10, 12: the carbons and
+the oxygen) at 250 kJ/mol, on pairs 2 to 7 Angstrom apart; the paths are relaxed by NEB (step
+2), the guesses optimized with five exact Hessians (step 3), and every transition state is
+followed by its IRC (step 4). The queue is ranked by kinetics (`use_rcmc`): the populations of
+the network after `rcmc_reaction_time_s` = 1e4 s at `rcmc_temperature_K` = 298.15 K, from the
+lowest minimum, on the electronic energies; `queue_priority.log` and `queue_populations.json`
+record every choice. `temperature_K` = 1000 is the temperature of the free energies of the nodes,
+and so of the populations and analyses of the report (see [mapper.md](mapper.md),
+"Populations"). Three jobs run at a time, in batches whose result does not depend on the number
+of workers; `max_iterations` = 5000 is only a bound: the exploration ends when every task of
+every minimum it explored has run.
+
+Measured with mopt-rs 2.4.0 (2.4.1 changes nothing in the exploration), 16 threads: 35 minutes,
+420 jobs, 157847 gradients and 6234 exact Hessians.
+
+| Species (`species.csv`) | Conformers (minima) | Lowest, kcal/mol (electronic) |
+|---|---|---|
+| S1, 4-pentenal `C(=O)CCC=C` | 24 | 0.0 |
+| S2, allyl vinyl ether `O(C=C)CC=C` | 18 | 20.2 |
+
+The network has 42 minima and 105 transition states. Four transition states join the two
+species (`species_ts.csv`); the lowest, TS10 of the [3,3] shift, is
+32.8 kcal/mol above the lowest conformer of allyl vinyl ether, and the rearrangement releases
+20.2 kcal/mol (electronic energies of g-xTB). The other transition states turn the conformers of
+each species into each other.
 
 #### Minima joined pair by pair: C8H10
 
@@ -748,6 +782,49 @@ are still being verified and are not given here. Note that for these three ligan
 real complexes were computed anyway, so the fit is a check of what the two-parameter model
 can reproduce, not a saving; and that the differences between the three ligands are about
 1 kcal/mol, at the edge of what such a fit can resolve.
+
+**Differentiable descriptors as the handle and the target (`biasopt_descriptors/`).** The
+functions of [`-ubias`](bias_potentials.md) include the geometric and steric descriptors of the
+[catalogue](descriptor_catalogue.md), with exact gradients and Hessians, and a measure of
+`run_biasopt` is any such expression of an optimized structure, so one descriptor can be the
+bias and another the objective. Two models with the built-in g-xTB, each from its minimum (built
+with `moledit smiles` and optimized with `optmain -os gxtb -tcc`):
+
+- `settings_chair.json`: the bias `k*(cp_theta([1-6]) - 90*deg)^2` pulls the Cremer-Pople angle
+  `theta` of cyclohexane from the chair (180 degrees) towards the twist-boat (90); the measures
+  are `theta` (`cp_theta([1-6])/deg`) and the amplitude `Q`; the objective `(theta - 160)^2`
+  asks for the force constant `k` that holds the ring 20 degrees from the chair.
+- `settings_benzene.json`: a force `a` on the alternation of the bonds,
+  `a*(dist(1,2) + dist(3,4) + dist(5,6) - dist(2,3) - dist(4,5) - dist(6,1))`; the measures
+  are HOMA, the bond length alternation and the planarity; the objective
+  `(aromaticity - 0.8)^2` asks for the force that brings HOMA to 0.8. (A measure cannot be
+  named `homa`: the names of the quantities are variables of the objective, and `homa` is a
+  function of the grammar.)
+
+```bash
+cd biasopt_descriptors
+run_biasopt settings_chair.json --stage evaluate     # theta, Q and their derivatives in k
+run_biasopt settings_chair.json --stage optimize     # the k that puts theta at 160 degrees
+run_biasopt settings_benzene.json --stage optimize   # the force that brings HOMA to 0.8
+```
+
+| Model | Stage | What it did (16 threads) |
+|---|---|---|
+| chair | `evaluate`, `k = 0.002` | `theta` 175.70 degrees, `Q` 0.5738 Angstrom; the exact `d theta / dk` is -2071 degrees per unit of `k` (central differences of optimizations at `k` +- 5e-5: -2071.3); 0.8 s |
+| chair | `optimize` | `k = 0.00996`: `theta` 160.0000 degrees, `Q` 0.5648 Angstrom, after 14 evaluations (51 gradients and 51 Hessians of g-xTB); 7.6 s |
+| benzene | `evaluate`, `a = 0.001` | HOMA 0.99697, `d HOMA / da` -2.29 per Hartree/Bohr; 0.3 s |
+| benzene | `optimize` | `a = 0.0131` Hartree/Bohr: HOMA 0.80000 with a bond length alternation of -0.0557 Angstrom, the ring still planar; 12 evaluations (9 accepted); 3.2 s |
+
+The derivative of a measure is that of the exact stationary point (`grad m . dx*/dk`). An
+optimization that stops early along a soft mode leaves the measure off it: with `-tcc` alone
+(BFGS updates) `Q` of the chair came out 1.7e-4 Angstrom off, and its central differences over
+`k` differed from the exact derivative by up to 13 %; with an exact Hessian at every step
+(`-fc 1`, as in these settings; cheap for molecules of this size) the change of `Q` from
+`k = 0.001` to `0.003` and the integral of its exact derivative agree to 1e-4 (`theta` to
+1e-5). Give `-fc 1` (or a short interval) when a measure depends on soft motions. The chair
+itself sits at `theta = 180`, where `theta` is not differentiable: its derivative there is
+finite and zero across the kink, and the leftover asymmetry of the optimized chair (179.9995
+degrees) is enough for the bias to act.
 
 ## Examples to come
 

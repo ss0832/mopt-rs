@@ -3,7 +3,8 @@
 //! with ADDF on the Muller-Brown surface and the six-hump camel function, `run_autots` on LEPS
 //! with a harmonic oscillator), the singlet and triplet network of HNO (built-in g-xTB), the bond
 //! dissociation energies of ethanol and O2, a structure from SMILES edited by `moledit`, and the
-//! extended pushes of `run_mapper` on ammonia and ethane (experimental).
+//! extended pushes of `run_mapper` on ammonia and ethane (experimental), and `run_biasopt`
+//! with differentiable descriptors (the cyclohexane chair and benzene, g-xTB).
 //! The numbers checked are those the page states, with room for the differences between builds.
 //!
 //! MultiOptPy: no counterpart (new in mopt-rs).
@@ -343,5 +344,55 @@ fn moledit_builds_ethanol_and_makes_methoxyethane_of_it() {
         })
         .count();
     assert_eq!(carbons, 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The quantities of `biasopt_quantities.csv` in `dir`: name to (value, first derivative).
+fn biasopt_quantities(dir: &Path) -> std::collections::BTreeMap<String, (f64, f64)> {
+    let text = std::fs::read_to_string(dir.join("biasopt_quantities.csv")).unwrap();
+    text.lines()
+        .skip(1)
+        .map(|l| {
+            let f: Vec<&str> = l.split(',').collect();
+            (
+                f[0].to_string(),
+                (f[1].parse().unwrap(), f[2].parse().unwrap()),
+            )
+        })
+        .collect()
+}
+
+/// `run_biasopt` with differentiable descriptors (`biasopt_descriptors/`, built-in g-xTB): the
+/// stage `evaluate` of both models gives the numbers of the page: the chair at k = 0.002 with
+/// theta 175.70 degrees and d theta / dk -2071 degrees, benzene at a = 0.001 with HOMA 0.99697
+/// and d HOMA / da -2.29.
+#[test]
+fn run_biasopt_evaluates_the_descriptor_models() {
+    let dir = scratch("biasopt_descriptors");
+    let run = |settings: &str, out: &str| {
+        let args: Vec<String> = [
+            example(&format!("biasopt_descriptors/{settings}")),
+            "--stage".to_string(),
+            "evaluate".to_string(),
+            "-o".to_string(),
+            dir.join(out).display().to_string(),
+        ]
+        .to_vec();
+        assert_eq!(
+            mopt_rs::cli::run_command("run_biasopt", &args),
+            0,
+            "{settings}"
+        );
+        biasopt_quantities(&dir.join(out))
+    };
+    let chair = run("settings_chair.json", "chair");
+    let (theta, d_theta) = chair["theta"];
+    assert!((theta - 175.70).abs() < 0.05, "{theta}");
+    assert!((d_theta + 2071.0).abs() < 20.0, "{d_theta}");
+    assert!((chair["Q"].0 - 0.5738).abs() < 1e-3, "{:?}", chair["Q"]);
+    let benzene = run("settings_benzene.json", "benzene");
+    let (homa, d_homa) = benzene["aromaticity"];
+    assert!((homa - 0.99697).abs() < 1e-4, "{homa}");
+    assert!((d_homa + 2.29).abs() < 0.05, "{d_homa}");
     let _ = std::fs::remove_dir_all(&dir);
 }

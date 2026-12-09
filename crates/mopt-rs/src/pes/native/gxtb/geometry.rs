@@ -327,7 +327,7 @@ impl GeometryLayer {
     ///
     /// With stored `charges` the part that goes through charges and CNs is a product with their
     /// Jacobians ([`EeqbcSolution::contract_second`] for the second derivatives of the charges). In
-    /// the adjoint form its columns are made in blocks of [`BLOCK`] coordinates, in parallel: the
+    /// the adjoint form its columns are made in blocks of `BLOCK` coordinates, in parallel: the
     /// changes of the charges, CNs and effective charges along the block (one solve of the charge
     /// equations), the product with the second derivatives over the local variables of the atoms,
     /// and the adjoint of the changes (one solve,

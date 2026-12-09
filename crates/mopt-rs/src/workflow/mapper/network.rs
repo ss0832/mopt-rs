@@ -236,8 +236,14 @@ pub struct Node {
     pub bare_energy: Option<f64>,
     /// Its Gibbs free energy (Hartree), where a vibrational analysis gave one.
     pub free_energy: Option<f64>,
-    /// Its vibrational wavenumbers (cm^-1, imaginary ones negative), where they are known.
+    /// Its vibrational wavenumbers (cm^-1, imaginary ones negative), where they are known; for
+    /// a crossing point, its vibrations within the seam (the check to second order,
+    /// [`crate::vib::seam_analysis`]).
     pub frequencies: Option<Vec<f64>>,
+    /// Whether `frequencies`, and the free energy from them, are an estimate: the vibrations
+    /// within the seam of a conical intersection, whose coupling curvature within the seam is
+    /// left out (`frequencies_estimate` of the network file; false for every other node).
+    pub frequencies_estimate: bool,
     /// Imaginary modes of the Hessian used for classification. Cell modes use effective masses.
     pub index_wavenumbers: Option<Vec<f64>>,
     /// The electronic state of its surface.
@@ -288,6 +294,7 @@ impl Node {
             bare_energy: None,
             free_energy: None,
             frequencies: None,
+            frequencies_estimate: false,
             index_wavenumbers: None,
             state,
             origin,

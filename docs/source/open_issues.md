@@ -7,16 +7,13 @@ completes and something is not as one would expect.
 
 ## Constraints and reaction coordinates
 
-- **A frozen atom together with another hard constraint in an IRC fails.**
-  `ircmain ... -fix 2 -pc bond 1,3` stops with "distance 1 / 3 is off by ... after 1 Newton
-  steps", and with "energy is not finite" when the bond involves the frozen atom. Frozen atoms
-  alone, or distances, angles and dihedrals alone, are held at every point. The same applies
-  to the IRC stages of `run_autots` and `run_mapper`. Whether chains, variable-cell
-  optimizations and molecular dynamics are free of the same combination has not been tested.
 - **An IRC that starts from a very flat saddle point held by `-gfix` can fail** in the step
   that restores the constraint (seen on a Lennard-Jones cluster whose imaginary mode is about
   4i cm^-1). In `run_autots` such a failure ends the step for that transition state with a
-  warning; the run goes on.
+  warning; the run goes on. It was seen before 2.4.1, whose IRC no longer lets the stiffness
+  across the constraints grow with every update of the Hessian (which made an IRC with a
+  frozen atom, alone or with a held bond, fail on HCN); whether it still happens has not been
+  measured.
 - **Hard constraints together with a variable cell are refused in `run_autots` and
   `run_mapper`** (the IRC of atoms and cell holds no constraints), and `-vc_fix` is refused in
   `run_autots`. `optmain`, `relaxedscan`, `nebmain` and `ieipmain` take them.
@@ -93,7 +90,8 @@ completes and something is not as one would expect.
 - A table of which command supports which kind of surface (molecule, fixed cell, variable
   cell, ONIOM) method by method; the pages of the commands name what each refuses.
 - Parameters of their own for the built-in model potentials. `lj` takes `epsilon` and `sigma`
-  from the elements (the UFF values of He to Rn, combined pair by pair) and `emt` the
+  from the elements (the UFF values of the noble gases He, Ne, Ar, Kr, Xe and Rn, the only
+  elements it takes, combined pair by pair) and `emt` the
   parameters of ASE's EMT for its elements, so a pair or an element cannot be given values of
   its own (a model mixture such as that of Kob and Andersen, or a scan over the parameters).
   Planned as options of `-calc_opt`; until then a pair term with named constants is an

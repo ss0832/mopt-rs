@@ -972,6 +972,25 @@ pub struct CrossingSearch {
     /// The check to second order within the seam of an accepted point (`None` where the
     /// point is not accepted).
     pub seam: Option<super::network::SeamCheck>,
+    /// The vibrations within the seam of an accepted point that the check analysed, kept for
+    /// its free energy (`crossing_free_energy`, on by default; `None` where the check was not
+    /// made or failed, or the free energy is switched off).
+    pub vibrations: Option<SeamVibrations>,
+}
+
+/// The vibrations within the seam of a crossing point, from its check to second order
+/// ([`crate::vib::seam_analysis`] with the Hessians of both states): the modes orthogonal to
+/// the branching plane (and to the rigid-body motions where the surface does not depend on
+/// them), the density of states of the seam of non-adiabatic transition state theory.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeamVibrations {
+    /// Their wavenumbers (cm^-1; imaginary ones negative): `3N - 7` for two states that do
+    /// not interact (one direction of the branching plane removed), `3N - 8` for a conical
+    /// intersection (two), with the rigid-body motions projected out.
+    pub wavenumbers: Vec<f64>,
+    /// Whether they are an estimate: a conical intersection, whose coupling curvature within
+    /// the seam is left out ([`crate::vib::seam_analysis`]).
+    pub estimate: bool,
 }
 
 /// A crossing point a job found, with the minima its descents reached.
@@ -990,6 +1009,9 @@ pub struct FoundCrossing {
     pub gradient_difference: Option<f64>,
     /// The check to second order within the seam.
     pub seam: Option<super::network::SeamCheck>,
+    /// The vibrations within the seam that the check analysed, for the free energy of the
+    /// node ([`CrossingSearch::vibrations`]).
+    pub vibrations: Option<SeamVibrations>,
     /// The minima of the descents on each of the two states (`None` where it did not
     /// converge), in the order of `states`; each structure has the charge and multiplicity of
     /// its state.

@@ -42,7 +42,7 @@
 //! Every component is written once over [`Scalar`] ([`ForceBias`]), which gives the exact
 //! gradient, Hessian, stress, derivatives in the constants, and third derivatives through
 //! [`AdBias`]. The components over many atom pairs are also evaluated analytically
-//! ([`super::pair_kernel`]).
+//! (`super::pair_kernel`).
 //!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!

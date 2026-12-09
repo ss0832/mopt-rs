@@ -1271,6 +1271,31 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+        // Saturated six-membered rings as chairs ([`Self::chair_rings`]): the three distances
+        // across the ring (atoms 1 and 4) of a chair, b sqrt(3 - 2 cos theta) for the bonds b and
+        // the ring angles theta (2.95 Angstrom for C-C 1.53 and 111 degrees), and a first start
+        // puckered as a chair ([`Self::chair_offsets`]). The bonds and angles alone hold a chair,
+        // a boat and a twist-boat alike, and the flat layout ended in any of them: cyclohexane,
+        // oxane and 1,4-dioxane came out as twist-boats from some seeds.
+        let chairs = self.chair_rings(sys);
+        for ring in &chairs {
+            let bond = (0..6)
+                .map(|q| self.bond_length(ring[q], ring[(q + 1) % 6]))
+                .sum::<f64>()
+                / 6.0;
+            let theta = self.ring_angle(ring[5], ring[0], ring[1]);
+            let d = bond * (3.0 - 2.0 * geom::cos(theta)).sqrt();
+            for q in 0..3 {
+                if let (Some(li), Some(lj)) = (local(ring[q]), local(ring[q + 3])) {
+                    rs.push(Restraint::Distance {
+                        i: li,
+                        j: lj,
+                        d,
+                        w: 3.0,
+                    });
+                }
+            }
+        }
         // E/Z of double bonds in the system (a neighbour outside the system stands for the
         // other ring neighbour of its atom, on the other side).
         let m = self.m;
@@ -1319,8 +1344,10 @@ impl<'a> Builder<'a> {
                 });
             }
         }
-        // Starts: the layout of the polygons, then random ones.
+        // Starts: the layout of the polygons (the saturated six-membered rings puckered as
+        // chairs), then random ones.
         let layout = self.layout(sys);
+        let pucker = Self::chair_offsets(&chairs, &members, &layout);
         let mut best: Option<(f64, Vec<V3>)> = None;
         let free = vec![true; n];
         let opts = RelaxOptions {
@@ -1334,7 +1361,11 @@ impl<'a> Builder<'a> {
             let start: Vec<V3> = if s == 0 {
                 layout
                     .iter()
-                    .map(|p| add(*p, scale(self.rng.direction(), 0.15)))
+                    .zip(&pucker)
+                    .map(|(p, o)| {
+                        let noise = if norm(*o) > 0.0 { 0.05 } else { 0.15 };
+                        add(add(*p, *o), scale(self.rng.direction(), noise))
+                    })
                     .collect()
             } else {
                 let r = 1.2 * (n as f64).cbrt() + 0.5;
@@ -1355,6 +1386,70 @@ impl<'a> Builder<'a> {
             }
         }
         best.map_or(layout, |(_, c)| c)
+    }
+
+    /// The saturated six-membered rings of the system `sys` that are built as chairs: every atom
+    /// a main-group atom of tetrahedral shape, and the ring not bridged (sharing three or more
+    /// atoms with another ring, as in norbornane, bicyclo[2.2.2]octane and adamantane, whose
+    /// bridges set its shape); fused rings share two atoms, spiro rings one.
+    fn chair_rings(&self, sys: usize) -> Vec<Vec<usize>> {
+        self.info
+            .rings
+            .iter()
+            .filter(|ring| {
+                ring.len() == 6
+                    && ring.iter().all(|&x| {
+                        self.system_of[x] == sys
+                            && matches!(self.shape[x], Shape::Tetrahedral)
+                            && main_group(self.m.atoms[x].z)
+                    })
+                    && !self.info.rings.iter().any(|other| {
+                        other != *ring && other.iter().filter(|x| ring.contains(x)).count() >= 3
+                    })
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Offsets that pucker the rings `chairs` of the flat layout `layout` (of the atoms
+    /// `members`) into chairs: their atoms in turn 0.25 Angstrom above and below the plane of
+    /// the ring, an atom of two rings on the side the first ring gave it (the normals of the
+    /// rings turned to one side), so that fused rings start as two chairs.
+    fn chair_offsets(chairs: &[Vec<usize>], members: &[usize], layout: &[V3]) -> Vec<V3> {
+        let local = |x: usize| members.iter().position(|&y| y == x);
+        let mut out = vec![[0.0; 3]; members.len()];
+        let mut side: Vec<Option<f64>> = vec![None; members.len()];
+        let mut reference: Option<V3> = None;
+        for ring in chairs {
+            let Some(idx) = ring
+                .iter()
+                .map(|&x| local(x))
+                .collect::<Option<Vec<usize>>>()
+            else {
+                continue;
+            };
+            let p: Vec<V3> = idx.iter().map(|&k| layout[k]).collect();
+            let c = centroid(&p);
+            let Some(mut n) = unit(cross(sub(p[0], c), sub(p[2], c))) else {
+                continue;
+            };
+            match reference {
+                Some(r) if dot(n, r) < 0.0 => n = scale(n, -1.0),
+                None => reference = Some(n),
+                _ => {}
+            }
+            let first = (0..6)
+                .find_map(|q| side[idx[q]].map(|s| if q % 2 == 0 { s } else { -s }))
+                .unwrap_or(1.0);
+            for (q, &k) in idx.iter().enumerate() {
+                if side[k].is_none() {
+                    let s = if q % 2 == 0 { first } else { -first };
+                    side[k] = Some(s);
+                    out[k] = scale(n, 0.25 * s);
+                }
+            }
+        }
+        out
     }
 
     /// Whether `i`-`j`-`k` are consecutive in a ring of the SSSR.
@@ -1625,6 +1720,43 @@ mod tests {
                 "{s}: {:?}",
                 stereo_violations(&m, &x)
             );
+        }
+    }
+
+    /// Saturated six-membered rings are chairs whatever the seed: every torsion of the ring
+    /// beyond 40 degrees, the signs alternating (a boat has two torsions near 0, a twist-boat
+    /// no alternation). Up to 2.4.0 cyclohexane came out as a twist-boat from seeds 0 and 1.
+    #[test]
+    fn saturated_six_membered_rings_are_chairs() {
+        for s in [
+            "C1CCCCC1",
+            "C1CCOCC1",
+            "O1CCOCC1",
+            "C1CCNCC1",
+            "C1CCC2CCCCC2C1",
+            "C[C@H]1CC[C@@H](C)CC1",
+            "OC1CCC(CC1)C(=O)O",
+        ] {
+            let m = parse(s).unwrap();
+            for seed in 0..6 {
+                let (h, x) = embed(&m, seed).unwrap_or_else(|e| panic!("{s}: {e}"));
+                for r in RingInfo::new(&h).rings.iter().filter(|r| r.len() == 6) {
+                    let t: Vec<f64> = (0..6)
+                        .map(|q| {
+                            dihedral(
+                                x[r[q]],
+                                x[r[(q + 1) % 6]],
+                                x[r[(q + 2) % 6]],
+                                x[r[(q + 3) % 6]],
+                            )
+                            .to_degrees()
+                        })
+                        .collect();
+                    let chair = t.iter().all(|v| v.abs() > 40.0)
+                        && (0..6).all(|q| t[q] * t[(q + 1) % 6] < 0.0);
+                    assert!(chair, "{s}, seed {seed}: torsions of the ring {t:?}");
+                }
+            }
         }
     }
 

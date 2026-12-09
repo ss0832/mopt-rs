@@ -81,6 +81,7 @@ pub const MOPT_KEYS: &[&str] = &[
     "crossing_parallel_gradient",
     "crossing_parallel_steps",
     "crossing_seam_check",
+    "crossing_free_energy",
     "crossing_descend",
     "crossing_direct",
     "crossing_pushes",
@@ -966,6 +967,11 @@ pub(super) fn mapper_settings(
     if let Some(on) = v.flag("crossing_seam_check")? {
         crossing_models.seam_check = on;
     }
+    // The free energies of the crossing points from their vibrations within the seam: on
+    // unless switched off (2.4.1).
+    if let Some(on) = v.flag("crossing_free_energy")? {
+        crossing_models.free_energy = on;
+    }
     // The meta-IRC from every crossing point and the minimization of its end: on unless
     // switched off.
     if let Some(on) = v.flag("crossing_descend")? {
@@ -998,6 +1004,7 @@ pub(super) fn mapper_settings(
         "crossing_parallel_gradient",
         "crossing_parallel_steps",
         "crossing_seam_check",
+        "crossing_free_energy",
         "crossing_descend",
         "crossing_direct",
         "crossing_pushes",

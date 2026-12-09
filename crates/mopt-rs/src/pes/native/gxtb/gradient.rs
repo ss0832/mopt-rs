@@ -517,7 +517,7 @@ pub fn weights(
 ///
 /// Tests: against gxtb-rs (`tests/golden/gxtb_{R,U,RO,G}.json`, 1e-9) and the official
 /// program (`gxtb_official.json`, its `gradient_tight` 1e-9); against 5-point differences of the energy (h = 2e-3
-/// Bohr, tight SCF, 1e-9) for water, O2 (U, RO, G), ions, [CuCl4]2- (d), CeF4 (f) and scalene
+/// Bohr, tight SCF, 1e-9) for water, O2 (U, RO, G), ions, \[CuCl4\]2- (d), CeF4 (f) and scalene
 /// H3 (non-collinear G), with Fermi smearing for R and U, in all three EEQ-BC models; every
 /// term group alone at a fixed density; translational and rotational invariance; 1, 4 and 16
 /// threads; size consistency of CH2 + H2.

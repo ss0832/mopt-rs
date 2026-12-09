@@ -47,6 +47,7 @@ use crate::core_infra::json::JsonValue;
 use crate::core_infra::log::Logger;
 use crate::domain::Units;
 use crate::error::{MoptError, MoptResult};
+use crate::workflow::mapper::free_energy::FreeEnergyConditions;
 use crate::workflow::mapper::network::{JobStatus, Network, Node, NodeKind};
 use crate::workflow::mapper::sqlite_store::read_sqlite;
 use crate::workflow::mapper::store::{
@@ -139,11 +140,28 @@ impl MapperReport {
         ended: bool,
     ) -> MoptResult<Vec<String>> {
         let start = Instant::now();
-        let mut view = View::new(network, self.options.clone());
+        let mut notes = self.notes.clone();
+        // Free energies hold at the temperature (and standard state) they were computed at: the
+        // page and its analyses take that temperature (the time stays free).
+        let mut options = self.options.clone();
+        if let Some(c) = options.free_conditions {
+            if network.nodes.iter().any(|n| n.free_energy.is_some())
+                && (options.temperature - c.temperature).abs() > 1e-9
+            {
+                if options.temperature_given {
+                    notes.push(format!(
+                        "-report_opt temperature={} is not used: the free energies of the run are \
+                         at {} K (temperature_K of the run), and the page takes that temperature",
+                        options.temperature, c.temperature
+                    ));
+                }
+                options.temperature = c.temperature;
+            }
+        }
+        let mut view = View::new(network, options);
         if let (Some(o), Some(b)) = (&self.objective, view.surface_box()) {
             view.surface = surface_grid(o.as_ref(), &view, b);
         }
-        let mut notes = self.notes.clone();
         if let Some(dir) = self.path.parent() {
             notes.extend(view.load_ircs(dir));
         }
@@ -305,8 +323,9 @@ pub fn rewrite(source: &Path, items: &[String]) -> MoptResult<(PathBuf, Vec<Stri
         .and_then(|doc| doc.get("report_options").and_then(JsonValue::as_string_vec))
         .unwrap_or_default();
     all.extend(items.iter().cloned());
-    let (options, option_notes) = ReportOptions::parse_lenient(&all);
+    let (mut options, option_notes) = ReportOptions::parse_lenient(&all);
     notes.extend(option_notes);
+    options.free_conditions = free_conditions_of(dir, settings.as_deref(), snapshot.as_deref());
     let title = network
         .inputs
         .first()
@@ -520,7 +539,18 @@ fn population_note(view: &View<'_>) -> String {
 
 fn minima_rows(view: &View<'_>) -> String {
     let mut rows = String::new();
-    for (i, &id) in view.minima.iter().enumerate().take(view.options.table_rows) {
+    // By population (that of the kinetics where the run has one, else the Boltzmann one), the
+    // largest first; equal ones in the order of the view (from the lowest energy).
+    let mut order: Vec<usize> = (0..view.minima.len()).collect();
+    order.sort_by(|&a, &b| {
+        let p = |k: usize| view.populations.get(k).copied().unwrap_or(0.0);
+        p(b).total_cmp(&p(a))
+    });
+    for (i, id) in order
+        .into_iter()
+        .map(|i| (i, view.minima[i]))
+        .take(view.options.table_rows)
+    {
         let Ok(n) = view.network.node(id) else {
             continue;
         };
@@ -1122,6 +1152,64 @@ fn species_links(
 
 /// The species of the run directory: a line per species with its lowest minimum.
 pub const SPECIES_FILE: &str = "species.csv";
+
+/// The file of a run directory with the conditions of the free energies of its nodes (from
+/// 2.4.1): `temperature_K`, `pressure_Pa`, `concentration_molL`.
+pub const FREE_CONDITIONS_FILE: &str = "free_energy_conditions.json";
+
+/// The text of [`FREE_CONDITIONS_FILE`] for `c`.
+pub fn free_conditions_text(c: &FreeEnergyConditions) -> String {
+    format!(
+        "{{\"temperature_K\": {}, \"pressure_Pa\": {}, \"concentration_molL\": {}}}\n",
+        c.temperature,
+        c.pressure,
+        c.concentration
+            .map_or_else(|| "null".to_string(), |x| x.to_string())
+    )
+}
+
+/// The conditions of the free energies of the run in `dir`: its [`FREE_CONDITIONS_FILE`], else
+/// (a run before 2.4.1) its settings as the run read them: `-temperature` of the command line
+/// (`settings`, the text of settings.json), else `temperature_K`, `pressure_Pa`,
+/// `concentration_molL` of `mapper_settings` of the settings file (`snapshot`), else the defaults
+/// of `run_mapper` (300 K, 101325 Pa).
+fn free_conditions_of(
+    dir: &Path,
+    settings: Option<&str>,
+    snapshot: Option<&str>,
+) -> Option<FreeEnergyConditions> {
+    let number = |v: Option<&JsonValue>| {
+        v.and_then(|v| {
+            v.as_f64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        })
+    };
+    if let Some(doc) = std::fs::read_to_string(dir.join(FREE_CONDITIONS_FILE))
+        .ok()
+        .and_then(|t| JsonValue::parse(&t).ok())
+    {
+        return Some(FreeEnergyConditions {
+            temperature: number(doc.get("temperature_K"))?,
+            pressure: number(doc.get("pressure_Pa")).unwrap_or(101_325.0),
+            concentration: number(doc.get("concentration_molL")),
+            // The page takes the temperature only; the free energies are those of the run.
+            crossings: true,
+        });
+    }
+    let snapshot = snapshot.and_then(|t| JsonValue::parse(t).ok());
+    let mapper = snapshot.as_ref().and_then(|d| d.get("mapper_settings"));
+    let given = settings
+        .and_then(|t| JsonValue::parse(t).ok())
+        .and_then(|d| number(d.get("temperature")));
+    Some(FreeEnergyConditions {
+        temperature: given
+            .or_else(|| number(mapper.and_then(|m| m.get("temperature_K"))))
+            .unwrap_or(300.0),
+        pressure: number(mapper.and_then(|m| m.get("pressure_Pa"))).unwrap_or(101_325.0),
+        concentration: number(mapper.and_then(|m| m.get("concentration_molL"))),
+        crossings: true,
+    })
+}
 
 /// The lowest transition state between every two species of the run directory.
 pub const SPECIES_TS_FILE: &str = "species_ts.csv";

@@ -261,7 +261,9 @@ fn shows_kinetic_populations(run_dir: &Path, want: &BTreeMap<usize, f64>, label:
         page.contains(&format!("<th>population ({source})</th>")),
         "{source}"
     );
-    assert!(page.contains("population (Boltzmann, T = 298.15 K)"));
+    // The network has free energies, so the page takes their temperature, `temperature_K` of
+    // the run (300 K by default; 2.4.0 took the 298.15 K of -report_opt temperature).
+    assert!(page.contains("population (Boltzmann, T = 300 K)"));
 }
 
 #[test]

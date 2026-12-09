@@ -385,7 +385,8 @@ pub fn write(
         "<table><thead><tr><th>crossing point</th><th>states</th><th>{quantity} (Hartree)</th>\
          <th>above the start</th><th>|Δg| (Hartree/Bohr)</th><th>gap (Hartree)</th>\
          <th>within the seam</th><th>minima</th>\
-         <th>above minimum 1</th><th>above minimum 2</th></tr></thead><tbody>"
+         <th>above minimum 1</th><th>above minimum 2</th>\
+         <th>free energy above minimum 1 / 2</th></tr></thead><tbody>"
     );
     let mut levels: Vec<([f64; 3], [String; 3])> = Vec::new();
     let mut loose = 0;
@@ -422,11 +423,33 @@ pub fn write(
         if e.seam.as_ref().is_some_and(SeamCheck::is_saddle) && !saddles.contains(&x.label()) {
             saddles.push(x.label());
         }
+        // The free energy of the crossing point above those of its minima (2.4.1; from its
+        // vibrations within the seam), where both are known.
+        let free_above =
+            |side: usize| {
+                kcal(ends[side].and_then(|n| {
+                    Some(Units::HARTREE_TO_KCAL_MOL * (x.free_energy? - n.free_energy?))
+                }))
+            };
+        let free = if x.free_energy.is_some() {
+            format!(
+                "{} / {}{}",
+                free_above(0),
+                free_above(1),
+                if crate::workflow::mapper::free_energy::is_estimate(x) {
+                    " (estimate)"
+                } else {
+                    ""
+                }
+            )
+        } else {
+            "—".to_string()
+        };
         let _ = write!(
             summary,
             "<tr><td>{}</td><td>{}/{}</td><td class=\"num\">{:.8}</td><td class=\"num\">{:.2}</td>\
              <td class=\"num\">{}</td><td class=\"num\">{}</td><td>{}</td><td>{} → {}</td>\
-             <td class=\"num\">{}</td><td class=\"num\">{}</td></tr>",
+             <td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr>",
             x.label(),
             pes(&states[0]),
             pes(&states[1]),
@@ -441,6 +464,7 @@ pub fn write(
             end_text(1),
             kcal(e.barriers[0].map(|b| Units::HARTREE_TO_KCAL_MOL * b)),
             kcal(e.barriers[1].map(|b| Units::HARTREE_TO_KCAL_MOL * b)),
+            escape(&free),
         );
         if let [Some(a), Some(b)] = ends {
             levels.push((
@@ -457,7 +481,10 @@ pub fn write(
         summary,
         "</tbody></table><p class=\"note\">{} above the start and above the minima in \
          kcal/mol; the {quantity} of a crossing point is the mean of its two states there{}. \
-         The minima are those the meta-IRC of each state ends at (step 3).</p>",
+         The minima are those the meta-IRC of each state ends at (step 3). The free energy of \
+         a crossing point is that of its vibrations within the seam, with the smaller \
+         multiplicity of its two states as its electronic degeneracy (an estimate for a \
+         conical intersection).</p>",
         if on_cell { "Enthalpies" } else { "Energies" },
         if on_cell {
             " (the atoms and the cell optimized together, at the pressure of the run)"
@@ -1203,12 +1230,28 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("2.000e-6"), "the gap: {text}");
+        // The column of the free energies, empty without them.
+        assert!(text.contains("free energy above minimum 1 / 2"), "{text}");
         let csv = super::super::automecp::summary_csv(&network());
         let line = csv.lines().nth(1).unwrap();
         assert!(
-            line.ends_with(",2.000000e-6,1,\"saddle point on the seam (1 imaginary mode(s))\""),
+            line.ends_with(
+                ",2.000000e-6,1,\"saddle point on the seam (1 imaginary mode(s))\",,,,electronic"
+            ),
             "{line}"
         );
+        // With free energies (2.4.1): that of the crossing point, how far it lies above that
+        // of the minimum of its second side (the first is not known), and the basis.
+        let mut net = network();
+        net.nodes[1].free_energy = Some(0.012);
+        net.nodes[2].free_energy = Some(0.005);
+        let csv = super::super::automecp::summary_csv(&net);
+        let line = csv.lines().nth(1).unwrap();
+        assert!(line.ends_with(",0.0120000000,,4.393,free"), "{line}");
+        net.nodes[1].frequencies_estimate = true;
+        let csv = super::super::automecp::summary_csv(&net);
+        let line = csv.lines().nth(1).unwrap();
+        assert!(line.ends_with(",4.393,free_estimate"), "{line}");
     }
 
     #[test]

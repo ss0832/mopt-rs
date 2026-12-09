@@ -7,7 +7,7 @@
 //! distance of two centroids, a coordination number, and the signed height of a centre over
 //! the plane of three neighbours. The functions of one pair distance ([`weight`], [`count`])
 //! are shared by the automatic derivatives ([`super::engine::AdBias`]) and the analytic path
-//! ([`super::pair_kernel`]).
+//! (`super::pair_kernel`).
 //!
 //! The parameters of an atom pair are the covalent radii of AFIR (Pyykko and Atsumi, Chem.
 //! Eur. J. 2009, 15, 186) and, for a force per pair of elements, the van der Waals distance

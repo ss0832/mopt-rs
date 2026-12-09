@@ -326,14 +326,30 @@ pub fn kinetic_network(net: &Network, level: Level) -> KineticNetwork {
         }
         let mut b = Bottleneck::saddle(e.id, &x.label(), ends, x.energy);
         b.kind = BottleneckKind::Crossing;
+        // The vibrations within the seam (its check to second order, crossing_free_energy)
+        // and the free energy of the node from them.
         b.free_energy = x.free_energy;
         b.frequencies = x.frequencies.clone();
         b.system = x.system.structure().cloned();
-        b.multiplicity = match x.kind {
-            NodeKind::Crossing { states, .. } => states[0].multiplicity,
+        // The spin channels in which the two states are coupled, as the free energy of the
+        // node counts them (2.4.1; before, the multiplicity of the first state).
+        b.multiplicity = match &x.kind {
+            NodeKind::Crossing { states, .. } => {
+                crate::workflow::mapper::free_energy::crossing_degeneracy(states)
+            }
             _ => x.state.multiplicity,
         };
         b.gradient_difference = e.gradient_difference;
+        if x.frequencies.is_some() && x.frequencies_estimate {
+            let note = format!(
+                "{}: its free energy is an estimate (the vibrations within the seam of a \
+                 conical intersection, the curvature of the coupling within the seam left out)",
+                x.label()
+            );
+            if !out.notes.contains(&note) {
+                out.notes.push(note);
+            }
+        }
         out.bottlenecks.push(b);
     }
     for e in net.dissociation_edges.iter().filter(|e| e.level == level) {

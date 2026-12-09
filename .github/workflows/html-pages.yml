@@ -1,0 +1,38 @@
+# The HTML pages of mopt-rs in a headless browser: the reports of run_mapper and run_autots, the
+# editor of moledit and the page of run_bde, written from the quick-start examples, every control
+# worked in turn (crates/mopt-rs/tests/html_pages.rs with tools/html/check_pages.py). The
+# runners of GitHub have Google Chrome.
+name: html-pages
+
+on:
+  push:
+    paths:
+      - "crates/**"
+      - "examples/quickstart/**"
+      - "tools/html/**"
+      - ".github/workflows/html-pages.yml"
+  pull_request:
+    paths:
+      - "crates/**"
+      - "examples/quickstart/**"
+      - "tools/html/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Write and check the pages
+        env:
+          MOPT_BROWSER: google-chrome
+          MOPT_REQUIRE_BROWSER: "1"
+        run: cargo test --release -p mopt-rs --test html_pages -- --nocapture

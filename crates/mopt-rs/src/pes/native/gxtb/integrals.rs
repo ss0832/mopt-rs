@@ -1423,7 +1423,7 @@ pub struct VariableShell<T> {
 
 /// The block of the operators `operators` (raw moments about the bra's centre) between the
 /// shells `a` and `b` with `d = R_b - R_a`, flat `[op][m_a][m_b]`, generic over the scalar (the
-/// recurrences of [`shell_pair`] without derivatives; the third derivatives push jets of order
+/// recurrences of `shell_pair` without derivatives; the third derivatives push jets of order
 /// three through).
 pub fn block_of<T: GxtbScalar>(
     a: &VariableShell<T>,

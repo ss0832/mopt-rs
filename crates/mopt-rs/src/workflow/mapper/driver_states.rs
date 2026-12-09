@@ -147,6 +147,19 @@ impl MapperDriver {
                     id
                 }
             };
+            // Its vibrations within the seam, where the node has none yet: the free energy of
+            // the crossing point (filled at the end of the job).
+            if let Some(v) = &c.vibrations {
+                let node = self
+                    .network
+                    .nodes
+                    .get_mut(crossing)
+                    .ok_or_else(|| MoptError::config(format!("no node {crossing}")))?;
+                if node.frequencies.is_none() {
+                    node.frequencies = Some(v.wavenumbers.clone());
+                    node.frequencies_estimate = v.estimate;
+                }
+            }
             let mut ends = [None, None];
             for (side, end) in c.ends.iter().enumerate() {
                 if let Some(end) = end {

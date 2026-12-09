@@ -156,6 +156,108 @@ fn opt_path(p: &ParsedArgs, key: &str) -> Option<PathBuf> {
     (!v.is_empty()).then(|| PathBuf::from(v))
 }
 
+/// The structure of standard input (`moledit -`, the end of a pipe such as
+/// `optmain mol.xyz -print_xyz | moledit -`), saved in `dir` by [`save_piped`]; that file then
+/// stands for the input.
+pub fn stdin_input(dir: &Path) -> MoptResult<PathBuf> {
+    use std::io::{IsTerminal as _, Read as _};
+    let stdin = std::io::stdin();
+    // Without a pipe the read would wait for the keyboard.
+    if stdin.is_terminal() {
+        return Err(MoptError::parse(
+            "moledit -: standard input is the terminal, not a pipe; give a file, or pipe a \
+             structure into it (optmain mol.xyz -print_xyz | moledit -)",
+        ));
+    }
+    let mut bytes = Vec::new();
+    stdin.lock().read_to_end(&mut bytes)?;
+    save_piped(&piped_text(&bytes), dir)
+}
+
+/// The text of the bytes of a pipe: UTF-8 without a byte order mark, UTF-16 with one (Windows
+/// PowerShell writes files so, and `Get-Content` or a redirection can hand them on), line ends
+/// CR LF made LF; bytes that are not UTF-8 replaced.
+pub fn piped_text(bytes: &[u8]) -> String {
+    let utf16 = |rest: &[u8], le: bool| {
+        let units: Vec<u16> = rest
+            .chunks_exact(2)
+            .map(|c| {
+                if le {
+                    u16::from_le_bytes([c[0], c[1]])
+                } else {
+                    u16::from_be_bytes([c[0], c[1]])
+                }
+            })
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    let text = match bytes {
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, true),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, false),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    };
+    text.replace("\r\n", "\n")
+}
+
+/// The text of a pipe saved as `moledit_stdin.xyz` in `dir` (`moledit_stdin.molden` for a
+/// Molden file, as `freqmain -print_molden` gives): the page is then
+/// `moledit_stdin_editor.html`, an edit `moledit_stdin_<operation>.xyz`. Several frames (the
+/// path of `ircmain` or the chain of `nebmain`) stay frames. Refused with the reason when the
+/// text is empty or neither: the log of a command run without `-print_xyz`, for example.
+pub fn save_piped(text: &str, dir: &Path) -> MoptResult<PathBuf> {
+    if text.trim().is_empty() {
+        return Err(MoptError::parse(
+            "moledit -: standard input is empty (pipe a structure into it, as in optmain \
+             mol.xyz -print_xyz | moledit -)",
+        ));
+    }
+    let molden = text.to_ascii_lowercase().contains("[molden format]");
+    let mut saved = text.to_string();
+    if !molden {
+        let first = text
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .trim();
+        // An xyz file (`cat mol.xyz | moledit -` or a -print_xyz) starts with the number of
+        // atoms. Lines of atoms alone (`El x y z`), which the page reads from a file as well,
+        // get the count and an empty comment in front, so that every action reads them.
+        let atoms: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        if first.parse::<usize>().is_err() {
+            if !atoms.iter().all(|l| is_atom_line(l)) {
+                return Err(MoptError::parse(format!(
+                    "moledit -: standard input is neither an xyz file nor a Molden file (it \
+                     starts with '{}'); optmain, ircmain and nebmain write their structures \
+                     there with -print_xyz, freqmain its modes with -print_molden, and their \
+                     log then goes to standard error",
+                    first.chars().take(60).collect::<String>()
+                )));
+            }
+            saved = format!("{}\n\n{}\n", atoms.len(), atoms.join("\n"));
+        }
+    }
+    let path = dir.join(if molden {
+        "moledit_stdin.molden"
+    } else {
+        "moledit_stdin.xyz"
+    });
+    std::fs::write(&path, saved)?;
+    Ok(path)
+}
+
+/// Whether `line` is a line of an atom of an xyz file: a symbol, then three numbers.
+fn is_atom_line(line: &str) -> bool {
+    let f: Vec<&str> = line.split_whitespace().collect();
+    f.len() >= 4
+        && f[0].chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && f[1..4].iter().all(|x| x.parse::<f64>().is_ok())
+}
+
 impl MoleditConfig {
     /// From the parsed command line.
     pub fn from_args(p: &ParsedArgs) -> MoptResult<Self> {
@@ -270,6 +372,31 @@ impl MoleditConfig {
     fn spin_charge(&self) -> SpinCharge {
         SpinCharge::new(self.charge, self.multiplicity)
     }
+}
+
+/// The multiplicity of the input of an edit: `--multiplicity`, else the line `charge
+/// multiplicity` of the file (`None`: from the parity of the electrons).
+fn given_multiplicity(config: &MoleditConfig, input: &Path) -> Option<i64> {
+    if config.multiplicity > 0 {
+        return Some(i64::from(config.multiplicity));
+    }
+    crate::io::xyz::state_of_xyz_file(input)
+        .ok()
+        .flatten()
+        .map(|(_, m)| m)
+}
+
+/// The total charge of the input of an edit: `--charge`, else that of the line `charge
+/// multiplicity` of the file, else 0.
+fn given_charge(config: &MoleditConfig, input: &Path) -> i32 {
+    if config.charge != 0 {
+        return config.charge;
+    }
+    crate::io::xyz::state_of_xyz_file(input)
+        .ok()
+        .flatten()
+        .and_then(|(c, _)| i32::try_from(c).ok())
+        .unwrap_or(0)
 }
 
 fn is_wavefunction_file(path: &Path) -> bool {
@@ -702,16 +829,22 @@ pub fn run_with(
             let (atoms, graph) = read_atoms(input, sc, config.seed)?;
             let s = match graph {
                 Some(s) => s,
-                None => ops::structure(&atoms, config.charge)?,
+                None => ops::structure(&atoms, given_charge(config, input))?,
             };
             let r = ops::run_edit(&s, &config.edit)?;
+            let z: Vec<u8> = r.structure.molecule.atoms.iter().map(|a| a.z).collect();
             let edited = ops::atoms_of(
                 &r.structure,
-                format!(
-                    "{} (moledit edit {op}{})",
-                    atoms.comment.trim(),
-                    r.energy
-                        .map_or(String::new(), |e| format!(", UFF {e:.4} kcal/mol"))
+                ops::state_comment(
+                    &z,
+                    i64::from(r.structure.molecule.total_charge()),
+                    given_multiplicity(config, input),
+                    format!(
+                        "{} (moledit edit {op}{})",
+                        atoms.comment.trim(),
+                        r.energy
+                            .map_or(String::new(), |e| format!(", UFF {e:.4} kcal/mol"))
+                    ),
                 ),
             );
             let out = config
@@ -737,16 +870,21 @@ pub fn run_with(
             let (atoms, graph) = read_atoms(input, sc, config.seed)?;
             let s = match graph {
                 Some(s) => s,
-                None => ops::structure(&atoms, config.charge)?,
+                None => ops::structure(&atoms, given_charge(config, input))?,
             };
             let r = ops::relax(&s, &config.edit.frozen, config.max_iterations)?;
             let relaxed = Atoms {
                 z: atoms.z.clone(),
                 coords: r.coords.clone(),
-                comment: format!(
-                    "{} (moledit relax, UFF {:.4} kcal/mol)",
-                    atoms.comment.trim(),
-                    r.energy
+                comment: ops::state_comment(
+                    &atoms.z,
+                    i64::from(s.molecule.total_charge()),
+                    given_multiplicity(config, input),
+                    format!(
+                        "{} (moledit relax, UFF {:.4} kcal/mol)",
+                        atoms.comment.trim(),
+                        r.energy
+                    ),
                 ),
             };
             let out = config

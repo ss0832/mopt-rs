@@ -128,11 +128,12 @@ pub mod spec;
 pub mod variable_cell;
 pub mod variables;
 
-use std::path::Path;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 
 use crate::core_infra::arg_parser as core_infra_args;
 use crate::core_infra::log::{Level, Logger};
-use crate::error::MoptError;
+use crate::error::{MoptError, MoptResult};
 use crate::pes::counting::EvaluationCounts;
 use crate::pes::registry::CalculatorRegistry;
 use option::{help, parser};
@@ -227,6 +228,11 @@ pub fn run_command_with_parts(
     if let Ok(here) = std::env::current_dir() {
         crate::core_infra::interrupt::watch_launch_directory(&here);
     }
+    // `-print_xyz` (optmain, ircmain, nebmain) and `-print_molden` (freqmain): the result goes
+    // to standard output for a pipe (`optmain mol.xyz -print_xyz | moledit -`), so the log of
+    // this command goes to standard error (until the end of the command).
+    let to_pipe = parsed.get_bool("print_xyz", false) || parsed.get_bool("print_molden", false);
+    crate::core_infra::log::console_to_stderr(to_pipe);
     let result = match name {
         "optmain" => optmain::OptmainConfig::from_args(&parsed)
             .and_then(|mut c| {
@@ -237,16 +243,55 @@ pub fn run_command_with_parts(
                 let level = if c.debug { Level::Debug } else { Level::Info };
                 optmain::run_with(&c, Path::new("."), Some(level), registry)
             })
-            .map(|runs| runs.iter().any(|r| r.interrupted)),
-        "freqmain" => freqmain::FreqmainConfig::from_args(&parsed)
-            .and_then(|mut c| {
-                if restart.is_some() && c.inputs.len() != 1 {
-                    return Err(MoptError::parse("--restart continues one run (one input)"));
+            .and_then(|runs| {
+                if to_pipe {
+                    // The optimized structures; plain variables are no structure.
+                    let files: Vec<PathBuf> = runs
+                        .iter()
+                        .filter(|r| !r.interrupted && r.summary.is_some())
+                        .map(|r| r.optimized.clone())
+                        .collect();
+                    if files.len() < runs.len() {
+                        console.warn(
+                            "-print_xyz: an interrupted run or one of plain variables has no \
+                             structure to print",
+                        );
+                    }
+                    print_files(&files)?;
                 }
-                c.restart_dir = restart.clone();
-                freqmain::run_with(&c, Path::new("."), Some(Level::Info), registry)
-            })
-            .map(|_| false),
+                Ok(runs.iter().any(|r| r.interrupted))
+            }),
+        "freqmain" => freqmain::FreqmainConfig::from_args(&parsed).and_then(|mut c| {
+            if restart.is_some() && c.inputs.len() != 1 {
+                return Err(MoptError::parse("--restart continues one run (one input)"));
+            }
+            if to_pipe && c.inputs.len() != 1 {
+                return Err(MoptError::parse(
+                    "-print_molden writes one Molden file: give one input",
+                ));
+            }
+            c.restart_dir = restart.clone();
+            let runs = freqmain::run_with(&c, Path::new("."), Some(Level::Info), registry)?;
+            if to_pipe {
+                // `<stem>.molden` of the run: the structure, its modes (and orbitals).
+                let stem = c.inputs[0]
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let molden = runs
+                    .first()
+                    .map(|r| r.directory.join(format!("{stem}.molden")))
+                    .filter(|p| p.is_file())
+                    .ok_or_else(|| {
+                        MoptError::config(
+                            "-print_molden: the run wrote no Molden file (a periodic cell \
+                                 or -path have their modes in normal_modes.txt)",
+                        )
+                    })?;
+                print_files(&[molden])?;
+            }
+            Ok(false)
+        }),
         "etmain" => etmain::EtmainConfig::from_args(&parsed)
             .and_then(|mut c| {
                 if restart.is_some() && c.base.inputs.len() != 1 {
@@ -264,7 +309,23 @@ pub fn run_command_with_parts(
                 c.restart_dir = restart.clone();
                 ircmain::run_with(&c, Path::new("."), Some(Level::Info), registry)
             })
-            .map(|runs| runs.iter().any(|r| r.irc.interrupted)),
+            .and_then(|runs| {
+                if to_pipe {
+                    // The whole path through the transition state, else the end points.
+                    let mut files = Vec::new();
+                    for r in runs.iter().filter(|r| !r.irc.interrupted) {
+                        match &r.irc.combined_path {
+                            Some(p) => files.push(p.clone()),
+                            None => files.extend(r.irc.endpoints.iter().cloned()),
+                        }
+                    }
+                    if files.is_empty() {
+                        console.warn("-print_xyz: the IRC wrote no path to print");
+                    }
+                    print_files(&files)?;
+                }
+                Ok(runs.iter().any(|r| r.irc.interrupted))
+            }),
         "nebmain" => nebmain::NebmainConfig::from_args(&parsed)
             .and_then(|mut c| {
                 c.restart_dir = restart.clone();
@@ -275,7 +336,18 @@ pub fn run_command_with_parts(
                 };
                 nebmain::run_with(&c, Path::new("."), Some(level), registry)
             })
-            .map(|run| run.interrupted),
+            .and_then(|run| {
+                if to_pipe {
+                    // Every image of the last chain.
+                    match &run.candidates {
+                        Some(c) if !run.interrupted => {
+                            print_files(std::slice::from_ref(&c.path))?;
+                        }
+                        _ => console.warn("-print_xyz: the run wrote no chain to print"),
+                    }
+                }
+                Ok(run.interrupted)
+            }),
         "confsearch" => confsearch::ConfsearchConfig::from_args(&parsed)
             .and_then(|mut c| {
                 c.restart_dir = restart.clone();
@@ -343,7 +415,14 @@ pub fn run_command_with_parts(
                 run.mapper.interrupted
             }),
         "moledit" => moledit::MoleditConfig::from_args(&parsed)
-            .and_then(|c| moledit::run_with(&c, registry))
+            .and_then(|mut c| {
+                // `moledit -`: the structure of standard input (only where `-` is given: the
+                // server of MCP speaks over standard input).
+                if c.input.as_deref() == Some(Path::new("-")) {
+                    c.input = Some(moledit::stdin_input(Path::new("."))?);
+                }
+                moledit::run_with(&c, registry)
+            })
             .map(|outcome| {
                 console.info(&outcome.message);
                 false
@@ -405,7 +484,7 @@ pub fn run_command_with_parts(
     if evaluations != EvaluationCounts::default() {
         console.info(&evaluations.line("in total"));
     }
-    match result {
+    let code = match result {
         Ok(false) => {
             console.info("All calculations were completed.");
             EXIT_OK
@@ -424,7 +503,45 @@ pub fn run_command_with_parts(
             console.error(&format!("{name}: {e}"));
             exit_code(&e)
         }
+    };
+    console.flush();
+    // The next command of the process (Python, MCP) writes its log as usual.
+    crate::core_infra::log::console_to_stderr(false);
+    code
+}
+
+/// Write the files `paths` to standard output one after the other: the result of
+/// `-print_xyz` or `-print_molden`, while the log of the command is on standard error. A
+/// reader that closed the pipe early (`| head -n 1`) ends the writing quietly: the files of
+/// the run are written all the same.
+fn print_files(paths: &[PathBuf]) -> MoptResult<()> {
+    use std::io::Write as _;
+    let write = || -> std::io::Result<()> {
+        let mut out = std::io::stdout().lock();
+        for p in paths {
+            let text = std::fs::read_to_string(p)?;
+            out.write_all(text.as_bytes())?;
+            if !text.ends_with('\n') {
+                out.write_all(b"\n")?;
+            }
+        }
+        out.flush()
+    };
+    match write() {
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        other => Ok(other?),
     }
+}
+
+/// The usage and the version on standard output; a closed pipe (`mopt | head -n 1`) ends the
+/// writing quietly, where `println!` stops with a panic.
+fn say(text: &str) {
+    use std::io::Write as _;
+    let mut out = std::io::stdout().lock();
+    let _ = out
+        .write_all(text.as_bytes())
+        .and_then(|()| out.write_all(b"\n"))
+        .and_then(|()| out.flush());
 }
 
 enum Parsed {
@@ -483,21 +600,25 @@ pub fn main_from_argv_with(argv: &[String], registry: &CalculatorRegistry) -> i3
     }
     match argv.get(1).map(String::as_str) {
         Some("--version" | "-V") => {
-            println!("mopt-rs {}", crate::VERSION);
+            say(&format!("mopt-rs {}", crate::VERSION));
             EXIT_OK
         }
         Some(cmd) if !cmd.starts_with('-') => run_command_with(cmd, &argv[2..], registry),
         _ => {
-            println!(
+            let mut text = format!(
                 "usage: {program} <command> [options]\n\nmopt-rs {} (optimization, reaction paths, \
-                 reaction networks)\n\ncommands:",
+                 reaction networks)\n\ncommands:\n",
                 crate::VERSION
             );
             for (n, done, what, _) in COMMANDS {
                 let state = if *done { "" } else { "  (not implemented yet)" };
-                println!("  {n}: {what}{state}");
+                let _ = writeln!(text, "  {n}: {what}{state}");
             }
-            println!("\n`{program} <command> -h` lists the options of a command.");
+            let _ = write!(
+                text,
+                "\n`{program} <command> -h` lists the options of a command."
+            );
+            say(&text);
             if argv.len() > 1 {
                 EXIT_OK
             } else {

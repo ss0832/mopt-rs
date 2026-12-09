@@ -352,10 +352,20 @@ fn every_crossing_point_is_checked_within_the_seam_unless_switched_off() {
         let summary = std::fs::read_to_string(&run.summary).unwrap();
         let line = summary.lines().nth(1).unwrap();
         assert!(
-            line.ends_with(if name == "seam_on" {
-                ",0,\"minimum on the seam\""
+            line.contains(if name == "seam_on" {
+                ",0,\"minimum on the seam\","
             } else {
-                "crossing_seam_check=off)\""
+                "crossing_seam_check=off)\","
+            }),
+            "{line}"
+        );
+        // The free energy from the vibrations within the seam (2.4.1), which only the check
+        // gives: switched off, the crossing point is counted by its electronic energy.
+        assert!(
+            line.ends_with(if name == "seam_on" {
+                ",free"
+            } else {
+                "\",,,,electronic"
             }),
             "{line}"
         );

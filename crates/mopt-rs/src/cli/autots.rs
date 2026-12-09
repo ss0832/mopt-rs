@@ -960,6 +960,17 @@ pub fn step_optmain_config(step: &StepSettings, input: &Path) -> MoptResult<Optm
     OptmainConfig::from_args(&step_args(step, &[input], &[], &[], OPTMAIN)?)
 }
 
+/// Whether an error of the IRC of one transition state (step 4) ends only that IRC: it failed
+/// numerically (it could not follow the path, a decomposition of linear algebra failed, or the
+/// calculator failed along it). Other errors (a refused combination, a file, a stop by the
+/// user) stop the run. Before 2.4.1 a failed decomposition stopped the run.
+fn ends_only_this_irc(e: &MoptError) -> bool {
+    matches!(
+        e,
+        MoptError::Convergence(_) | MoptError::Calculator(_) | MoptError::Linalg(_)
+    )
+}
+
 fn one(runs: Vec<OptmainResult>, what: &str) -> MoptResult<OptmainResult> {
     let run = runs
         .into_iter()
@@ -2733,7 +2744,7 @@ pub fn run_with(
                             result.transition_states[k].ends = ends;
                             result.transition_states[k].end_checks = checks;
                         }
-                        Err(e @ (MoptError::Convergence(_) | MoptError::Calculator(_))) => {
+                        Err(e) if ends_only_this_irc(&e) => {
                             let warning = format!(
                                 "AutoTS step 4: the IRC of {} failed: {e}; it has no ends.",
                                 ts.file.display()
@@ -2766,13 +2777,13 @@ pub fn run_with(
                     super::autots_settings::optimization(&irc),
                 );
                 write_effective_settings(&result)?;
-                // An IRC that fails numerically (it cannot follow the path, or the calculator
-                // fails along it) ends the IRC of this transition state, not the run: it is
-                // reported for it, and the other transition states go on. Other errors (a
-                // refused combination, a file) stop the run.
+                // An IRC that fails numerically ([`ends_only_this_irc`]) ends the IRC of this
+                // transition state, not the run: it is reported for it, and the other
+                // transition states go on. Other errors (a refused combination, a file) stop
+                // the run.
                 let run = match optmain::run_with(&irc, &work, console, registry) {
                     Ok(runs) => one(runs, "step 4 (IRC)")?,
-                    Err(e @ (MoptError::Convergence(_) | MoptError::Calculator(_))) => {
+                    Err(e) if ends_only_this_irc(&e) => {
                         let warning = format!(
                             "AutoTS step 4: the IRC of transition state {} ({}) failed: {e}; it \
                              has no ends.",
@@ -2848,4 +2859,26 @@ pub fn run_with(
         work.join("autots_summary.csv").display()
     ));
     Ok(result)
+}
+
+#[cfg(test)]
+mod irc_failure_tests {
+    use super::*;
+
+    #[test]
+    fn a_numerical_failure_ends_only_the_irc_of_its_transition_state() {
+        for e in [
+            MoptError::conv("the next point of the path is not finite"),
+            MoptError::calc("the SCF did not converge"),
+            MoptError::linalg("eigendecomposition failed: NoConvergence"),
+        ] {
+            assert!(ends_only_this_irc(&e), "{e}");
+        }
+        for e in [
+            MoptError::config("a refused combination"),
+            MoptError::interrupted("stopped by its user"),
+        ] {
+            assert!(!ends_only_this_irc(&e), "{e}");
+        }
+    }
 }

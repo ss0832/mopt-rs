@@ -10,7 +10,7 @@
 //! [`GRADIENT_ACCURACY`]) and, on request, the analytic Hessian ([`super::hessian::hessian`], its
 //! memory checked first, the SCF accuracy tightened to at least [`HESSIAN_ACCURACY`]; its
 //! coupled-perturbed equations start from those of the last Hessian where that is near,
-//! [`RESPONSE_REACH`], not with `guess=eeqbc`). G writes
+//! `RESPONSE_REACH`, not with `guess=eeqbc`). G writes
 //! the atomic magnetization vectors of every converged SCF to the notes
 //! ([`Calculator::take_notes`]), which reach the run log and the console. The third derivatives
 //! along displacement patterns ([`Calculator::cubic_contractions`], [`super::cubic`]) solve their
@@ -802,7 +802,7 @@ impl Gxtb {
 /// evaluation with a gradient. The gradient formula assumes stationarity; its error is first
 /// order in the SCF residual, the energy's second order. Measured against accuracy 1e-6
 /// (test `the_gradient_error_follows_the_scf_accuracy` in [`super::gradient`], from the
-/// EEQ-BC start): the largest gradient error over water, O2 (U, G), [CuCl4]2- and caffeine is
+/// EEQ-BC start): the largest gradient error over water, O2 (U, G), \[CuCl4\]2- and caffeine is
 /// 4.4e-5 Eh/Bohr at accuracy 1 (the program's default; caffeine), 1.8e-5 at 0.1, 1.9e-6 at
 /// 0.01 and 1.6e-7 at 0.001 (caffeine: 10, 11, 13 and 15 SCF iterations from the EEQ-BC
 /// start). 1e-3 keeps the error two orders below the tightest optimization criteria (`TIGHT`:

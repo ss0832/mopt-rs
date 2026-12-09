@@ -557,9 +557,9 @@ fn gfn1_from(q: &CalculatorRequest<'_>) -> MoptResult<Gfn1Xtb> {
 }
 
 /// GFN2-xTB for a run: the settings of the SCC as for GFN1-xTB (`scc_guess`, `diis_patience`,
-/// `diis_depth`, `diis_damping`, `diis_rate`, `diis_window`, `charge_limit`, `scc_broyden`)
-/// and `hessian_step=BOHR` of its Hessian by central differences (`hessian=numerical`, the
-/// only kind it has).
+/// `diis_depth`, `diis_damping`, `diis_rate`, `diis_window`, `charge_limit`, `scc_broyden`),
+/// `hessian=analytic` (the default) or `numerical`, and `hessian_step=BOHR` of the central
+/// differences of the numerical one.
 fn gfn2_from(q: &CalculatorRequest<'_>) -> MoptResult<Gfn2Xtb> {
     use crate::pes::native::gfn2::{SccBroyden, SccGuess};
     let mut calc = Gfn2Xtb::default();

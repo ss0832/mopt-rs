@@ -246,6 +246,10 @@ pub struct CrossingModels {
     /// The check to second order within the seam of every accepted crossing point
     /// (`crossing_seam_check`, on by default).
     pub seam_check: bool,
+    /// The free energy of every crossing point from its vibrations within the seam, which
+    /// the check analyses (`crossing_free_energy`, on by default from 2.4.1; nothing without
+    /// the check).
+    pub free_energy: bool,
     /// The meta-IRC on each of the two states from every crossing point and the minimization
     /// of its end (`crossing_descend`, on by default; `run_automecp` without step3_settings
     /// turns it off).
@@ -320,6 +324,7 @@ impl Default for CrossingModels {
             own_method: false,
             own_exact_hessians: false,
             seam_check: true,
+            free_energy: true,
             descend: true,
         }
     }

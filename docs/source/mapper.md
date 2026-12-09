@@ -750,7 +750,9 @@ branching plane included). `ts_states=1` searches transition states on PES1 only
 have their crossing tasks alone). Within a minimum the crossing tasks and the tasks of the
 method alternate; which minimum comes next is decided by the priority of the run
 (`priority=kinetics` counts the crossing edges). With `kinetics=on` the
-crossing edges are bottlenecks of the kinetics (a hopping probability of 1 by default). The
+crossing edges are bottlenecks of the kinetics (a hopping probability of 1 by default), at the
+free energy of the crossing point from its vibrations within the seam (2.4.1; "The free
+energy of a crossing point" below). The
 engine must give the states: the spin states of any engine with open shells, the roots of an
 engine with excited states (`gfn1xtb` with its TDA excited states, PySCF and others through
 Python). The report names the surface of every node (`EQ3 · PES2`, `MECP0 · PES1/PES2`), draws
@@ -824,7 +826,10 @@ takes as well. The run directory (`automecp_output`, `--output_dir`) has `settin
 `mapper_config.json` (the settings of the mapper run), `automecp_summary.csv` (one line per
 crossing edge, a crossing point with the minima of its two sides: its states, its energy, the
 minima, how far it lies above each, the norm of the gradient difference, the file of its
-paths, the gap, and the check within the seam), `automecp_report.html`, and
+paths, the gap, the check within the seam, and from 2.4.1 its free energy
+`free_energy_hartree`, how far that lies above the free energy of each minimum
+`free_above_end_1_kcal_mol` and `free_above_end_2_kcal_mol`, and `energy_basis`, as in
+`nodes.csv`; see "The free energy of a crossing point" below), `automecp_report.html`, and
 `mapper/`, the run of the mapper with `reaction_network.json`, `structures/`, `paths/`,
 `mopt.log`, and `mapper_report.html`. `run_automecp --restart automecp_output` continues an
 interrupted run.
@@ -942,6 +947,45 @@ These hold for `run_automecp` and for `run_mapper` with states alike.
   are counted with the other evaluations. `crossing_seam_check=off` (`-map_opt` of either
   command) switches the check off: the points are then `not checked`, as where the analysis
   cannot be done (a variable cell; an error of the analysis, which is named).
+- **The free energy of a crossing point (on by default, 2.4.1).** A minimum-energy crossing
+  point is the bottleneck of a step between its two states, and in non-adiabatic transition
+  state theory the density of states there is that of the `3N - 7` modes within the seam,
+  the direction across the seam taking the place of the imaginary mode of a transition state
+  (Lorquet, Leyh-Nihant, J. Phys. Chem. 1988, 92, 4778; Harvey, Aschi, Phys. Chem. Chem.
+  Phys. 1999, 1, 5555; Harvey, Phys. Chem. Chem. Phys. 2007, 9, 331). Every crossing point
+  that the check within the seam analysed keeps the vibrations it found there
+  (`frequencies_cm1` of the node: `3N - 7` for states of different spin or charge, `3N - 8`
+  for a conical intersection, with the rigid-body motions projected out; imaginary ones
+  negative, as for the other nodes) and gets the free energy of a transition state from them
+  at the conditions of the other nodes: its energy (the two states are equal there) with the
+  quasi-RRHO terms of those vibrations (an imaginary mode within the seam does not enter) and
+  of its rotations and translations. No Hessian is computed for it beyond those of the check.
+  Its electronic degeneracy is the number of spin channels in which the two states are
+  coupled, the smaller of their multiplicities: the spin-orbit coupling joins each component
+  of the state of the lower spin with one combination of the components of the other (a
+  singlet with one combination of the three components of a triplet), and the other
+  components cross the seam without a coupling. This is the electronic degeneracy factor of
+  rate theory (Truhlar, J. Chem. Phys. 1972, 56, 3189; Muckerman, Newton, J. Chem. Phys.
+  1972, 56, 3191): with every minimum at its own degeneracy `2S + 1`, the free-energy barrier
+  out of a triplet minimum through a singlet/triplet crossing point is `k_B T ln 3`
+  (0.65 kcal/mol at 298.15 K) higher than with the degeneracies left out, since one of the
+  three components of the triplet crosses, and the two directions of the step keep detailed
+  balance. The probability
+  of the hop is not part of the free energy: it is a factor of the flux in the kinetics (1 by
+  default, the adiabatic limit; `kinetics_corrections=landau_zener` with the coupling of one
+  channel, [kinetics.md](kinetics.md)), so that no spin factor is counted twice. A conical
+  intersection of two roots of one spin has the degeneracy of that spin. The curvature of its
+  coupling within the seam is not known and is left out of the analysis (as in `freqmain -mf
+  opt_meci`), so its vibrations and free energy are an estimate: `frequencies_estimate: true`
+  on the node in `reaction_network.json`,
+  `energy_basis` `free_estimate` in `nodes.csv` and `automecp_summary.csv`, `g_estimate` in
+  the data of the report, a note of the kinetics, and the line of `mopt.log` at the end of
+  the run that lists the crossing points with free energies. Where two roots cross without a
+  cone (two states that do not interact, one direction across the seam) the vibrations are
+  exact. A crossing point that was not checked (`crossing_seam_check=off`, a variable cell, an
+  analysis that failed) keeps no vibrations and no free energy, as before 2.4.1, and is
+  counted by its electronic energy. `crossing_free_energy=off` switches the free energies of
+  the crossing points off (the numbers of 2.4.0).
 - **Counting.** The console, the pages and the summary count crossing points as nodes. A
   crossing point reached with other minima at its ends has several crossing edges, and the
   tables (`crossing_edges.csv`, `automecp_summary.csv`) have a line per edge with the node
@@ -1334,8 +1378,9 @@ stands: by default its population after `kinetics_time` (1 s; `rcmc_reaction_tim
 `rcmc_temperature_K`, `--rcmc_temperature`), with Eyring's rates of the electronic energies
 (the search runs on the electronic energies, `queue_energy=electronic`, as up to 2.3.0) and the
 solver `propagate` (with `use_rcmc`, the published RCMC: `rcmc`). With `queue_energy=free` the
-rates are those of the free energies (rate theory `auto`: the free energy of every minimum and
-transition state from the wavenumbers it keeps, at that temperature and the standard state of
+rates are those of the free energies (rate theory `auto`: the free energy of every minimum,
+transition state and (2.4.1) crossing point from the wavenumbers it keeps, at that
+temperature and the standard state of
 `pressure_Pa` or `concentration_molL`; the electronic energy of a node without wavenumbers);
 `kinetics_rate_theory` names the theory of both. For every job the
 screen and `mopt.log` say why its minimum was chosen (`Job 7: chosen by kinetics by rcmc
@@ -1400,9 +1445,14 @@ wavenumbers are known (the check of a minimum, the Hessian at the start of an IR
 Gibbs free energy at `temperature_K` and the standard state of `pressure_Pa` (or
 `concentration_molL`), as `freqmain` computes it (rigid rotors with the symmetry number of the
 point group, Grimme's quasi-harmonic treatment below 100 cm^-1; the imaginary mode of a
-transition state does not enter); a dissociation channel gets the sum of its fragments. They
+transition state does not enter); a dissociation channel gets the sum of its fragments, and
+(2.4.1, `crossing_free_energy`, on by default) a crossing point the free energy of a
+transition state from its vibrations within the seam, with the smaller multiplicity of its two
+states as its electronic degeneracy (see "The free energy of a crossing point" in the
+section on `run_automecp`, which holds for both commands). They
 are `free_energy_hartree` of `nodes.csv` and of `reaction_network.json`, with `energy_basis`
-(`free`, or `electronic` where no wavenumbers gave one). The search runs on the electronic
+(`free`; `free_estimate` for a conical intersection, whose vibrations within the seam are an
+estimate; or `electronic` where no wavenumbers gave one). The search runs on the electronic
 energies (`queue_energy=electronic`, the default): the priorities that compare energies
 (`boltzmann`, `tabu`, ...) and the kinetic priority take those, as up to 2.3.0, and the free
 energies are for reading the results: the kinetics at the end of a run (`kinetics=on`), the
@@ -1666,7 +1716,9 @@ Everything of a run is in its run directory, under fixed names:
   with the pair of states), with its level (1: exploration, 2: refinement), its energy, its
   free energy and frequencies where they are known (a minimum from the Hessian that verified
   it, a transition state from the Hessian of the start check of its IRC, the imaginary
-  wavenumber negative), its electronic state (charge, multiplicity,
+  wavenumber negative; a crossing point its vibrations within the seam from its check, 2.4.1,
+  with `frequencies_estimate: true` where they are an estimate, a conical intersection),
+  its electronic state (charge, multiplicity,
   excited state), where it came from (the input of its lineage, the job, the node that job
   started from), and its coordinates;
 - `ts_edges`: the transition state, the two minima of its IRC, the barriers from both (raw
@@ -1945,12 +1997,18 @@ Without scripts, the page keeps the figures and tables of the lowest nodes as dr
 The section "Network analysis" of the page is computed by mopt-rs when the page is written
 (`analysis::network_kinetics`, `cli::mapper_report_analysis`) and put in the page as data and as
 tables that stand without scripts. The kinetics are those of the minima shown with the rate
-constants of Eyring from the energies of the page at the temperature of the page, every
-transition state or crossing point no lower than either of its minima and parallel links adding
-up (the model of `run_kinetics` with `eyring` and the clamp `consistent`). They take the free
-energies of the nodes where every minimum shown has one (links without one are then left out),
-and the electronic energies otherwise; the energies are those of the data of the page (rounded to
-its digits), so that the script of the page computes the same numbers.
+constants of Eyring from the energies of the page at the temperature of the page (on free
+energies that of the run, see "Populations" below), every transition state or crossing point no
+lower than either of its minima and parallel links adding up (the model of `run_kinetics` with
+`eyring` and the clamp `consistent`); the energies are those of the data of the page (rounded to
+its digits), so that the script of the page computes the same numbers. The analyses take the free
+energies where every minimum shown and every saddle point of its links has one (a crossing
+point has its free energy from the vibrations within its seam; a transition state without its
+Hessian, or a crossing point without the check within its seam, has none): with any saddle point
+without one they take the electronic energies, the page starts on them and says why, and on
+"Energies: free" the links without a free energy are left out. The energies along an IRC are
+electronic: on "Energies: free" the charts of the IRC say so, and a path is drawn from the free
+energies of its minima and saddle points.
 
 With scripts the section begins with what it found in words ("In short": the rates there and
 back, where the reaction ends, the widest pathway, the step that controls the rate, the
@@ -1991,7 +2049,11 @@ Boltzmann weights) by the exponential of the generator, and the degrees of rate 
 transition states and minima on the population of B (Campbell; `kinetics::sensitivity`), the
 largest first: the rate-determining steps by rate control beside those of the energetic span.
 Up to `drc_most` minima (300) this is the kinetics of the whole part of the network; above, of
-the minima of the paths listed.
+the minima of the paths listed. Minima that relax much faster than `t` (a pre-equilibrium,
+such as conformers) are first lumped by the elimination of RCMC, and the degrees come from the
+exponential of the superstates; a minimum of a lumped set gets its share of the degree of the
+set (2.4.1: before, a pair at 7e7 1/s showed degrees of -16999 and +16998 instead of -0.499 and
+-0.499). Without fast minima the integral of the whole network is used as before.
 
 **Between chemical species.** The same theory on the network of the species (by SMILES, see
 "Chemical species" below), with the conformers of every species at equilibrium among themselves
@@ -2129,6 +2191,21 @@ priority chose the node of the last job before that job ran, a page written duri
 run continued after the kinetics), the page warns that the populations are older than the
 network. `run_mapper --report RUN_DIR` takes them from these files, so the page written again
 is the same.
+
+The table of the minima lists them by population, the largest first (that of the kinetics where
+the run has one, else the Boltzmann one); minima of equal population follow from the lowest
+energy.
+
+**Temperature and pressure of free energies.** The free energies of the nodes are computed at
+`temperature_K` and `pressure_Pa` (or `concentration_molL`) of the run, so a page that has them
+takes that temperature for its Boltzmann populations and its analyses, whatever
+`-report_opt temperature` says (the page notes that it was not used). The run writes the
+conditions to `free_energy_conditions.json` in its directory (`run_mapper --report` reads them;
+for a run before 2.4.1, `-temperature` of its command line and `temperature_K`, `pressure_Pa`,
+`concentration_molL` of its settings file, else 300 K and 101325 Pa). On "Energies: free" the
+temperatures of the page (the kinetics of the paths, the transition path theory) are held at
+those conditions and say so; the time stays free. On "Energies: electronic" they can be
+changed.
 
 The settings of the page (`-report_opt KEY=VALUE`): `unit` (kcal, kj, ev, hartree),
 `temperature` (298.15 K), `energy_window` (none), `max_minima` (all), `figure_minima`,

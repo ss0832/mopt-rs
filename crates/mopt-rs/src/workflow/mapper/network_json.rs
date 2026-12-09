@@ -130,6 +130,12 @@ fn node_json(n: &Node) -> JsonValue {
     if n.kind == NodeKind::Dissociated {
         entries.push(("parts", parts_json(&n.parts)));
     }
+    // The vibrations within the seam of a conical intersection, and the free energy from
+    // them, are an estimate (2.4.1); only where they are, so that other files stay as they
+    // were.
+    if n.frequencies_estimate {
+        entries.push(("frequencies_estimate", JsonValue::Bool(true)));
+    }
     // Only where there are any, so that other files stay as they were.
     if let Some(bare) = n.bare_energy {
         entries.push(("bare_energy_hartree", num(bare)));
@@ -830,6 +836,9 @@ fn node_of(
         Some(JsonValue::Null) | None => None,
         Some(v) => Some(f64s(v, &what)?),
     };
+    // Not in the file of an earlier mopt-rs (no crossing point had vibrations).
+    node.frequencies_estimate =
+        matches!(m.get("frequencies_estimate"), Some(JsonValue::Bool(true)));
     node.index_wavenumbers = match m.get("index_imaginary_cm1") {
         Some(JsonValue::Null) | None => None,
         Some(v) => Some(f64s(v, &what)?),

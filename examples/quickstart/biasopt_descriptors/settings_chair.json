@@ -1,0 +1,11 @@
+{
+  "optmain": ["-os", "gxtb", "-tcc", "-fc", "1"],
+  "structures": {"chair": "chair.xyz"},
+  "bias": ["-ubias", "k*(cp_theta([1-6]) - 90*deg)^2", "k={k}"],
+  "parameters": {"k": {"value": 0.002, "lower": 0.0001, "upper": 0.05}},
+  "measures": {
+    "theta": {"structure": "chair", "expression": "cp_theta([1-6])/deg"},
+    "Q": {"structure": "chair", "expression": "cp_amplitude([1-6])/ang"}
+  },
+  "objective": "(theta - 160)^2"
+}

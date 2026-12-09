@@ -162,4 +162,83 @@ fn a_network_comes_back_as_it_was_written() {
     let other = text.replace("\"version\": 1", "\"version\": 99");
     let e = from_json(&JsonValue::parse(&other).unwrap()).unwrap_err();
     assert!(e.to_string().contains("version 99"), "{e}");
+    // No node has vibrations that are an estimate: the files of other runs stay as they were.
+    assert!(!text.contains("frequencies_estimate"));
+}
+
+#[test]
+fn the_vibrations_within_the_seam_of_a_crossing_point_come_back() {
+    let argon = Element::from_atomic_number(18).unwrap();
+    let sys = |x: f64| {
+        MolecularSystem::new(
+            vec![argon; 3],
+            &positions::<Angstrom>(&[[0.0, 0.0, 0.0], [x, 0.0, 0.0], [1.0, 3.3, 0.1]]),
+            SpinCharge::default(),
+            None,
+        )
+        .unwrap()
+    };
+    let singlet = ElectronicState::of(&sys(3.8), 0);
+    let mut net = Network::new(vec![argon; 3]);
+    // A conical intersection with its vibrations within the seam (an estimate) and its free
+    // energy (2.4.1), and a crossing point of two spin states without vibrations (its check
+    // was off; every crossing point of a network of 2.4.0).
+    for (x, kind, seam) in [
+        (
+            3.9,
+            CrossingKind::Meci,
+            Some((vec![-20.5, 140.25, 333.0], true)),
+        ),
+        (4.1, CrossingKind::Mecp, None),
+    ] {
+        let other = match kind {
+            CrossingKind::Meci => ElectronicState {
+                excited_state: 1,
+                ..singlet
+            },
+            CrossingKind::Mecp => ElectronicState {
+                multiplicity: 3,
+                ..singlet
+            },
+        };
+        let mut n = Node::new(
+            NodeKind::Crossing {
+                kind,
+                states: [singlet, other],
+            },
+            Level::Exploration,
+            sys(x).into(),
+            -0.02,
+            singlet,
+            Origin::default(),
+        );
+        if let Some((w, estimate)) = seam {
+            n.frequencies = Some(w);
+            n.frequencies_estimate = estimate;
+            n.free_energy = Some(-0.0125);
+        }
+        net.add_node(n).unwrap();
+    }
+    let mut doc = to_json(&net, JsonValue::Null);
+    let text = doc.to_string_pretty();
+    assert_eq!(text.matches("\"frequencies_estimate\": true").count(), 1);
+    let (back, _) = from_json(&JsonValue::parse(&text).unwrap()).unwrap();
+    assert_eq!(to_json(&back, JsonValue::Null).to_string_pretty(), text);
+    assert_eq!(back.nodes[0].frequencies, net.nodes[0].frequencies);
+    assert!(back.nodes[0].frequencies_estimate);
+    assert_eq!(back.nodes[0].free_energy, Some(-0.0125));
+    assert!(back.nodes[1].frequencies.is_none() && !back.nodes[1].frequencies_estimate);
+    assert!(back.nodes[1].free_energy.is_none());
+    // A file without the key (an earlier mopt-rs) reads as vibrations that are not an
+    // estimate.
+    if let JsonValue::Object(m) = &mut doc {
+        if let Some(JsonValue::Array(nodes)) = m.get_mut("nodes") {
+            if let Some(JsonValue::Object(n)) = nodes.first_mut() {
+                assert!(n.remove("frequencies_estimate").is_some());
+            }
+        }
+    }
+    let (old, _) = from_json(&doc).unwrap();
+    assert_eq!(old.nodes[0].frequencies, net.nodes[0].frequencies);
+    assert!(!old.nodes[0].frequencies_estimate);
 }

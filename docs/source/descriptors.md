@@ -56,7 +56,7 @@ themselves. The log names the state, the calculator and the energy of each.
 
 | Quantity | Needs |
 |---|---|
-| IP, EA, `mu`, `eta`, `omega` | the energies of the three systems (any calculator, also a force field) |
+| IP, EA, `mu`, `eta`, `omega` | the energies of the three systems from a self-consistent electronic structure (not the built-in force field and model potentials, which have no electrons, nor GFN0-xTB, which is not self-consistent; from 2.4.1) |
 | HOMO, LUMO, gap | the orbitals (`Calculator::orbitals`; in Python `Engine.orbitals`) |
 | Mulliken and Loewdin charges | the orbitals, the atom of every atomic orbital (`atom_of_ao`), and the electrons of the neutral atoms in the atomic orbitals, `Z_A` |
 | bond orders | the orbitals and the atoms of the atomic orbitals; collinear spins (not the spinors of `ggxtb`) |
@@ -69,8 +69,11 @@ otherwise the atomic numbers where the orbitals hold all electrons, or the elect
 noble-gas cores where they hold those (GFN0-xTB, GFN1-xTB), and nothing is guessed beyond that. As
 of 2.4.0 the built-in g-xTB, GFN0-xTB and GFN1-xTB, PySCF (R, U and RO; not its GHF) and Psi4 give
 everything they can; tblite gives its orbitals without the atoms of its atomic orbitals (frontier
-orbitals and the global descriptors); dxtb and the force fields give energies alone (the global
-descriptors). A Python engine adds `"atom_of_ao"` and `"reference_electrons"` to its orbitals to
+orbitals and the global descriptors); dxtb gives energies alone (the global descriptors). The
+built-in GFN-FF and model potentials give none of these (their energies of the ions are not those of
+one electron less and more: 42 eV for the IP of water with GFN-FF in 2.4.0), and GFN0-xTB no IP and
+EA (its energies of the ions take the charge through the EEQ electrostatics fitted to neutral
+molecules: 52 eV and -32 eV for water); `descriptors_missing.txt` says so. A Python engine adds `"atom_of_ao"` and `"reference_electrons"` to its orbitals to
 give the rest.
 
 The generalized reference (`ggxtb`) has every descriptor but the bond orders, whose formulas are

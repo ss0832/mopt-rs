@@ -579,7 +579,7 @@ impl Settings {
                 training.push((species.clone(), targets, start));
             }
         }
-        Ok(Self {
+        let settings = Self {
             base,
             common: strings(doc.get("optmain"), "optmain")?,
             structures,
@@ -605,7 +605,15 @@ impl Settings {
                 .unwrap_or(super::bias_constants::CubicTerm::Auto),
             training,
             matching: doc.get("match").cloned(),
-        })
+        };
+        // The names of the quantities are the variables of the objective, the inequalities and
+        // the targets: checked here, so that every stage refuses a measure or a parameter named
+        // like a function or a constant of the grammar (a measure `bla` is the descriptor
+        // `bla`), not only the stages with an objective.
+        Expression::parse("0", &settings.quantity_names()).context(
+            "the names of the structures, measures and parameters (variables of the objective)",
+        )?;
+        Ok(settings)
     }
 
     /// A warning when the populations of `rcmc` enter an objective, an inequality, or a
@@ -2346,6 +2354,19 @@ mod tests {
         assert!(settings(r#"{"bias": ["-nosuch", "1"]}"#).is_err());
         assert!(settings(r#"{"objektive": "1"}"#).is_err());
         assert!(settings(r#"{"parameters": {"2k": 1.0}}"#).is_err());
+        // A measure or a parameter named like a function or a constant of the grammar is
+        // refused by every stage (2.4.0 refused it only where an objective was parsed).
+        let measure = settings(
+            r#"{"structures": {"a": "a.xyz"},
+                "measures": {"bla": {"structure": "a", "expression": "dist(1,2)"}}}"#,
+        );
+        assert!(measure.unwrap_err().to_string().contains("'bla'"));
+        assert!(settings(r#"{"parameters": {"deg": 1.0}}"#).is_err());
+        assert!(settings(
+            r#"{"structures": {"a": "a.xyz"},
+                "measures": {"alternation": {"structure": "a", "expression": "ring_bla([1-6])"}}}"#,
+        )
+        .is_ok());
         assert!(placeholder("{k*l}").unwrap().is_err());
         assert!(placeholder("1.5").is_none());
         assert_eq!(

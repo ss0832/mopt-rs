@@ -163,6 +163,9 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
   root.classList.add('js');
   var D = JSON.parse(document.getElementById('network-data').textContent);
   var N = D.id.length, M = D.minima, KIND = D.kinds, E = D.edges, L = E.node.length;
+  // An energy that the data do not have is written as null, which arithmetic and isFinite take
+  // for 0: the energies, the tops and the barriers hold "not a number" (0 / 0) for it instead.
+  [D.e, E.top, E.b0, E.b1].forEach(function (a) { if (a) for (var q = 0; q < a.length; q++) if (a[q] === null) a[q] = 0 / 0; });
   var unit = D.unit, digits = D.digits;
   function f(v) { return (typeof v === 'number' && isFinite(v)) ? v.toFixed(digits) : '—'; }
   function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -381,7 +384,9 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
   buckets();
   // The colour of every node where the analyses give one (null: by energy): a function of the
   // node, with `legend(ctx, W, H, fg, muted)` drawn in place of the energy scale.
-  var COLOUR = null, AXIS = 'e';
+  // LOW: the lowest minimum on the energies shown (EQ0 on the electronic ones), from which the
+  // relative energies and the highest points on the way are counted.
+  var COLOUR = null, AXIS = 'e', LOW = 0;
 
   function ticks(lo, hi, n) {
     var span = hi - lo;
@@ -629,8 +634,10 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
           for (var p1 = 0; p1 < boxes.length; p1++) {
             for (var p2 = p1 + 1; p2 < boxes.length; p2++) {
               var u = boxes[p1], v = boxes[p2], uy = u.y + u.dy, vy = v.y + v.dy;
-              var ox = Math.min(u.x + u.w, v.x + v.w) - Math.max(u.x, v.x), oy = Math.min(uy, vy) - Math.max(uy - u.h, vy - v.h);
-              if (ox > 0 && oy > 0) { var half = oy / 2 + 0.5, up = uy < vy || (uy === vy && p1 < p2) ? -1 : 1; u.dy += up * half; v.dy -= up * half; pushed = true; }
+              // (Not `ox`, `oy`: a `var` of draw() would hide the offsets of the figure from
+              // the whole function, also from what is drawn behind the nodes before this.)
+              var overX = Math.min(u.x + u.w, v.x + v.w) - Math.max(u.x, v.x), overY = Math.min(uy, vy) - Math.max(uy - u.h, vy - v.h);
+              if (overX > 0 && overY > 0) { var half = overY / 2 + 0.5, up = uy < vy || (uy === vy && p1 < p2) ? -1 : 1; u.dy += up * half; v.dy -= up * half; pushed = true; }
             }
           }
           if (!pushed) break;
@@ -1208,7 +1215,7 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     var id = D.hs.id[hk], tag = D.hs.tag[hk], im = D.hs.imag ? D.hs.imag[hk] : [];
     box.querySelectorAll('.viewer').forEach(function (old) { if (old.moptViewer) old.moptViewer.remove(); });
     var html = '<h3>' + esc(tag) + ' <span class="pill">saddle point of order ' + (D.hs.order ? D.hs.order[hk] : im.length) + '</span></h3><dl class="facts">';
-    html += fact('Energy', f(D.hs.e[hk]) + ' ' + esc(unit) + (M > 0 ? ' above ' + esc(label(0)) : ''));
+    html += fact('Energy', f(D.hs.e[hk]) + ' ' + esc(unit) + (M > 0 ? ' above ' + esc(label(0)) + (AXIS === 'g' ? ' (electronic energies)' : '') : ''));
     if (D.hs.abs) html += fact(D.variables ? 'Value of the objective' : 'Energy (Hartree)', D.hs.abs[hk].toFixed(8));
     html += fact('Imaginary modes (cm⁻¹)', im.length ? im.length + ': ' + im.map(wave).join(', ') : 'not known');
     if (D.hs.job) html += fact('Found by', D.hs.job[hk] < 0 ? 'an input structure' : 'job ' + D.hs.job[hk]);
@@ -1231,14 +1238,14 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     var id = D.id[i];
     box.querySelectorAll('.viewer').forEach(function (old) { if (old.moptViewer) old.moptViewer.remove(); });
     var html = '<h3>' + esc(label(i)) + ' <span class="pill">' + NAMES[D.kind[i]] + '</span></h3><dl class="facts">';
-    html += fact('Energy', f(D.e[i]) + ' ' + esc(unit) + (i === 0 && M > 0 ? ' (the lowest minimum)' : (M > 0 ? ' above ' + esc(label(0)) : '')));
+    html += fact(AXIS === 'g' ? 'Free energy' : 'Energy', f(D.e[i]) + ' ' + esc(unit) + (i === LOW && M > 0 ? ' (the lowest minimum)' : (M > 0 ? ' above ' + esc(label(LOW)) : '')));
     html += fact(D.variables ? 'Value of the objective' : 'Energy (Hartree)', D.abs[i].toFixed(8));
     if (D.g && isFinite(D.g[i])) html += fact('Free energy', f(D.g[i]) + ' ' + esc(unit) + ' above the lowest of the minima shown');
     if (i < M) {
       // The population shown with its source; beside that of a kinetics the Boltzmann one.
       html += fact('Population (' + esc(D.pop_label || ('Boltzmann, T = ' + D.temperature + ' K')) + ')', pct(D.pop[i]) + (D.boltz ? '' : ' (' + (D.free ? 'free energies' : 'energies') + ' of the minima shown)'));
       if (D.boltz) html += fact('Population (' + esc(D.boltz_label) + ')', pct(D.boltz[i]) + ' (' + (D.free ? 'free energies' : 'energies') + ' of the minima shown)');
-      if (i > 0) html += fact('Highest point on the way from ' + esc(label(0)), D.reach[i] !== null ? f(D.reach[i]) + ' ' + esc(unit) : 'nothing shown joins them');
+      if (i !== LOW) html += fact('Highest point on the way from ' + esc(label(LOW)), D.reach[i] !== null ? f(D.reach[i]) + ' ' + esc(unit) : 'nothing shown joins them');
       html += fact('Jobs from it', String(D.visits[i]));
     }
     if (D.pes && D.pes[i] >= 0) html += fact(D.pes2[i] >= 0 ? 'Surfaces' : 'Surface', esc(D.states[D.pes[i]]) + (D.pes2[i] >= 0 ? '<br>' + esc(D.states[D.pes2[i]]) : ''));
@@ -1272,15 +1279,19 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     }
     html += '<div class="viewer-slot"></div>';
     var k0 = own.length ? own[0] : -1, p = k0 >= 0 ? profile(k0) : [];
-    if (p.length > 1) {
-      html += '<h4>' + (D.kind[i] >= 2 ? 'Energy along the meta-IRC of each state' : 'Energy along the IRC') + '</h4>' + chart([{ points: p }], [
-        { s: p[0][0], e: p[0][1], text: label(eA[k0]) }, { s: 0, e: E.top[k0], text: label(i) },
+    // On the free energies a point without one (a crossing point: not a stationary point, no
+    // vibrations) has no height on the chart.
+    if (p.length > 1 && !isFinite(AXIS === 'g' ? E0.top[k0] : E.top[k0])) html += '<p class="note">' + esc(label(i)) + ' has no energy for the chart of its path.</p>';
+    else if (p.length > 1) {
+      // The energies along an IRC are electronic, and so are its marks (also on the free energies).
+      html += '<h4>' + (D.kind[i] >= 2 ? 'Energy along the meta-IRC of each state' : 'Energy along the IRC') + (AXIS === 'g' ? ' (electronic energy)' : '') + '</h4>' + chart([{ points: p }], [
+        { s: p[0][0], e: p[0][1], text: label(eA[k0]) }, { s: 0, e: AXIS === 'g' ? E0.top[k0] : E.top[k0], text: label(i) },
         { s: p[p.length - 1][0], e: p[p.length - 1][1], text: label(eB[k0]) }], ARC);
     }
     if (k0 >= 0 && D.irc_xyz[k0] && D.variables) html += '<p class="note">The IRC path is drawn on the map' + (D.map_axes ? '' : ' (with up to four variables)') + '.</p>';
     else if (k0 >= 0 && (D.irc_xyz[k0] || (D.irc_z && D.irc_z[k0]))) html += '<h4>' + (D.kind[i] >= 2 ? 'The path between the two minima through the crossing point (animated)' : 'The IRC path') + '</h4><div class="irc-slot"></div>';
     else if (k0 >= 0 && E.irc[k0]) html += '<p class="note">The structures along the ' + (D.kind[i] >= 2 ? 'path between the two minima' : 'IRC') + ' are not in this page (-report_opt irc_lines=N puts more in).</p>';
-    if (i < M && i > 0) html += '<p><button type="button" class="dl" data-path-to="' + i + '">Lowest-barrier path from ' + esc(label(0)) + '</button></p>';
+    if (i < M && i !== LOW) html += '<p><button type="button" class="dl" data-path-to="' + i + '">Lowest-barrier path from ' + esc(label(LOW)) + '</button></p>';
     box.innerHTML = html;
     showNode(box.querySelector('.viewer-slot'), id, label(i));
     var ircSlot = box.querySelector('.irc-slot');
@@ -1903,7 +1914,9 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     pathList.nodes.push(a);
     marks.push({ s: 0, e: D.e[a], text: label(a) });
     steps.forEach(function (st, n) {
-      var k = st.k, forward = st.from === eA[k], prof = profile(k), irc = prof.length > 1;
+      // The energies along an IRC are electronic: on the free energies every step is drawn
+      // from its three free energies.
+      var k = st.k, forward = st.from === eA[k], prof = AXIS === 'g' ? [] : profile(k), irc = prof.length > 1;
       pathList.nodes.push(eN[k], st.to); pathList.edges.push(k);
       if (E.top[k] > high) { high = E.top[k]; highAt = eN[k]; }
       var pts = irc ? (forward ? prof : prof.map(function (q) { return [-q[0], q[1]]; }).reverse())
@@ -1934,7 +1947,7 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     html += '<h4>The minima and transition states along the path</h4><div class="pstrip" aria-label="Structures along the path"></div>';
     html += '<h4>Energy profile</h4><div class="path-levels"><div class="toolrow profilebar"><label>Zero <select data-level-zero aria-label="The zero of the energies"><option value="start">the start</option><option value="lowest">the lowest of the path</option><option value="network">the lowest of the network</option></select></label>' + (D.variables ? '' : '<label><input type="checkbox" data-level-pics> structures</label>') + (found.length > 1 ? '<label><input type="checkbox" data-level-all> all paths in the figure</label>' : '') + '<button type="button" class="dl" data-level-kinetics>Into the kinetics</button><button type="button" class="dl" data-level-save="svg">SVG</button><button type="button" class="dl" data-level-save="png">PNG</button><button type="button" class="dl" data-level-save="csv">CSV</button>' + (D.variables ? '' : '<button type="button" class="dl" data-level-save="xyz">Structures (xyz)</button>') + '</div><p class="path-levels-note"></p><figure class="profile-figure"><div class="table-wrap path-levels-figure"></div></figure></div>';
     html += '<ol class="steps">' + rows + '</ol>' + (steps.length > 200 ? '<p class="more">The first 200 steps.</p>' : '') + chart(series, marks, ARC);
-    if (guessed) html += '<p class="note">Dashed: a link without the energies of its IRC in this page, drawn one unit long.</p>';
+    if (guessed) html += '<p class="note">' + (AXIS === 'g' ? 'Dashed: every step from the free energies of its minima and saddle point, drawn one unit long (the energies along an IRC are electronic; "Energies: electronic" draws them).' : 'Dashed: a link without the energies of its IRC in this page, drawn one unit long.') + '</p>';
     out.innerHTML = html;
     out.querySelectorAll('[data-alt]').forEach(function (btn) {
       btn.addEventListener('click', function () { showPath(a, b, +btn.dataset.alt); });
@@ -2498,7 +2511,7 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     kLast = { species: species, states: states, n: n, p0: p0, reversible: reversible, kinetic: kinetic, branching: branching, endSet: endSet, times: times, evolution: evolution, T: T, t: t, energy: energy };
     var name = function (k) { return species ? speciesName(k) + ' (' + chip(net.low[k]) + ')' : chip(k); };
     var plain = function (k) { return species ? speciesName(k) + ' (' + label(net.low[k]) + ')' : label(k); };
-    var html = '<p>' + n + ' ' + (species ? 'species' : 'minima') + ' and ' + Object.keys(linkSet).length + ' link(s) from ' + paths + ' path(s) at ' + T + ' K' + (missing.length ? '; nothing joins ' + esc(missing.join(', ')) : '') + '. Rate constants of Eyring from the energies of the page (' + esc(unit) + (D.free ? ', free energies' : '') + '); the starts hold ' + starts.states.map(function (a) { return esc(plain(a.k)) + ' ' + pct(p0[index[a.k]]); }).join(', ') + ' at the beginning.</p>';
+    var html = '<p>' + n + ' ' + (species ? 'species' : 'minima') + ' and ' + Object.keys(linkSet).length + ' link(s) from ' + paths + ' path(s) at ' + T + ' K' + (missing.length ? '; nothing joins ' + esc(missing.join(', ')) : '') + '. Rate constants of Eyring from the energies of the page (' + esc(unit) + (AXIS === 'g' ? ', free energies' : '') + '); the starts hold ' + starts.states.map(function (a) { return esc(plain(a.k)) + ' ' + pct(p0[index[a.k]]); }).join(', ') + ' at the beginning.</p>';
     var sumEnds = 0;
     Object.keys(endSet).forEach(function (e) { sumEnds += branching[+e]; });
     html += '<div class="table-wrap"><table><thead><tr><th>end</th><th>relative (' + esc(unit) + ')</th><th>kinetic branching ratio</th><th>reached when the ends absorb</th><th>at ' + esc(t.toExponential(2)) + ' s, the ends absorbing</th><th>at ' + esc(t.toExponential(2)) + ' s, reversible</th></tr></thead><tbody>';
@@ -2598,9 +2611,12 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
   function cls(i) { return (i === chosen ? ' sel' : '') + (pathList.nodes.indexOf(i) >= 0 ? ' on-path' : ''); }
   var minimaRows = [], tsRows = [];
   for (var i6 = 0; i6 < N; i6++) { if (i6 < M) minimaRows.push(i6); else if (D.kind[i6] === 1) tsRows.push(i6); }
+  // The minima by their population (that of the kinetics where the run has one, else the
+  // Boltzmann one), the largest first; equal ones from the lowest energy (the order of the data).
+  minimaRows.sort(function (a, b) { return ((D.pop[b] || 0) - (D.pop[a] || 0)) || a - b; });
   var pm = Pager('minima', minimaRows, function (i) {
     var id = D.id[i], fr = D.freq[id] ? D.freq[id].slice(0, 3).map(wave).join(', ') : '—';
-    return '<tr data-node="' + id + '" tabindex="0" class="' + cls(i) + '"><td>' + named(i) + '</td><td class="num">' + f(D.e[i]) + '</td><td class="num">' + D.abs[i].toFixed(8) + '</td><td class="num">' + pct(D.pop[i]) + '</td>' + (D.boltz ? '<td class="num">' + pct(D.boltz[i]) + '</td>' : '') + '<td class="num">' + (i === 0 ? '—' : (D.reach[i] === null ? 'not joined' : f(D.reach[i]))) + '</td><td>' + fr + '</td><td class="num">' + D.visits[i] + '</td><td>' + (D.job[i] < 0 ? 'input' : 'job ' + D.job[i]) + '</td><td>' + (D.excluded[id] ? esc(D.excluded[id]) : '') + '</td><td>' + get('node:' + id, 'xyz') + '</td></tr>';
+    return '<tr data-node="' + id + '" tabindex="0" class="' + cls(i) + '"><td>' + named(i) + '</td><td class="num">' + f(D.e[i]) + '</td><td class="num">' + D.abs[i].toFixed(8) + '</td><td class="num">' + pct(D.pop[i]) + '</td>' + (D.boltz ? '<td class="num">' + pct(D.boltz[i]) + '</td>' : '') + '<td class="num">' + (i === LOW ? '—' : (D.reach[i] === null ? 'not joined' : f(D.reach[i]))) + '</td><td>' + fr + '</td><td class="num">' + D.visits[i] + '</td><td>' + (D.job[i] < 0 ? 'input' : 'job ' + D.job[i]) + '</td><td>' + (D.excluded[id] ? esc(D.excluded[id]) : '') + '</td><td>' + get('node:' + id, 'xyz') + '</td></tr>';
   });
   var pt = Pager('ts', tsRows, function (i) {
     var id = D.id[i], k = firstLink[i];
@@ -2626,6 +2642,19 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
   for (var s8 = 0; s8 < NS; s8++) {
     var gk = D.species_group[s8], g8 = groupsS[gk] = groupsS[gk] || { n: 0, minima: 0, low: Infinity, pop: 0, first: s8 };
     g8.n++; g8.minima += spMembers[s8].length; g8.low = Math.min(g8.low, spLow[s8]); g8.pop += spPop[s8];
+  }
+  // The lowest energies of the species and of the groups on the axis shown, again on a change of
+  // the axis (a node without a value of the axis is passed over).
+  function speciesLows() {
+    var k, j, g;
+    for (k = 0; k < NS; k++) {
+      spLow[k] = Infinity;
+      for (j = 0; j < spMembers[k].length; j++) if (D.e[spMembers[k][j]] < spLow[k]) spLow[k] = D.e[spMembers[k][j]];
+    }
+    groupsP.forEach(function (gp) { gp.low = Infinity; });
+    for (j = 0; j < M; j++) { g = groupsP[D.component[j]]; if (g && D.e[j] < g.low) g.low = D.e[j]; }
+    groupsS.forEach(function (gs) { gs.low = Infinity; });
+    for (k = 0; k < NS; k++) { g = groupsS[D.species_group[k]]; if (g && spLow[k] < g.low) g.low = spLow[k]; }
   }
   // Whether the species k is shown: chosen, and in the group chosen (of the species, or with a
   // conformer in the group of stationary points chosen).
@@ -2713,8 +2742,12 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
   var groupSelect = document.querySelector('[data-group-select]'), groupKeys = [''];
   function groupKey(g) { return g ? g.kind + g.k : ''; }
   function parseGroup(v) { var m = /^([ps])(\d+)$/.exec(v || ''); return m ? { kind: m[1], k: +m[2] } : null; }
-  if (groupSelect) {
-    var gh = '<option value="">All groups</option>';
+  // The options of the groups, with the lowest energy of each on the axis shown (written again on
+  // a change of the axis, the choice kept).
+  function groupOptions() {
+    if (!groupSelect) return;
+    var gh = '<option value="">All groups</option>', was = groupSelect.value;
+    groupKeys = [''];
     if (groupsP.length > 1) {
       gh += '<optgroup label="Connected stationary points">';
       groupsP.forEach(function (g, k) { groupKeys.push('p' + k); gh += '<option value="p' + k + '">P' + (k + 1) + ' · ' + g.n + ' minima · lowest ' + f(g.low) + ' ' + unitText + ' (' + esc(label(g.first)) + ') · ' + pct(g.pop) + '</option>'; });
@@ -2726,6 +2759,10 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
       gh += '</optgroup>';
     }
     groupSelect.innerHTML = gh;
+    if (was && groupKeys.indexOf(was) >= 0) groupSelect.value = was;
+  }
+  if (groupSelect) {
+    groupOptions();
     groupSelect.addEventListener('change', function () { GROUP = parseGroup(groupSelect.value); touched = true; applyFilter(); });
     document.querySelectorAll('[data-group-step]').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -3040,7 +3077,7 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     if (!t.closest || t.closest('a')) return;
     var p = t.closest('[data-path-to]');
     if (p && from) {
-      from.value = label(0); to.value = label(+p.dataset.pathTo); findPath();
+      from.value = label(LOW); to.value = label(+p.dataset.pathTo); findPath();
       document.getElementById('paths').scrollIntoView({ behavior: still() ? 'auto' : 'smooth', block: 'start' });
       return;
     }
@@ -3081,6 +3118,25 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
       (links[eB[k]] = links[eB[k]] || []).push([eA[k], k]);
     }
   }
+  // The free energies were computed at the temperature and standard state of the run: on them
+  // the temperatures of the page are those (the times stay free); on the electronic energies
+  // they can be changed.
+  function lockTemperature() {
+    var c = D.free_conditions, fixed = AXIS === 'g' && !!c;
+    var words = c ? 'Fixed at ' + c.temperature + ' K: the free energies were computed at ' + c.temperature + ' K and ' + (c.concentration ? c.concentration + ' mol/L' : c.pressure + ' Pa') + ' (temperature_K and pressure_Pa of the run); on the electronic energies the temperature can be changed.' : '';
+    ['kpaths-temperature', 'tpt-temperature'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      if (fixed) { el.value = String(c.temperature); el.readOnly = true; el.title = words; el.setAttribute('aria-readonly', 'true'); }
+      else if (el.readOnly) { el.readOnly = false; el.title = ''; el.removeAttribute('aria-readonly'); }
+    });
+    var note = document.querySelector('[data-free-conditions]');
+    if (!note) {
+      var box = document.querySelector('[data-energy-choice]');
+      if (box) { note = document.createElement('span'); note.className = 'note'; note.setAttribute('data-free-conditions', ''); box.appendChild(note); }
+    }
+    if (note) note.textContent = fixed ? ' at ' + c.temperature + ' K, ' + (c.concentration ? c.concentration + ' mol/L' : c.pressure + ' Pa') + ' (the run)' : '';
+  }
   function setAxis(ax) {
     if (ax === AXIS || (ax === 'g' && !D.g)) return;
     AXIS = ax;
@@ -3093,6 +3149,7 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
       E.tree[k] = E0.tree[k];
     }
     for (i = 0; i < M; i++) D.reach[i] = E0.reach[i];
+    LOW = 0;
     if (ax === 'g') {
       // The minimum spanning forest of the free energies (Kruskal), and from the lowest minimum
       // the highest point on the way along it.
@@ -3104,6 +3161,7 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
       order.forEach(function (k2) { var ra = root(eA[k2]), rb = root(eB[k2]); if (ra !== rb) { parent[Math.max(ra, rb)] = Math.min(ra, rb); E.tree[k2] = 1; } });
       var low = 0;
       for (i = 0; i < M; i++) if (D.e[i] < D.e[low]) low = i;
+      LOW = low;
       for (i = 0; i < M; i++) D.reach[i] = null;
       var tree = [];
       for (k = 0; k < L; k++) if (E.tree[k]) { (tree[eA[k]] = tree[eA[k]] || []).push([eB[k], k]); (tree[eB[k]] = tree[eB[k]] || []).push([eA[k], k]); }
@@ -3115,6 +3173,10 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     eTop = 1e-12;
     for (i = 0; i < N; i++) if (isFinite(D.e[i]) && D.e[i] > eTop) eTop = D.e[i];
     buckets();
+    // The lowest energies of the species and groups in the lists, and the barrier of the focus
+    // view (a share of the highest energy) on this axis.
+    speciesLows(); groupOptions(); renderPicker(); drawCircleLegend();
+    if (barrierInput && typeof showBarrier === 'function') showBarrier();
     figures.forEach(function (fig) { if (fig.surface) fig.surface(); fig.schedule(); });
     drawFiltered();
     focusDirty = true; drawFocus();
@@ -3122,6 +3184,7 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     if (out) out.innerHTML = '';
     refresh();
     if (chosen >= 0) details(chosen);
+    lockTemperature();
   }
   // What the analyses of the page use: the data, the links, the figures, and ways to choose and
   // colour (`window.moptReportCore`, read by the script of the analyses).

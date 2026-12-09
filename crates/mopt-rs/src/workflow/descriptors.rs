@@ -278,9 +278,7 @@ pub fn descriptors(
     }
     let neutral = system_of(registry, name, options, sys);
     if let Err(e) = &neutral.energy {
-        return Err(MoptError::calc(format!(
-            "the electronic descriptors: the system as given: {e}"
-        )));
+        return Err(MoptError::calc(format!("the system as given: {e}")));
     }
     let gxtb = crate::pes::native::gxtb::NAMES.contains(&name.trim().to_ascii_lowercase().as_str());
     let ion_name = if name.trim().eq_ignore_ascii_case("rgxtb") {
@@ -299,8 +297,55 @@ pub fn descriptors(
     } else {
         Err("EEQ-BC charges are those of the basis of the built-in g-xTB".to_string())
     };
-    Ok(assemble(sys, neutral, minus, plus, eeqbc))
+    let mut d = assemble(sys, neutral, minus, plus, eeqbc);
+    if let Some(why) = no_ionization_energies(name, &d.systems[1]) {
+        d.global = Err(why);
+    }
+    Ok(d)
 }
+
+/// Why the energies of `N - 1` and `N + 1` of the calculator `name` give no ionization
+/// potential and electron affinity (`None`: they do): a calculator without an electronic
+/// structure (a force field, a model potential: it hands out no orbitals, and its energy of a
+/// charged molecule is not that of one electron less or more), and GFN0-xTB, which is not
+/// self-consistent: its energy of a charged molecule takes the charge through the EEQ
+/// electrostatics fitted to neutral molecules, and the differences are not convex in the
+/// number of electrons (water: 1.93 Hartree to remove an electron and 1.19 gained by adding
+/// one).
+fn no_ionization_energies(name: &str, neutral: &DescriptorSystem) -> Option<String> {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower == "gfn0xtb" || lower == "gfn0-xtb" {
+        return Some(
+            "GFN0-xTB is not self-consistent: its energies of the molecule with one electron \
+             less and more (the charge through the EEQ electrostatics fitted to neutral \
+             molecules) do not give ionization potentials and electron affinities; g-xTB, \
+             GFN1-xTB and GFN2-xTB give them (the condensed Fukui functions, from the \
+             populations, are given)"
+                .to_string(),
+        );
+    }
+    // The force field and the model potentials built in (a calculator of another program that
+    // hands out no orbitals, such as dxtb, is self-consistent and gives them).
+    if NO_ELECTRONS.contains(&lower.as_str()) && neutral.orbitals.is_err() {
+        return Some(format!(
+            "no electronic structure ('{name}' is a force field or a model potential): its \
+             energies of the molecule with another charge are not those of one electron less \
+             and more"
+        ));
+    }
+    None
+}
+
+/// The calculators built into mopt-rs that have no electrons.
+const NO_ELECTRONS: &[&str] = &[
+    "gfnff",
+    "lj",
+    "emt",
+    "eam",
+    "meam",
+    "tersoff",
+    "muller_brown",
+];
 
 /// The descriptors of `sys` from its three systems and the EEQ-BC charges.
 fn assemble(
@@ -709,7 +754,10 @@ mod tests {
 
     /// Another calculator with orbitals (the built-in GFN1-xTB: a valence basis, so the
     /// charges take the electrons outside the noble-gas cores): everything but the EEQ-BC
-    /// charges, which are g-xTB's own; a force field gives the energies alone.
+    /// charges, which are g-xTB's own. A force field has no electronic structure and GFN0-xTB is
+    /// not self-consistent: neither gives ionization potentials and electron affinities from
+    /// its energies of the ions (2.4.1; they gave 42 and 52 eV for water), GFN0-xTB gives the
+    /// rest.
     #[test]
     fn other_calculators_give_what_they_can() {
         let registry = CalculatorRegistry::native();
@@ -727,9 +775,29 @@ mod tests {
             .find(|b| (b.a, b.b) == (0, 1))
             .copied();
         assert!(co.is_some_and(|b| b.mayer > 1.5), "{co:?}");
+        assert!(d.global.is_ok(), "{:?}", d.global);
         let ff = descriptors(&registry, "gfnff", &CalculatorOptions::default(), &sys).unwrap();
         assert!(ff.frontier.is_err() && ff.mulliken.is_err() && ff.fukui.is_err());
-        assert!(ff.global.is_ok(), "{:?}", ff.global);
+        assert!(
+            ff.global
+                .as_ref()
+                .is_err_and(|e| e.contains("no electronic structure")),
+            "{:?}",
+            ff.global
+        );
+        let g0 = descriptors(&registry, "gfn0xtb", &CalculatorOptions::default(), &sys).unwrap();
+        assert!(
+            g0.global
+                .as_ref()
+                .is_err_and(|e| e.contains("not self-consistent")),
+            "{:?}",
+            g0.global
+        );
+        assert!(
+            g0.fukui.is_ok() && g0.mulliken.is_ok(),
+            "{:?}",
+            g0.missing()
+        );
     }
 
     #[test]

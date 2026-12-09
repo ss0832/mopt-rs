@@ -176,6 +176,12 @@ pub struct ReportOptions {
     pub tpt_end: Vec<String>,
     /// The number of metastable sets (`None`: that of the largest gap).
     pub pcca_sets: Option<usize>,
+    /// Whether `temperature` was given (`-report_opt temperature=`).
+    pub temperature_given: bool,
+    /// The conditions of the free energies of the run (its `temperature_K`, `pressure_Pa`,
+    /// `concentration_molL`): where the network has free energies, the page and its analyses
+    /// take this temperature, since the free energies were computed at it.
+    pub free_conditions: Option<crate::workflow::mapper::free_energy::FreeEnergyConditions>,
 }
 
 /// The maps besides classical scaling.
@@ -213,6 +219,8 @@ impl Default for ReportOptions {
             tpt_start: Vec::new(),
             tpt_end: Vec::new(),
             pcca_sets: None,
+            temperature_given: false,
+            free_conditions: None,
         }
     }
 }
@@ -285,6 +293,7 @@ impl ReportOptions {
                         )));
                     }
                     out.temperature = t;
+                    out.temperature_given = true;
                 }
                 "energy_window" if all => out.energy_window = None,
                 "energy_window" => out.energy_window = Some(number()?.abs()),
@@ -1511,6 +1520,18 @@ impl<'a> View<'a> {
             self.minima.len(),
             json_string(&self.map_method)
         );
+        // The conditions of the free energies: the page holds its temperature at them when it
+        // shows free energies.
+        if let (true, Some(c)) = (self.free_energies, self.options.free_conditions) {
+            let _ = write!(
+                out,
+                ",\"free_conditions\":{{\"temperature\":{},\"pressure\":{},\"concentration\":{}}}",
+                number(c.temperature, 2),
+                number(c.pressure, 1),
+                c.concentration
+                    .map_or_else(|| "null".to_string(), |x| number(x, 6))
+            );
+        }
         let kind = |n: &Node| match n.kind.tag() {
             "EQ" => 0.0,
             "TS" => 1.0,
@@ -1613,6 +1634,19 @@ impl<'a> View<'a> {
                 }),
                 unit_digits,
             );
+            // 1 where that free energy is an estimate (the vibrations within the seam of a
+            // conical intersection, 2.4.1), in the order of `g`; only where there is one.
+            let estimate = |n: &Option<&Node>| {
+                n.is_some_and(crate::workflow::mapper::free_energy::is_estimate)
+            };
+            if nodes.iter().any(estimate) {
+                column(
+                    &mut out,
+                    "g_estimate",
+                    nodes.iter().map(|n| if estimate(n) { 1.0 } else { 0.0 }),
+                    0,
+                );
+            }
         }
         match &self.map {
             Ok(map) => {

@@ -332,6 +332,40 @@ with the result). `relax` writes `<stem>_uff.xyz`, `descriptors` prints the desc
 panel above and writes `<stem>_descriptors.json`. Put the options after the file: `--add` takes
 every word after it.
 
+**Pipes (2.4.1).** `FILE` may be `-`: the structure comes from standard input, so that the
+result of a calculation goes straight into the page or an edit. `optmain`, `ircmain` and
+`nebmain` write their result there with `-print_xyz` (the optimized structure of every input,
+the whole IRC path through the transition state, every image of the last chain), `freqmain`
+its Molden file with the normal modes with `-print_molden`; with these options the log of the
+command goes to standard error, and its files are written as always.
+
+```bash
+optmain mol.xyz -os gxtb -print_xyz | moledit -                 # the optimized structure
+ircmain ts.xyz -os gxtb -print_xyz | moledit -                  # the IRC path, as frames
+nebmain path.xyz -os gxtb -print_xyz | moledit -                # the last chain, as frames
+freqmain mol.xyz -os gxtb -print_molden | moledit -             # the normal modes, animated
+optmain mol.xyz -os gxtb -print_xyz | moledit edit replace - --target 9 --fragment methyl
+```
+
+Any xyz text goes the same way: `cat mol.xyz | moledit -` (`Get-Content mol.xyz | moledit -` in
+PowerShell), lines of atoms alone included (the count and an empty comment are put in front).
+The text of the pipe is saved as `moledit_stdin.xyz` (`moledit_stdin.molden` for a Molden file)
+in the current directory and stands for the input: the page is `moledit_stdin_editor.html`, an
+edit `moledit_stdin_<operation>.xyz`. A byte order mark, UTF-16 (as Windows PowerShell may hand
+on) and CR LF are taken. An empty pipe, or one that carries a log instead of a structure (a
+command run without `-print_xyz`), is refused with the reason, as is `-` without a pipe (the
+terminal: the command would wait for the keyboard). Standard input is read only for `-`: the
+server of MCP speaks over standard input. A reader that closes the pipe early (`| head -n 1`)
+ends the writing of `-print_xyz` quietly; the files of the run are written as always.
+
+The second line of an xyz file that `smiles`, `edit` and `relax` write is the state of the
+structure, `charge multiplicity` (for example `1 1` for the pyridinium ion of `c1cc[nH+]cc1`, `0 2`
+for a radical), when the structure is charged or open-shell, so that the other commands read the
+charge and the multiplicity from the file. A neutral closed-shell structure keeps its comment. The
+charge is that of the bond graph: of the SMILES, or the one perceived with `--charge` (else the
+charge of the state line of the input). The multiplicity is `--multiplicity`, else that of the
+state line of the input, where it fits the number of electrons; otherwise 1 or 2.
+
 `--charges` puts charges of the first structure in the page: `gxtb` (Mulliken charges of the
 built-in g-xTB; its orbitals go in the page as a Molden text, so that orbitals, densities and IGMH
 are at hand; `--charge` and `--multiplicity` give the state), `eeqbc` (the charge model of g-xTB, no

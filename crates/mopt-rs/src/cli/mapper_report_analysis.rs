@@ -287,19 +287,25 @@ pub fn analyse(view: &View<'_>) -> Analysis {
     let mut seconds = Vec::new();
     let free = axis_energies(view, Axis::Free);
     let electronic = axis_energies(view, Axis::Electronic);
+    // The free energies where every minimum shown and every saddle point of its links has one;
+    // a link without one would drop out of the kinetics (its rate has no free energy), so with
+    // any such link the analyses take the electronic energies and say why.
+    let missing = free
+        .as_ref()
+        .map_or(0, |(_, t)| t.iter().filter(|t| !t.is_finite()).count());
     let (axis, (energies, tops)) = match (&free, &electronic) {
-        (Some(f), _) => (Axis::Free, f.clone()),
-        (None, Some(e)) => (Axis::Electronic, e.clone()),
+        (Some(f), _) if missing == 0 => (Axis::Free, f.clone()),
+        (_, Some(e)) => (Axis::Electronic, e.clone()),
+        (Some(f), None) => (Axis::Free, f.clone()),
         (None, None) => (Axis::Electronic, (Vec::new(), Vec::new())),
     };
-    if axis == Axis::Free {
-        let missing = tops.iter().filter(|t| !t.is_finite()).count();
-        if missing > 0 {
-            notes.push(format!(
-                "{missing} link(s) without a free energy are left out of the analyses of the \
-                 free energies"
-            ));
-        }
+    if free.is_some() && missing > 0 {
+        notes.push(format!(
+            "{missing} saddle point(s) of the links shown have no free energy (no vibrations: \
+             a transition state without its Hessian, or a crossing point without the check \
+             within its seam): the analyses take the electronic energies, and the page starts on \
+             them; on \"Energies: free\" those links are left out"
+        ));
     }
     if view.network.variables.is_some() {
         notes.push(
@@ -1305,9 +1311,8 @@ pub fn section(view: &View<'_>, a: &Analysis) -> String {
          when the threshold is the energy of the transition states, the minima that \
          interconvert over barriers no higher than it when it is the barrier from the higher \
          minimum). \u{201c}Colour\u{201d} above the figures colours the map and the graph by \
-         them, with the threshold on a slider.</p><div id=\"cluster-result\" \
-         class=\"needs-js\"></div><p class=\"note no-js-only\">The clusters need \
-         scripts.</p></section>",
+         them, with the threshold on a slider.</p><p class=\"note no-js-only\">The \
+         clusters need scripts.</p></section>",
     );
     html
 }

@@ -45,7 +45,7 @@
 //! smooth when the part of `d(+delta v) + d(-delta v) - 2 d_0` is at most
 //! [`SMOOTH_EVEN_RATIO`] of `d(+delta v) - d(-delta v)` and neither displaced difference
 //! gradient has a part orthogonal to `d_0` of more than [`SMOOTH_TURN`] of its part along it
-//! ([`changes_smoothly`]). When every product of a check is smooth, the branching plane is
+//! (`changes_smoothly`). When every product of a check is smooth, the branching plane is
 //! the difference gradient alone: the mean gradient is tested without its component along
 //! it, and if that fails the search goes on with the plane of one direction (a crossing
 //! search as for states of different spin). At a distance `e` from a cusp the cone adds

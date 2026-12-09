@@ -17,7 +17,7 @@
 //! path. At a finite electronic temperature (R, U, G) the parameters are the density matrix `G`
 //! itself in the basis `C (C^dagger S' C)^-1/2` (any Hermitian matrix of the right trace) and the
 //! free energy has the entropy `kT tr s(G)`, whose third derivative along the path is a sum over
-//! second divided differences of the Fermi function ([`thermal`]; gxtb-rs
+//! second divided differences of the Fermi function (`thermal`; gxtb-rs
 //! `response/thermal_nuclear.rs`).
 //!
 //! **Every term over jets**: the four CNs, the EEQ-BC charges

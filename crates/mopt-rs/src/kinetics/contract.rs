@@ -140,6 +140,57 @@ impl Eliminator<f64> {
         (x, z)
     }
 
+    /// `(-K_SS)^-1 b` for the eliminated states (`b` and the result in the order of
+    /// elimination), from the triangular factors (the solve of [`Self::inverse_sums`] with
+    /// any right-hand side: additions only when `b` is not negative).
+    #[allow(clippy::needless_range_loop)] // triangular solves read best with their indices
+    pub fn solve_eliminated(&self, b: &[f64]) -> Vec<f64> {
+        let m = self.order.len().min(b.len());
+        let s = &self.order;
+        let mut y = vec![0.0; m];
+        for l in 0..m {
+            let mut v = b[l];
+            for k in 0..l {
+                v += self.cols[k][s[l]] / self.outs[k] * y[k];
+            }
+            y[l] = v;
+        }
+        let mut x = vec![0.0; m];
+        for k in (0..m).rev() {
+            let mut v = y[k];
+            for l in (k + 1)..m {
+                v += self.rows[k][s[l]] * x[l];
+            }
+            x[k] = v / self.outs[k];
+        }
+        x
+    }
+
+    /// `(-K_SS)^-T b` for the eliminated states (in the order of elimination), from the
+    /// triangular factors.
+    #[allow(clippy::needless_range_loop)] // triangular solves read best with their indices
+    pub fn solve_eliminated_transposed(&self, b: &[f64]) -> Vec<f64> {
+        let m = self.order.len().min(b.len());
+        let s = &self.order;
+        let mut w = vec![0.0; m];
+        for k in 0..m {
+            let mut v = b[k];
+            for l in 0..k {
+                v += self.rows[l][s[k]] * w[l];
+            }
+            w[k] = v / self.outs[k];
+        }
+        let mut z = vec![0.0; m];
+        for k in (0..m).rev() {
+            let mut v = w[k];
+            for l in (k + 1)..m {
+                v += self.cols[k][s[l]] / self.outs[k] * z[l];
+            }
+            z[k] = v;
+        }
+        z
+    }
+
     /// `sigma_hat(K_SS) = 1 / min(max (-K_SS)^-1 1, max (-K_SS)^-T 1)` (infinite without an
     /// eliminated state).
     pub fn sigma_hat(&self) -> f64 {
@@ -710,6 +761,44 @@ mod tests {
                     x[(i, 0)]
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_factors_solve_with_the_eliminated_block_and_its_transpose() {
+        for (seed, balanced) in [(5, true), (6, false)] {
+            let n = 8;
+            let rates = random_rates(n, seed, balanced);
+            let k = rates.matrix();
+            let order = greedy_order(&rates, TimeRule::Gershgorin, balanced).unwrap();
+            let mut e = Eliminator::new(&rates);
+            for &j in &order.prefix(5) {
+                e.eliminate(j).unwrap();
+            }
+            let s = e.order().to_vec();
+            let a = Mat::from_fn(5, 5, |i, j| -k[(s[i], s[j])]);
+            let b: Vec<f64> = (0..5).map(|i| (i as f64 - 1.5) * 0.7).collect();
+            let rhs = Mat::from_fn(5, 1, |i, _| b[i]);
+            let x = faer::linalg::solvers::Solve::solve(&a.partial_piv_lu(), rhs.as_ref());
+            let at = a.transpose().to_owned();
+            let z = faer::linalg::solvers::Solve::solve(&at.partial_piv_lu(), rhs.as_ref());
+            let (got_x, got_z) = (e.solve_eliminated(&b), e.solve_eliminated_transposed(&b));
+            let sx = (0..5).fold(0.0, |m: f64, i| m.max(x[(i, 0)].abs()));
+            let sz = (0..5).fold(0.0, |m: f64, i| m.max(z[(i, 0)].abs()));
+            for i in 0..5 {
+                assert!(
+                    (got_x[i] - x[(i, 0)]).abs() < 1e-9 * sx,
+                    "{seed}: {got_x:?}"
+                );
+                assert!(
+                    (got_z[i] - z[(i, 0)]).abs() < 1e-9 * sz,
+                    "{seed}: {got_z:?}"
+                );
+            }
+            // With b = 1 the sums of inverse_sums.
+            let (x1, z1) = e.inverse_sums();
+            assert_eq!(e.solve_eliminated(&[1.0; 5]), x1);
+            assert_eq!(e.solve_eliminated_transposed(&[1.0; 5]), z1);
         }
     }
 

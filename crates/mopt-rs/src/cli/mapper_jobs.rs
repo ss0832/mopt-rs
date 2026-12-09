@@ -1138,6 +1138,7 @@ impl MapperJobs for CommandJobs<'_> {
                 interrupted: true,
                 seam_check_failed: false,
                 seam: None,
+                vibrations: None,
             });
         }
         let sys = start.require_structure(label)?;

@@ -64,6 +64,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build the reference of the Rust library
+        # A warning of rustdoc (a broken or private link in a doc comment) fails the build.
+        env:
+          RUSTDOCFLAGS: -D warnings
         run: |
           cargo doc --no-deps -p mopt-rs
           mkdir -p docs/build/rustdoc

@@ -308,6 +308,17 @@ fn run_inner(
     } else {
         None
     };
+    // The free energies of the nodes of structures, at the temperature and the standard state
+    // of the run; the report holds its temperature at them.
+    let free_conditions =
+        objective
+            .is_none()
+            .then_some(crate::workflow::mapper::free_energy::FreeEnergyConditions {
+                temperature: config.settings.temperature,
+                pressure: config.settings.pressure,
+                concentration: config.settings.concentration,
+                crossings: config.settings.crossing_models.free_energy,
+            });
     let inputs = match (&config.single_points, &config.remap, &objective) {
         // The inputs of the first network of a run of single points, as its network has them
         // (the network of the run is that one with other energies).
@@ -794,6 +805,13 @@ fn run_inner(
             &dir.join(RUN_SETTINGS_FILE),
             format!("{}\n", config.settings_document).as_bytes(),
         )?;
+        // The conditions of the free energies, for a page written again from the files.
+        if let Some(c) = &free_conditions {
+            write_whole(
+                &dir.join(super::mapper_report::FREE_CONDITIONS_FILE),
+                super::mapper_report::free_conditions_text(c).as_bytes(),
+            )?;
+        }
         // The structure the built-in GFN-FF of the run sets its topology up from, for a
         // command that starts from a result of the run (-calc_opt topology=FILE).
         let given = steps
@@ -947,13 +965,35 @@ fn run_inner(
              default); the free energies where vibrations are known are kept for the kinetics \
              at the end and the report"
         });
+        if s.crossings && !s.states.is_empty() {
+            log.info(if !s.crossing_models.free_energy {
+                "Crossing points: no free energies (crossing_free_energy=off); they are counted \
+                 by their electronic energies"
+            } else if s.crossing_models.seam_check {
+                "Crossing points: free energies from their vibrations within the seam, which \
+                 the check within the seam gives (crossing_free_energy=on, the default; \
+                 electronic degeneracy the smaller multiplicity of the two states; those of \
+                 conical intersections are estimates)"
+            } else {
+                "Crossing points: no free energies without the check within the seam \
+                 (crossing_seam_check=off); they are counted by their electronic energies"
+            });
+        }
     }
     log.info(&format!(
         "Method: {}; priority: {} at {} K; duplicates: {} and energies within {} kcal/mol{}; \
          jobs: {}; seed {}",
         method.name(),
         priority.name(),
-        s.temperature,
+        // The temperature of a kinetic priority is its own (rcmc_temperature_K or
+        // kinetics_temperature, also a list taken in turn), else that of the run.
+        if s.priority.eq_ignore_ascii_case("kinetics") {
+            kinetic_options
+                .get("temperature")
+                .map_or_else(|| s.temperature.to_string(), |t| t.replace(',', ", "))
+        } else {
+            s.temperature.to_string()
+        },
         if objective.is_some() {
             format!(
                 "a distance below {} (in the units of the variables)",
@@ -1282,13 +1322,7 @@ fn run_inner(
             verify_minima: s.verify_minima,
             // The free energies of the nodes of structures, at the temperature and the standard
             // state of the run.
-            free_energies: objective.is_none().then_some(
-                crate::workflow::mapper::free_energy::FreeEnergyConditions {
-                    temperature: s.temperature,
-                    pressure: s.pressure,
-                    concentration: s.concentration,
-                },
-            ),
+            free_energies: free_conditions,
             queue_free_energies: s.queue_free_energies,
         },
     );
@@ -1391,7 +1425,12 @@ fn run_inner(
             config.settings,
             config.document.to_string_pretty()
         ),
-        config.report.clone(),
+        {
+            // The page holds its temperature at that of the free energies of the run.
+            let mut options = config.report.clone();
+            options.free_conditions = free_conditions;
+            options
+        },
     )
     .with_log(log.clone());
     if objective.is_some() {
@@ -1489,8 +1528,31 @@ fn run_inner(
         network.warnings.len(),
         dir.join(NETWORK_FILE).display()
     ));
+    // The crossing points with free energies from their vibrations within the seam (2.4.1).
+    let (crossings_g, estimates) =
+        crate::workflow::mapper::free_energy::crossing_free_energies(&network);
+    if !crossings_g.is_empty() {
+        log.info(&format!(
+            "Free energies of the crossing points from their vibrations within the seam \
+             (crossing_free_energy; the electronic degeneracy of a crossing point is the smaller \
+             multiplicity of its two states): {}{}",
+            crossings_g.join(", "),
+            if estimates.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "; estimates (conical intersections: the curvature of the coupling within \
+                     the seam is left out): {}",
+                    estimates.join(", ")
+                )
+            }
+        ));
+    }
     // The nodes counted by their electronic energy among nodes with free energies.
-    let electronic = crate::workflow::mapper::free_energy::electronic_only(&network);
+    let electronic = crate::workflow::mapper::free_energy::electronic_only(
+        &network,
+        s.crossing_models.free_energy,
+    );
     if !electronic.is_empty() {
         log.warn(&format!(
             "Free energies at {} K and {} Pa{}: {} node(s) have no wavenumbers and are counted by \

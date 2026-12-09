@@ -121,11 +121,32 @@ pub fn smiles_structure(text: &str, seed: u64) -> MoptResult<(Structure, f64)> {
     ))
 }
 
-/// [`smiles_structure`] as atoms (the comment names the SMILES and the energy).
+/// [`smiles_structure`] as atoms (the comment names the SMILES and the energy, or is the line
+/// `charge multiplicity` of a charged or open-shell molecule: [`state_comment`]).
 pub fn from_smiles(text: &str, seed: u64) -> MoptResult<(Atoms, f64)> {
     let (s, energy) = smiles_structure(text, seed)?;
     let comment = format!("{} (moledit smiles, UFF {energy:.4} kcal/mol)", text.trim());
+    let z: Vec<u8> = s.molecule.atoms.iter().map(|a| a.z).collect();
+    let comment = state_comment(&z, i64::from(s.molecule.total_charge()), None, comment);
     Ok((atoms_of(&s, comment), energy))
+}
+
+/// The comment line of a structure that `moledit` writes: the line `charge multiplicity`, from
+/// which every command reads the state, where the structure is charged or has an odd number of
+/// electrons (or `multiplicity` is not 1), else `comment` (a neutral singlet, the state of a file
+/// without that line). `multiplicity` is taken where it fits the number of electrons; otherwise
+/// (or without it) a doublet for an odd number and a singlet for an even one.
+pub fn state_comment(z: &[u8], charge: i64, multiplicity: Option<i64>, comment: String) -> String {
+    let electrons: i64 = z.iter().map(|&x| i64::from(x)).sum::<i64>() - charge;
+    let odd = electrons.rem_euclid(2);
+    let m = multiplicity
+        .filter(|&m| m >= 1 && (m - 1).rem_euclid(2) == odd)
+        .unwrap_or(if odd == 1 { 2 } else { 1 });
+    if charge == 0 && m == 1 {
+        comment
+    } else {
+        format!("{charge} {m}")
+    }
 }
 
 /// The graph of `atoms` (bond orders and charges perceived from the geometry, total charge

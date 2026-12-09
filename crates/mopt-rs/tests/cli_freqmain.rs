@@ -118,7 +118,11 @@ fn the_reports_of_optmain_freq_for_a_given_structure() {
 fn commands_take_a_hyphen_for_an_underscore() {
     let help = ["-h".to_string()];
     for name in [
+        "run-autots",
+        "run-mapper",
+        "run-rcmc",
         "run-kinetics",
+        "run-automecp",
         "run-biasopt",
         "run-bde",
         "run-descriptors",

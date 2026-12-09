@@ -27,6 +27,7 @@ The directories below were made for mopt-rs 2.2.0 (they are not in MultiOptPy):
 | `etmain/ferrocene_pair.xyz`, `etmain/vanadium_hexaaqua_pair.xyz` | pairs of metal complexes for the hop of a charge (idealised structures; the run optimizes each complex in both charges) | built for this page; self-exchange of metal complexes is the subject of A. Mutsuji, K. Saita, S. Maeda, RSC Adv. 2023, 13, 32097 |
 | `biasopt_lj7/` | three minima and three transition states of the argon cluster and the settings of `run_biasopt` with a kinetic objective, from the energies and (`settings_free_energy.json`) from the Gibbs free energies | stationary points of the run of `mapper_lj7/` |
 | `biasopt_pd/` | Pd(BiCl3) with allyl bromide: the pi complex, the transition state of the oxidative addition, and the allyl complex (g-xTB through `gxtb-rs-python`), and the settings of `run_biasopt` with BiCl3 as a virtual ligand | found with mopt-rs for this page; the virtual-ligand strategy is that of W. Matsuoka, Y. Harabuchi, S. Maeda, ACS Catal. 2022, 12, 3752 |
+| `biasopt_descriptors/` | the chair of cyclohexane and benzene (minima of the built-in g-xTB) and the settings of `run_biasopt` with differentiable descriptors: a bias on the Cremer-Pople `theta` and the angle as the objective, a force on the bond alternation and HOMA as the objective | built from SMILES with `moledit smiles` and optimized with `optmain -os gxtb -tcc` for mopt-rs 2.4.1 |
 
 The directories below were made for mopt-rs 2.4.0:
 

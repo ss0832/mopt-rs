@@ -46,7 +46,7 @@
 //! program does not make: the result is the density of a Fock matrix built from a density and
 //! diagonalized as is). The program solves the bordered DIIS system by an LU factorization; here
 //! the least-squares problem is solved by a QR factorization of the differences of the residuals
-//! ([`Pulay`]), which keeps the digits of small residuals next to large ones. The counts are the
+//! (`Pulay`), which keeps the digits of small residuals next to large ones. The counts are the
 //! program's (its own plus the unmixed one: AuCl 30, TbCl3 31, EuCl3 13) and so are the solutions
 //! of open f shells, where the first iterations decide between solutions that are close
 //! together (test `the_mixer_reaches_the_solutions_of_the_program`).

@@ -513,6 +513,114 @@ fn transition_states_and_crossing_points_of_two_spin_states() {
     assert_eq!(read.states, run.network.states);
 }
 
+/// The crossing points of a network: those of `kind`.
+fn crossing_nodes(net: &Network) -> Vec<&Node> {
+    net.nodes
+        .iter()
+        .filter(|n| matches!(n.kind, NodeKind::Crossing { .. }))
+        .collect()
+}
+
+/// The line of `label` in a table whose first or second column is the label.
+fn line_of<'a>(table: &'a str, label: &str) -> Option<&'a str> {
+    table.lines().find(|l| {
+        let mut cells = l.split(',');
+        let first = cells.next();
+        first == Some(label) || cells.next() == Some(label)
+    })
+}
+
+#[test]
+fn crossing_points_have_free_energies_from_their_vibrations_within_the_seam() {
+    use mopt_rs::workflow::mapper::free_energy::{gibbs, FreeEnergyConditions};
+    let dir = scratch("mecp_free");
+    let c = config(
+        &dir,
+        &[
+            "-map_opt",
+            "states=0,1;0,3",
+            DIRECT[0],
+            DIRECT[1],
+            "kinetics=on",
+        ],
+    );
+    let run = run_with_parts(&c, &dir, None, &registry(), &parts(), &mut []).unwrap();
+    check(&run, CrossingKind::Mecp, false);
+    let net = &run.network;
+    let s = summary(net);
+    let crossings = crossing_nodes(net);
+    assert_eq!(crossings.len(), 2, "{s}");
+    // The temperature of the run (300 K by default) and 1 atm.
+    let at = FreeEnergyConditions::at(300.0);
+    let nodes_csv = std::fs::read_to_string(run.directory.join("nodes.csv")).unwrap();
+    let rates = std::fs::read_to_string(run.directory.join("kinetics").join("rates.csv")).unwrap();
+    for x in &crossings {
+        // 3N - 7 = 2 vibrations within the seam (three atoms, one direction across the
+        // seam), all real at a minimum of the seam, exact for two spin states.
+        let w = x
+            .frequencies
+            .as_ref()
+            .unwrap_or_else(|| panic!("{}: no vibrations within the seam\n{s}", x.label()));
+        assert_eq!(w.len(), 2, "{w:?}\n{s}");
+        assert!(w.iter().all(|&v| v > 0.0), "{w:?}");
+        assert!(!x.frequencies_estimate);
+        // Their free energy with one spin channel of the singlet and the triplet.
+        let g = x
+            .free_energy
+            .unwrap_or_else(|| panic!("{}: no G\n{s}", x.label()));
+        let expected = gibbs(x.system.structure().unwrap(), w, x.energy, 1, &at).unwrap();
+        assert!((g - expected).abs() < 1e-12, "{g} against {expected}");
+        // The translations and rotations of three argon atoms outweigh the zero-point energy
+        // of the two soft vibrations: the free energy lies well below the energy.
+        assert!(g < x.energy - 1e-3, "{g} {}", x.energy);
+        // nodes.csv counts it by its free energy.
+        let line = line_of(&nodes_csv, &x.label()).unwrap_or_else(|| panic!("{nodes_csv}"));
+        assert!(line.contains(&format!(",{g:.12},free,")), "{line}");
+        // The kinetics at the end: the crossing edge is a step at that free energy.
+        let step = line_of(&rates, &x.label()).unwrap_or_else(|| panic!("{rates}"));
+        let cells: Vec<&str> = step.split(',').collect();
+        assert_eq!(cells[1], "crossing", "{step}");
+        let energy: f64 = cells[4].parse().unwrap();
+        assert!((energy - g).abs() < 1e-9, "{step}: {energy} against {g}");
+    }
+    // The network file keeps the vibrations and the free energies (the restart reads them).
+    let file = run.directory.join("reaction_network.json");
+    let doc = JsonValue::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let (read, _) = mopt_rs::workflow::mapper::network_json::from_json(&doc).unwrap();
+    for x in &crossings {
+        assert_eq!(read.nodes[x.id].frequencies, x.frequencies);
+        assert_eq!(read.nodes[x.id].free_energy, x.free_energy);
+    }
+    let log = std::fs::read_to_string(run.directory.join("mopt.log")).unwrap();
+    assert!(
+        log.contains("Free energies of the crossing points from their vibrations within the seam"),
+        "{log}"
+    );
+
+    // Switched off: the crossing points are counted by their electronic energies (2.4.0).
+    let dir = scratch("mecp_free_off");
+    let c = config(
+        &dir,
+        &[
+            "-map_opt",
+            "states=0,1;0,3",
+            DIRECT[0],
+            DIRECT[1],
+            "crossing_free_energy=off",
+        ],
+    );
+    let off = run_with_parts(&c, &dir, None, &registry(), &parts(), &mut []).unwrap();
+    check(&off, CrossingKind::Mecp, false);
+    let nodes_csv = std::fs::read_to_string(off.directory.join("nodes.csv")).unwrap();
+    for x in crossing_nodes(&off.network) {
+        assert!(x.frequencies.is_none() && x.free_energy.is_none());
+        let line = line_of(&nodes_csv, &x.label()).unwrap();
+        assert!(line.contains(",electronic,"), "{line}");
+    }
+    // The minima keep theirs either way.
+    assert!(off.network.minima().all(|n| n.free_energy.is_some()));
+}
+
 #[test]
 fn transition_states_and_conical_intersections_of_two_roots() {
     let dir = scratch("meci");
@@ -522,6 +630,25 @@ fn transition_states_and_conical_intersections_of_two_roots() {
     );
     let run = run_with_parts(&c, &dir, None, &registry(), &parts(), &mut []).unwrap();
     check(&run, CrossingKind::Meci, true);
+    // Free energies from the vibrations within the seam: an estimate where the branching
+    // plane has two directions (3N - 8 = 1 vibration), exact where the two roots of the model
+    // cross without a cone (one direction, 3N - 7 = 2), as the check of the plane finds.
+    let nodes_csv = std::fs::read_to_string(run.directory.join("nodes.csv")).unwrap();
+    for x in crossing_nodes(&run.network) {
+        let w = x
+            .frequencies
+            .as_ref()
+            .expect("the vibrations within the seam");
+        assert!(x.free_energy.is_some());
+        assert_eq!(x.frequencies_estimate, w.len() == 1, "{w:?}");
+        let basis = if x.frequencies_estimate {
+            ",free_estimate,"
+        } else {
+            ",free,"
+        };
+        let line = line_of(&nodes_csv, &x.label()).unwrap();
+        assert!(line.contains(basis), "{line}");
+    }
 }
 
 #[test]
@@ -897,6 +1024,32 @@ fn run_automecp_finds_the_crossing_points_of_the_pushes_it_is_given() {
             .starts_with("MECP0,MECP,PES1,PES2,"),
         "{text}"
     );
+    // Every crossing point has its free energy from its vibrations within the seam (2.4.1),
+    // and the summary gives it, how far it lies above the free energies of the two minima,
+    // and that it is counted by it.
+    let header: Vec<&str> = text.lines().next().unwrap().split(',').collect();
+    let column = |name: &str| header.iter().position(|h| *h == name).unwrap();
+    for (line, e) in text.lines().skip(1).zip(&net.crossing_edges) {
+        let x = &net.nodes[e.crossing];
+        let g = x
+            .free_energy
+            .unwrap_or_else(|| panic!("{}: no G\n{s}", x.label()));
+        // The column of the check within the seam is quoted and has no comma.
+        let cells: Vec<&str> = line.split(',').collect();
+        assert_eq!(cells.len(), header.len(), "{line}");
+        let found: f64 = cells[column("free_energy_hartree")].parse().unwrap();
+        assert!((found - g).abs() < 1e-9, "{line}");
+        for (side, name) in [
+            (0, "free_above_end_1_kcal_mol"),
+            (1, "free_above_end_2_kcal_mol"),
+        ] {
+            let end = &net.nodes[e.ends[side].unwrap()];
+            let above: f64 = cells[column(name)].parse().unwrap();
+            let expected = (g - end.free_energy.unwrap()) * Units::HARTREE_TO_KCAL_MOL;
+            assert!((above - expected).abs() < 1e-3, "{line}");
+        }
+        assert_eq!(cells[column("energy_basis")], "free", "{line}");
+    }
     let out = dir.join("automecp_output");
     assert_eq!(run.directory, out);
     for f in [

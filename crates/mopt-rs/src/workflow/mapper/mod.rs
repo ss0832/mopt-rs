@@ -95,7 +95,7 @@ pub use method::{
     FrameSink, HigherSaddleSettings, HisdOutcome, IrcBranch, IrcOutcome, Job, JobContext,
     JobOutcome, MapperJobs, MetaIrc, MethodRegistry, MethodSettings, OptimizeRequest, Optimized,
     OrderedSaddle, PairSearchOutcome, PairSearchRequest, PathPoint, PointMode, PointModes,
-    SaddleEnd, Stage, Stationary, Task, TsConformerSearch,
+    SaddleEnd, SeamVibrations, Stage, Stationary, Task, TsConformerSearch,
 };
 pub use nanoreactor::{Nanoreactor, NanoreactorSettings};
 pub use network::{

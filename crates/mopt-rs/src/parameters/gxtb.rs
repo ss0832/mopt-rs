@@ -64,7 +64,7 @@ pub const GXTB_CN_CUTOFF: f64 = 25.0;
 /// Steepness of the q-vSZP basis CN, Rc = `QVSZP_COV_RADII`_A + `QVSZP_COV_RADII`_B (spec §2).
 pub const BASIS_CN_KCN: f64 = 3.75;
 
-/// Smoothed square root f(CN) = sqrt(CN + [0]) - [1] that replaces every sqrt(CN) of v1.1
+/// Smoothed square root `f(CN) = sqrt(CN + [0]) - [1]` that replaces every sqrt(CN) of v1.1
 /// (spec §2; `qeff_sqrt_reg`, equal to `scalars.repulsion.sqrt_cn_regularisation`). The
 /// H0 self-energy keeps the raw CN.
 pub const SQRT_CN_REG: [f64; 2] = [1e-12, 1e-06];
@@ -76,10 +76,10 @@ pub const H0_SHPOLY2_PREFACTOR: f64 = 2.0;
 /// Coefficient of the R^2/(rad_A + rad_B) term of the H0 distance polynomial (spec §4.5).
 pub const H0_SHPOLY4_PREFACTOR: f64 = 0.0804696812;
 
-/// Factor of the H0 shell factor K(l, l') of d-f pairs (spec §4.5, [D]).
+/// Factor of the H0 shell factor K(l, l') of d-f pairs (spec §4.5, \[D\]).
 pub const H0_KSHELL_DF_FACTOR: f64 = 1.5;
 
-/// H0 radii: rad(Z) = `D4_COVALENT_RAD_D3`[Z - 1] * [0] / [1] * [2], evaluated in this
+/// H0 radii: `rad(Z) = D4_COVALENT_RAD_D3[Z - 1] * [0] / [1] * [2]`, evaluated in this
 /// order, except `H0_RAD_OVERRIDES` (spec §4.5 `get_rad`).
 pub const H0_RAD_FACTOR: [f64; 3] = [0.75, 1.8897261246204404, 1.889725949];
 
@@ -308,7 +308,7 @@ pub static PA_CN_RCOV: [f64; 103] = [
 ];
 
 /// `pa_cn_average`: only read by the program's parameter export; equal to `EEQBC_AVG_CN`,
-/// unused by the energy (spec §3.1, [D]).
+/// unused by the energy (spec §3.1, \[D\]).
 pub static PA_CN_AVERAGE: [f64; 103] = [
     0.39211, 0.08106, 0.99101, 0.74995, 1.15437, 1.66914,
     1.42503, 0.87181, 0.6334, 0.08767, 0.87406, 0.87548,

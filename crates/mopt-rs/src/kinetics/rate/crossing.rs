@@ -26,6 +26,12 @@
 //! when the product of the slopes (`slope_product`) is given and positive; without it the
 //! crossing is taken as peaked.
 //!
+//! The factor is that of one spin channel: the electronic degeneracy of the crossing point of
+//! a mapper network is the number of channels in which its two states are coupled
+//! ([`crate::workflow::mapper::free_energy::crossing_degeneracy`], in its free energy), so
+//! that `H12` of two spin states is the coupling of one channel (for a singlet and a triplet
+//! the root of the sum of the squares of the couplings to the three components).
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.

@@ -5,7 +5,7 @@ and periodic systems, maps reaction networks, and solves their kinetics. It is w
 Rust and runs as command-line programs, as a Python package (`mopt-py`, imported as
 `mopt_rs`), and as an MCP server for agents.
 
-> Status: `2.4.0`. The command-line options are listed in
+> Status: `2.4.1`. The command-line options are listed in
 > `docs/source/cli_reference.md`; what is known not to work is in
 > `docs/source/open_issues.md`.
 
@@ -66,7 +66,7 @@ from the source). The distribution is called `mopt-py` and is imported as `mopt_
 (`import mopt_rs`); it comes with the commands `optmain`, `nebmain`, `ieipmain`, `mdmain`,
 `confsearch`, `relaxedscan`, `orientsearch`, `freqmain`, `ircmain`, `etmain`, `run_autots`,
 `run_automecp`, `run_mapper`, `run_kinetics`, `run_rcmc`, `run_biasopt`, `run_bde`, `run_descriptors`, and
-`moledit` (`run-kinetics`, `run-biasopt`, `run-bde` and `run-descriptors` with a hyphen as well), `mopt-py
+`moledit` (every `run_` command with a hyphen as well: `run-mapper`, `run-autots`, `run-automecp`, `run-rcmc`, `run-kinetics`, `run-biasopt`, `run-bde`, `run-descriptors`), `mopt-py
 COMMAND ...` for any of them, and `mopt-mcp` (the MCP server). The
 engines built into mopt-rs need nothing else: `-os gxtb` (g-xTB 2.0.1, preliminary, for
 molecules of H to Lr), `-os gfn2xtb`, `-os gfn1xtb`, `-os gfn0xtb`, and `-os gfnff`

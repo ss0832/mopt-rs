@@ -107,11 +107,22 @@ fn path(run: &IrcmainResult) -> Vec<MolecularSystem> {
     .collect()
 }
 
+/// The largest distance of an atom from the plane z = 0 of the transition state (Bohr).
+fn off_the_plane(sys: &MolecularSystem) -> f64 {
+    let x = sys.coords_flat_bohr();
+    (0..sys.n_atoms()).fold(0.0_f64, |m, a| m.max(x[3 * a + 2].abs()))
+}
+
 #[test]
 fn the_path_keeps_a_fixed_atom_and_a_held_bond_and_reaches_both_minima() {
     let ts = read_xyz_file(transition_state(), SpinCharge::default(), None).unwrap();
+    assert!(off_the_plane(&ts) < 1e-9);
+    // The nitrogen atom fixed: before 2.4.1 the stiffness across the constraints grew a
+    // hundredfold with every update of the Hessian, the path left the plane of the molecule at
+    // its eleventh point and the IRC stopped with an eigendecomposition that did not converge.
     for (name, arguments) in [
         ("fixed", vec!["-fix", "1"]),
+        ("fixed_n", vec!["-fix", "2"]),
         ("bond", vec!["-pc", "bond", "1,2"]),
     ] {
         let base = scratch(name);
@@ -128,11 +139,16 @@ fn the_path_keeps_a_fixed_atom_and_a_held_bond_and_reaches_both_minima() {
         let structures = path(&run);
         assert!(structures.len() > 20, "{name}: {}", structures.len());
         for sys in &structures {
+            // Nothing pushes an atom out of the plane of the molecule (rounding leaves 2e-6 Bohr
+            // with the carbon atom fixed; before 2.4.1 the nitrogen-fixed path left it by 0.5).
+            assert!(off_the_plane(sys) < 1e-4, "{name}: {}", off_the_plane(sys));
             match name {
-                // The carbon atom does not move (the files have Angstrom with 12 digits).
-                "fixed" => {
+                // The carbon (nitrogen) atom does not move (the files have Angstrom with 12
+                // digits).
+                "fixed" | "fixed_n" => {
+                    let atom = if name == "fixed" { 0 } else { 1 };
                     let (a, b) = (sys.coords_flat_bohr(), ts.coords_flat_bohr());
-                    for k in 0..3 {
+                    for k in 3 * atom..3 * atom + 3 {
                         assert!((a[k] - b[k]).abs() < 1e-8, "{name}: {} {}", a[k], b[k]);
                     }
                 }
@@ -149,6 +165,36 @@ fn the_path_keeps_a_fixed_atom_and_a_held_bond_and_reaches_both_minima() {
         let found = ends(&run);
         assert!(found[0].0 < 2.4 && found[0].1 > 3.7, "{name}: {found:?}");
         assert!(found[1].1 < 2.3 && found[1].0 > 3.7, "{name}: {found:?}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A fixed atom with another hard constraint: before 2.4.1 the growing stiffness across the
+/// constraints stopped both (`-fix 2 -pc bond 1,3`: "the next point of the path is not
+/// finite"). Both sides now end at a minimum within the constraints.
+#[test]
+fn a_fixed_atom_and_a_held_bond_together() {
+    let ts = read_xyz_file(transition_state(), SpinCharge::default(), None).unwrap();
+    for (name, held) in [("fixed_ch", (0, 2)), ("fixed_cn", (0, 1))] {
+        let base = scratch(name);
+        let pair = format!("{},{}", held.0 + 1, held.1 + 1);
+        let run = irc(&base, &["-fix", "2", "-pc", "bond", &pair]);
+        assert_eq!(run.irc.kind, Some(StartKind::TransitionState), "{name}");
+        let end = run.irc.end.as_ref().unwrap();
+        assert!(
+            end.branches.iter().all(|b| b.end == BranchEnd::Converged),
+            "{name}: {:?}",
+            end.branches
+        );
+        for sys in &path(&run) {
+            assert!(off_the_plane(sys) < 1e-4, "{name}: {}", off_the_plane(sys));
+            let (a, b) = (sys.coords_flat_bohr(), ts.coords_flat_bohr());
+            for k in 3..6 {
+                assert!((a[k] - b[k]).abs() < 1e-8, "{name}: {} {}", a[k], b[k]);
+            }
+            let (d, d0) = (distance(sys, held.0, held.1), distance(&ts, held.0, held.1));
+            assert!((d - d0).abs() < 1e-7, "{name}: {d} {d0}");
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 }

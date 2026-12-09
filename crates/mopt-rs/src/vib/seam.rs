@@ -30,8 +30,17 @@
 //! coupling within the seam is not known and is left out, so the frequencies of a conical
 //! intersection are an estimate.
 //!
-//! Thermodynamic functions are not given: a crossing point is not a stationary point of a
-//! surface on which a molecule is in equilibrium.
+//! Thermodynamic functions are not given here: a crossing point is not a stationary point of
+//! a surface on which a molecule is in equilibrium. As the bottleneck of a step between the two
+//! states, however, a minimum-energy crossing point is the transition state of non-adiabatic
+//! transition state theory, whose density of states is that of the modes within the seam
+//! (Lorquet, Leyh-Nihant, J. Phys. Chem. 1988, 92, 4778; Harvey, Aschi, Phys. Chem. Chem.
+//! Phys. 1999, 1, 5555; Harvey, Phys. Chem. Chem. Phys. 2007, 9, 331): the reaction-network
+//! mapper keeps these vibrations with every crossing point it checks and gives the point the
+//! free energy of a transition state from them, with the electronic degeneracy of the spin
+//! channels its two states are coupled in (`crossing_free_energy`, 2.4.1;
+//! [`crate::workflow::mapper::free_energy`]). For a conical intersection that free energy
+//! inherits the estimate of the frequencies.
 //!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!

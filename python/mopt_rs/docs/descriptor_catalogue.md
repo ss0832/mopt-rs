@@ -58,7 +58,15 @@ optmain complex.xyz -os gxtb -ubias "0.01 * (cone_angle(1, 2, [2-14]) - 160 * de
   `-ubias` take the defaults.
 - **Where a descriptor is not differentiable** the table says so (a planar ring for its root
   mean square height, the ideal chair for the puckering angle theta, zero offset for the slip of
-  a stacked ring, ...). The exact derivatives exist everywhere else.
+  a stacked ring, ...). The exact derivatives exist everywhere else. At such a point the
+  derivatives the descriptors give are finite (the derivative of one side, or zero across the
+  kink), never infinite or not a number, and so are those of an expression of `-ubias` and its
+  Hessian: the test `descriptor_derivatives` checks this at planar benzene, the ideal chair, a
+  metal over the centre of a ring, the sandwich and T-shaped dimers, a C-H on the axis of a
+  ring, methane and planar BH3, and the exact derivatives against central differences off them
+  (2.4.1). A bias that is to take a structure off such a point exerts no force there along the
+  kink; the noise of an optimized structure is enough to start it (`ring_planarity` from the
+  planar minimum of benzene in a run with g-xTB).
 - **Cost.** Most descriptors cost about as much as a few angles. Those on grids or surfaces
   do not: for a metal and a ligand of 15 atoms (test build, opt-level 1) `buried_volume` takes
   0.7 s for the gradient and 28 s with the exact Hessian, `solid_cone_angle` 0.015 s and 0.8 s,
@@ -203,7 +211,11 @@ structure, 198 electronic). `run_descriptors -desc CLASS` takes them by class:
 - **`cpsa`**: the 25 charged partial surface areas of Stanton and Jurs (PPSA, PNSA, DPSA, FPSA,
   FNSA, WPSA, WNSA of orders 1 to 3, RPCG, RNCG, RPCS, RNCS) of the Loewdin charges, with the
   solvent-accessible areas of the atoms (Shrake and Rupley, 1000 points per atom, a probe of
-  1.4 Angstrom, the radii of the steric descriptors) in Angstrom^2.
+  1.4 Angstrom, the radii of the steric descriptors) in Angstrom^2. The points lie in the frame of
+  the principal axes of the atoms (2.4.1), so that a turned molecule has the same areas; the
+  counted points still make the areas differ from exact ones by about a per cent (more for a
+  small sum such as the PNSA of mostly buried atoms), and axes of equal moments (a symmetric or
+  spherical top) leave a turn about them free.
 - **`charge-statistics`**: the largest and smallest charge, the sums of the positive, negative
   and absolute charges, the mean absolute charge and the polarity `q_max - q_min`, Mulliken and
   Loewdin.

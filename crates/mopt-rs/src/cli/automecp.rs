@@ -445,13 +445,17 @@ pub fn mapper_document(config: &AutomecpConfig, document: &JsonValue) -> MoptRes
 /// minima; a point reached with other minima has a line per pair): the crossing point, its
 /// kind, its two states, its energy (the mean of the two states), the minima of its two sides
 /// with their energies, how far it lies above each, the norm of the gradient difference, the
-/// file of its meta-IRC paths, the gap (the first state minus the second), and the check within
-/// the seam (the imaginary modes, and what that makes of the point).
+/// file of its meta-IRC paths, the gap (the first state minus the second), the check within
+/// the seam (the imaginary modes, and what that makes of the point), and (2.4.1) its free
+/// energy from its vibrations within the seam, how far that lies above the free energy of each
+/// minimum, and what the point is counted by (`free`, `free_estimate` for a conical
+/// intersection, `electronic` where it has no free energy; as `energy_basis` of `nodes.csv`).
 pub fn summary_csv(network: &Network) -> String {
     let mut out = String::from(
         "crossing,kind,state_1,state_2,energy_hartree,end_1,end_1_energy_hartree,\
          above_end_1_kcal_mol,end_2,end_2_energy_hartree,above_end_2_kcal_mol,\
-         gradient_difference_hartree_bohr,paths,gap_hartree,seam_imaginary_modes,seam\n",
+         gradient_difference_hartree_bohr,paths,gap_hartree,seam_imaginary_modes,seam,\
+         free_energy_hartree,free_above_end_1_kcal_mol,free_above_end_2_kcal_mol,energy_basis\n",
     );
     for e in &network.crossing_edges {
         let Some(node) = network.nodes.get(e.crossing) else {
@@ -495,7 +499,7 @@ pub fn summary_csv(network: &Network) -> String {
             Some(s) => (String::new(), s.describe()),
             None => (String::new(), String::new()),
         };
-        let _ = writeln!(
+        let _ = write!(
             out,
             ",{},{},{},{},\"{}\"",
             e.gradient_difference
@@ -504,6 +508,31 @@ pub fn summary_csv(network: &Network) -> String {
             e.gap.map_or_else(String::new, |g| format!("{g:.6e}")),
             modes,
             seam.replace('"', "'")
+        );
+        // The free energy of the crossing point and how far it lies above those of the minima
+        // that have one.
+        let _ = write!(
+            out,
+            ",{}",
+            node.free_energy
+                .map_or_else(String::new, |g| format!("{g:.10}"))
+        );
+        for side in 0..2 {
+            let above = e.ends[side]
+                .and_then(|id| network.nodes.get(id))
+                .and_then(|end| {
+                    Some((node.free_energy? - end.free_energy?) * Units::HARTREE_TO_KCAL_MOL)
+                });
+            let _ = write!(
+                out,
+                ",{}",
+                above.map_or_else(String::new, |a| format!("{a:.3}"))
+            );
+        }
+        let _ = writeln!(
+            out,
+            ",{}",
+            crate::workflow::mapper::free_energy::basis(node)
         );
     }
     out

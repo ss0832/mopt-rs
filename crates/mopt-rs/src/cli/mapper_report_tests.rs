@@ -321,6 +321,36 @@ fn the_path_code_matches_by_molecules_and_the_viewer_tells_its_radii() {
     assert!(crate::cli::autots_report::VIEWER.contains("radius: RADIUS"));
 }
 
+/// `draw()` of a figure declares no `var` of the figure's own state: a `var` is hoisted to the
+/// whole function, so one named `ox` (2.4.0, the labels pushed apart) hid the offsets of the
+/// figure from everything drawn before it, and the circles of the species, the surface behind the
+/// map, the curved IRC links and the bands of the layers were drawn at NaN.
+#[test]
+fn the_drawing_of_a_figure_keeps_the_figure_state_in_view() {
+    let script = crate::cli::mapper_report_script::NETWORK_SCRIPT;
+    let figure = script.find("function Figure(").expect("Figure");
+    let start = figure
+        + script[figure..]
+            .find("    function draw() {")
+            .expect("draw");
+    let end = start + script[start..].find("\n    }\n").expect("end of draw");
+    let body = &script[start..end];
+    let state = [
+        "ox", "oy", "s", "W", "H", "sFit", "has", "idx", "xs", "ys", "many", "hsAt", "groups",
+    ];
+    let mut declared = Vec::new();
+    for (at, _) in body.match_indices("var ") {
+        let statement = body[at + 4..].split(';').next().unwrap_or("");
+        for part in statement.split(',') {
+            let name = part.split('=').next().unwrap_or("").trim();
+            if state.contains(&name) {
+                declared.push(name.to_string());
+            }
+        }
+    }
+    assert!(declared.is_empty(), "draw() declares {declared:?}");
+}
+
 #[test]
 fn the_page_is_written_again_from_a_run_directory() {
     let dir = std::env::temp_dir().join(format!("mopt_mapper_report_{}", std::process::id()));

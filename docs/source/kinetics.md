@@ -127,6 +127,27 @@ change the diabatic state: `2 P (1 - P)` with the phase of the two passages aver
 slopes (`slope_product`, Hartree^2/Bohr^2); without it a crossing is taken as peaked, as
 before.
 
+**The free energy of a crossing point** (2.4.1). A crossing edge of a network of
+`run_mapper` carries the vibrations of its crossing point within the seam (`frequencies_cm1`
+of the node, from the check within the seam; [mapper.md](mapper.md), "The free energy of a
+crossing point"), so that `tst`, `auto` and `rrkm` count its states like those of a
+transition state, the direction across the seam in the place of the imaginary mode
+(non-adiabatic transition state theory; Harvey, Phys. Chem. Chem. Phys. 2007, 9, 331). Its
+electronic degeneracy (the `multiplicity` of the bottleneck) is the number of spin channels in
+which the two states are coupled, the smaller of their multiplicities (before 2.4.1: the
+multiplicity of the first state of the pair, which counted nothing while crossing points had
+no vibrations); every minimum keeps its own `2S + 1`, so the two directions keep detailed
+balance (the electronic degeneracy factor: Truhlar, J. Chem. Phys. 1972, 56, 3189). The
+probability of the hop multiplies the flux of one such channel, so the coupling that
+`landau_zener`, `weak_coupling` and `zhu_nakamura` take for a crossing of two spin states is
+that of one channel: for a singlet and a triplet the root of the sum of the squares of the
+spin-orbit matrix elements between the singlet and the three components of the triplet (not
+their root mean square, which is smaller by `sqrt(3)`); in general the square root of the
+sum of the squares over all pairs of components divided by the smaller multiplicity. A
+conical intersection has an
+estimated free energy (the curvature of the coupling within the seam is left out), which the
+notes of the kinetics name.
+
 **Zhu-Nakamura.** With the coupling `V`, the slopes `F1`, `F2`, the reduced mass `mu`, and
 the energy `E` above the crossing energy `E_X` (atomic units):
 `a^2 = sqrt(F1 F2) |F1 - F2| / (2 mu (2 V)^3)`, `b^2 = (E - E_X) |F1 - F2| / (2 sqrt(F1 F2) V)`,
@@ -453,6 +474,16 @@ golden network `random7` (rates from 1e-2 to 1e9 1/s) against the 90-digit refer
 at 1 s and 1.1e-15 at 100 s; the scaling and squaring of a Pade approximant (Higham 2005) gave
 3.4e-9 and 5.4e-8, and the non-negative series without the rebuilt diagonals 1.1e-8. The Pade
 form is kept for matrices with negative off-diagonal entries (closure B).
+
+The degrees of rate control of the page of `run_mapper` (`kinetics::sensitivity`) take
+differences of entries of the Van Loan integral of this exponential, which for two states that
+interconvert at `k` agree to `1/(k t)`; measured against an 80-digit exponential their error
+grows as about `3e-18 (rho t)^1.5`. States that relax much faster than `t` are therefore first
+eliminated (the greedy order and the subtraction-free elimination of RCMC), the integral is
+that of the superstates of closure A, and the degrees of the original steps and states follow
+in closed form from the derivatives of the elimination; the number of states eliminated is the
+one with the smallest estimated error (2.4.1). `run_kinetics --sensitivity` differentiates
+through the solver instead (forward mode) and does not use this integral.
 
 ## Diagnostics and `--validate`
 

@@ -188,7 +188,10 @@ pub struct Bottleneck {
     pub imaginary_wavenumber: Option<f64>,
     /// The structure, where the file gives it.
     pub system: Option<MolecularSystem>,
-    /// Spin multiplicity (of the lower state at a crossing).
+    /// Spin multiplicity: at a crossing of a mapper network the electronic degeneracy of the
+    /// crossing point, the number of spin channels in which its two states are coupled (the
+    /// smaller multiplicity of the two,
+    /// [`crate::workflow::mapper::free_energy::crossing_degeneracy`]).
     pub multiplicity: u32,
     /// Rotational symmetry number, where it is given.
     pub symmetry_number: Option<u32>,

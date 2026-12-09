@@ -83,6 +83,58 @@ pub const CPSA_POINTS: usize = 1000;
 /// The radius of the solvent probe of those areas, Angstrom.
 pub const CPSA_PROBE_ANGSTROM: f64 = 1.4;
 
+/// `positions` about their centroid in the frame of their principal axes: the eigenvectors of
+/// their second moments, the largest moment first, each of the first two turned to the side of
+/// its positive third moment, the third making the frame right-handed. A turned or moved
+/// molecule has the same coordinates in it (but for axes of equal moments, and the sign of an
+/// axis whose third moment is zero, which a symmetry of the molecule then maps onto itself).
+fn principal_frame(positions: &[[f64; 3]]) -> Vec<[f64; 3]> {
+    let n = positions.len();
+    let mut c = [0.0; 3];
+    for p in positions {
+        for k in 0..3 {
+            c[k] += p[k] / n.max(1) as f64;
+        }
+    }
+    let d: Vec<[f64; 3]> = positions
+        .iter()
+        .map(|p| [p[0] - c[0], p[1] - c[1], p[2] - c[2]])
+        .collect();
+    if n < 2 {
+        return d;
+    }
+    let m = faer::Mat::from_fn(3, 3, |i, j| d.iter().map(|q| q[i] * q[j]).sum::<f64>());
+    let Ok((values, vectors)) = crate::math::linalg::symmetric_eigen(&m) else {
+        return d;
+    };
+    let mut order = [0usize, 1, 2];
+    order.sort_by(|&a, &b| values[b].total_cmp(&values[a]));
+    let mut axes: Vec<[f64; 3]> = order
+        .iter()
+        .map(|&k| [vectors[(0, k)], vectors[(1, k)], vectors[(2, k)]])
+        .collect();
+    for ax in axes.iter_mut().take(2) {
+        let third: f64 = d
+            .iter()
+            .map(|q| (q[0] * ax[0] + q[1] * ax[1] + q[2] * ax[2]).powi(3))
+            .sum();
+        if third < 0.0 {
+            for v in ax.iter_mut() {
+                *v = -*v;
+            }
+        }
+    }
+    let (a, b) = (axes[0], axes[1]);
+    axes[2] = [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ];
+    d.iter()
+        .map(|q| [0, 1, 2].map(|k| q[0] * axes[k][0] + q[1] * axes[k][1] + q[2] * axes[k][2]))
+        .collect()
+}
+
 /// The electronic descriptors computed here (the others are those of
 /// [`crate::workflow::descriptors`]).
 const EXTENDED_ELECTRONIC: &[&str] = &[
@@ -672,6 +724,11 @@ fn ion_rows(
         let positions: Vec<[f64; 3]> = (0..sys.n_atoms())
             .map(|k| sys.position(AtomId::new(k)).value().map(|c| c * a))
             .collect();
+        // The points of the surface lie in the frame of the principal axes of the atoms (2.4.1),
+        // so that the areas do not change when the molecule is turned (in the laboratory frame
+        // the counted points changed them by up to some per cent). Axes of equal moments (a
+        // symmetric or spherical top) leave a turn about them free.
+        let positions = principal_frame(&positions);
         let radii: Vec<f64> = sys
             .elements
             .iter()
@@ -1378,4 +1435,53 @@ pub fn write_extended(e: &Extended, dir: &Path, log: &Logger) -> MoptResult<()> 
         log.info(&format!("  not computed: {why}"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::principal_frame;
+
+    /// A turned and moved structure has the same coordinates in the frame of its principal axes,
+    /// so that the areas of the charged partial surfaces do not depend on its orientation.
+    #[test]
+    fn the_principal_frame_is_the_same_for_a_turned_structure() {
+        let atoms = [
+            [-1.168, -0.400, 0.000],
+            [0.214, 0.230, 0.000],
+            [1.204, -0.795, 0.000],
+            [-1.938, 0.375, 0.000],
+            [-1.300, -1.032, 0.882],
+            [-1.250, -1.000, -0.900],
+            [0.346, 0.865, 0.880],
+            [0.360, 0.850, -0.860],
+            [2.069, -0.373, 0.100],
+        ];
+        let (a, b, c) = (0.7_f64, -1.9_f64, 2.4_f64);
+        let r = [
+            [b.cos() * c.cos(), -b.cos() * c.sin(), b.sin()],
+            [
+                a.sin() * b.sin() * c.cos() + a.cos() * c.sin(),
+                -a.sin() * b.sin() * c.sin() + a.cos() * c.cos(),
+                -a.sin() * b.cos(),
+            ],
+            [
+                -a.cos() * b.sin() * c.cos() + a.sin() * c.sin(),
+                a.cos() * b.sin() * c.sin() + a.sin() * c.cos(),
+                a.cos() * b.cos(),
+            ],
+        ];
+        let turned: Vec<[f64; 3]> = atoms
+            .iter()
+            .map(|p| {
+                [0, 1, 2]
+                    .map(|i| r[i][0] * p[0] + r[i][1] * p[1] + r[i][2] * p[2] + [3.0, -1.0, 0.5][i])
+            })
+            .collect();
+        let (x, y) = (principal_frame(&atoms), principal_frame(&turned));
+        for (p, q) in x.iter().zip(&y) {
+            for k in 0..3 {
+                assert!((p[k] - q[k]).abs() < 1e-9, "{p:?} {q:?}");
+            }
+        }
+    }
 }

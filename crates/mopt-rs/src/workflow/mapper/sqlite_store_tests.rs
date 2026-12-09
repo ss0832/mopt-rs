@@ -302,3 +302,51 @@ fn a_transition_state_with_an_unknown_end_goes_into_the_database_and_back() {
     assert_eq!(rows[0].1[2], Value::Null);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_crossing_point_with_its_vibrations_within_the_seam_goes_into_the_database_and_back() {
+    let dir = std::env::temp_dir().join(format!("mopt_mapper_sqlite_seam_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut net = network();
+    // A conical intersection of two roots of the singlet with its vibrations within the seam
+    // (3N - 8 = 1), which are an estimate, and the free energy from them (2.4.1).
+    let singlet = net.nodes[0].state;
+    let mut x = Node::new(
+        NodeKind::Crossing {
+            kind: crate::workflow::mapper::CrossingKind::Meci,
+            states: [
+                singlet,
+                ElectronicState {
+                    excited_state: 1,
+                    ..singlet
+                },
+            ],
+        },
+        Level::Exploration,
+        net.nodes[2].system.clone(),
+        -0.0095,
+        singlet,
+        Origin::default(),
+    );
+    x.frequencies = Some(vec![-15.25, 37.5]);
+    x.frequencies_estimate = true;
+    x.free_energy = Some(-0.01125);
+    let id = net.add_node(x).unwrap();
+    let run = JsonValue::Null;
+    SqliteStore.write(&net, &run, &dir).unwrap();
+    let (back, _, notes) = read_sqlite(&dir.join(SQLITE_FILE)).unwrap();
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(back.nodes[id].frequencies, net.nodes[id].frequencies);
+    assert!(back.nodes[id].frequencies_estimate);
+    assert_eq!(back.nodes[id].free_energy, Some(-0.01125));
+    assert!(!back.nodes[0].frequencies_estimate);
+    assert_eq!(
+        to_json(&back, run.clone()).to_string_pretty(),
+        to_json(&net, run).to_string_pretty()
+    );
+    let db = Database::open(std::fs::read(dir.join(SQLITE_FILE)).unwrap()).unwrap();
+    let nodes = db.rows("nodes").unwrap().unwrap();
+    assert_eq!(nodes[id].1[6], Value::Real(-0.01125));
+    let _ = std::fs::remove_dir_all(&dir);
+}

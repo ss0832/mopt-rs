@@ -41,7 +41,7 @@ pub struct SpinPolarization {
 impl SpinPolarization {
     /// Build for `layout` (geometry independent).
     ///
-    /// Test (WP6): energy at the program's densities of O2 and [CuCl4]2- (4e-16 Eh).
+    /// Test (WP6): energy at the program's densities of O2 and \[CuCl4\]2- (4e-16 Eh).
     pub fn new(params: &GxtbParams, layout: &BasisLayout) -> Self {
         let blocks = layout
             .atom_shells

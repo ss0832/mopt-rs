@@ -64,7 +64,7 @@ use crate::math::ad::{Dual, HyperDual};
 /// `pg_h0_kshell`: the shell factors `k_l` of `K(l, l')`.
 pub const KSHELL: [f64; 4] = [0.7129720394, 0.7981384369, 1.425, 2.85];
 
-/// Factor of `K` for d-f pairs (spec §4.5, [D]).
+/// Factor of `K` for d-f pairs (spec §4.5, \[D\]).
 pub const KSHELL_DF: f64 = 1.5;
 
 /// `pg_h0_shpoly2`: the factors `F_l` of the distance polynomial.

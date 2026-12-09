@@ -8,6 +8,184 @@ otherwise.
 This file is the source; `docs/source/changelog.md` and the copy in the Python package are
 made from it by `tools/docs/sync_package_docs.py`.
 
+## [2.4.1] - 2026-12-08
+
+### Changed
+
+- The report of `run_mapper` holds its temperature at that of the free energies: they are
+  computed at `temperature_K` and `pressure_Pa` (or `concentration_molL`) of the run, and the
+  page took 298.15 K (the default of `-report_opt temperature`) for its populations and analyses
+  where the run had 300 K (the default of `temperature_K`). A page with free energies now takes the
+  temperature of the run (a different `-report_opt temperature` is noted as not used), and on
+  "Energies: free" the temperatures of the kinetics of paths and of the transition path theory are
+  held there and say so; only the time can be changed. The run writes the conditions to
+  `free_energy_conditions.json`, which `run_mapper --report` reads (for an earlier run: its
+  `-temperature`, `temperature_K`, `pressure_Pa`, `concentration_molL`, else 300 K and 101325 Pa).
+- The analyses of the report (transition path theory, rate control, metastable sets) take the
+  free energies only where every minimum shown and every saddle point of its links has one;
+  otherwise the electronic energies, and the page starts on them and says why. In 2.4.0 a link
+  whose saddle point had no free energy was left out, so that on the free energies two states
+  joined by crossing points were not joined.
+- **Crossing points have free energies, by default** (`run_mapper` with `states`,
+  `run_automecp`). Every crossing point that the check within the seam analyses
+  (`crossing_seam_check`, on by default) keeps the vibrations it found there (`3N - 7` for states
+  of different spin or charge, `3N - 8` for a conical intersection; imaginary ones negative; no
+  further Hessian) and gets the free energy of a transition state from them, the direction
+  across the seam in the place of the imaginary mode (non-adiabatic transition state theory:
+  J. C. Lorquet, B. Leyh-Nihant, J. Phys. Chem. 1988, 92, 4778; J. N. Harvey, M. Aschi, Phys.
+  Chem. Chem. Phys. 1999, 1, 5555; J. N. Harvey, Phys. Chem. Chem. Phys. 2007, 9, 331). Its
+  electronic degeneracy is the number of spin channels in which its two states are coupled,
+  `min(2S1 + 1, 2S2 + 1)` (the electronic degeneracy factor of rate theory: D. G. Truhlar, J.
+  Chem. Phys. 1972, 56, 3189); the minima keep their own `2S + 1`, and the kinetics of a mapper
+  network takes the same degeneracy for a crossing edge (before: the multiplicity of the first
+  state). A Landau-Zener coupling for a singlet/triplet crossing is the root of the sum of the
+  squares over the three triplet components. The vibrations and free energy of a conical
+  intersection whose branching plane has two directions are an estimate (the curvature of the
+  coupling within the seam is left out): `energy_basis` `free_estimate` in `nodes.csv` and
+  `automecp_summary.csv`, `frequencies_estimate` in the network file, `(estimate)` on the page of
+  `run_automecp`. `crossing_free_energy=off` gives the numbers of 2.4.0. Changed numbers: in the
+  HNO example (g-xTB, 300 K) the singlet/triplet crossing points are at G 23.69 and 45.31
+  kcal/mol (electronic 25.55 and 48.18) and the kinetics no longer puts their electronic
+  energies among free energies (the crossing rate constants rise by about 3e4);
+  `automecp_summary.csv` has four more columns at the end (`free_energy_hartree`,
+  `free_above_end_1_kcal_mol`, `free_above_end_2_kcal_mol`, `energy_basis`).
+- The table of the minima lists them by population, the largest first (that of the kinetics of
+  the run where it has one, else the Boltzmann one); they were in the order of their electronic
+  energies, which on free energies looked unordered.
+
+### Fixed
+
+- An IRC with a frozen atom (`-fix`), alone or with another hard constraint, could fail: on the
+  transition state of HCN/HNC with the nitrogen atom fixed (GFN0-xTB) the path left the plane of
+  the molecule at its eleventh point, crept, and stopped with "eigendecomposition failed:
+  NoConvergence"; with a bond held as well (`-fix 2 -pc bond 1,3` or `1,2`) it stopped with "the
+  next point of the path is not finite". Every update of the Hessian along the path took the
+  stiffness across the constraints from a diagonal that already held the stiffness of the point
+  before, so it grew a hundredfold per point (5e3, 5e5, ... 5e51 after 26 points), and its
+  rounding gave curvatures of -1e13 across the plane. The stiffness is now taken from the
+  Hessian on the surface of the constraints, as the documentation of the IRC within
+  constraints said: both sides reach HCN and HNC in the plane, with either atom fixed, and the
+  combinations reach their minima within the constraints. Paths without constraints are
+  unchanged (the same files); with the carbon atom fixed the ends have the energies of 2.4.0 to
+  1e-6 Hartree. The IRC of `run_autots` (step 4), `run_mapper` and `optmain -irc` is the same
+  code. Step 4 of `run_autots` now also
+  takes a failed decomposition of linear algebra in an IRC as the failure of that transition
+  state (it goes on with the others) instead of stopping the run. open_issues.md loses the
+  entry of a frozen atom with another constraint in an IRC.
+- Degrees of rate control of the report of `run_mapper` ("What controls the rate") with a fast
+  pre-equilibrium: two conformers of cyclooctatriene that interconvert at 7e7 1/s showed
+  X(EQ0) = -16999 and X(EQ4) = +16998 at t = 2.1e6 s (exact: -0.49896 and -0.49888). Every
+  degree was a fast rate constant times the difference of two entries of the Van Loan integral
+  of the whole network, which agree to `1/(k t)`; the error grew as about `3e-18 (rho t)^1.5`
+  (2e-9 at `k t = 1e6`, 2.9 at 1e12). The states that relax much faster than `t` are now
+  eliminated first (the greedy order and the subtraction-free elimination of RCMC), the integral
+  is that of the superstates, and the degrees of every original step and state follow in closed
+  form from the derivatives of the elimination (no difference of order `k t`); the number of
+  states eliminated is the one with the smallest estimated error. Without fast states the
+  numbers are those of 2.4.0. Against 80-digit references the new degrees agree to 1e-12 where
+  the old ones were off by 1e4; `run_kinetics --sensitivity` (another code) was right and is
+  unchanged.
+- `run_descriptors` gives no ionization potential, electron affinity, `mu`, `eta` and `omega`
+  for the built-in force field and model potentials, which have no electrons, nor for GFN0-xTB,
+  which is not self-consistent: in 2.4.0 water gave an IP of 42 eV with GFN-FF and of 52 eV with
+  GFN0-xTB (an EA of +32 eV), from energies of the ions that are not those of one electron less
+  and more. `descriptors_missing.txt` says why; GFN0-xTB still gives the charges, bond orders and
+  condensed Fukui functions. An error of a structure that cannot be computed no longer repeats
+  "the electronic descriptors".
+- `moledit smiles`, `moledit edit` and `moledit relax` write the line `charge multiplicity` of a
+  charged or open-shell structure (the second line of the xyz file, which every command reads):
+  the SMILES of a cation such as `c1cc[nH+]cc1` was written there and the file was read as a
+  neutral molecule, and an edit or a relaxation of a file with that line wrote its comment after
+  it, which lost the state. A neutral singlet keeps the comment as before. `moledit edit` and
+  `moledit relax` take the charge and multiplicity of that line of the input where `--charge` and
+  `--multiplicity` are not given.
+- `run_descriptors -desc cpsa`: the charged partial surface areas changed when the molecule was
+  turned, by about a per cent and up to 6 % (the PNSA1 of cyclohexane, 11.7 or 12.4 Angstrom^2),
+  since the points of the surface lay in the laboratory frame; they lie in the frame of the
+  principal axes of the atoms now. The other descriptors of `-desc all` were checked on 14
+  molecules (an atom, N2, CO2, water, CH3, NH4+, CuCl4 2-, ethanol, benzene, naphthalene,
+  caffeine, cyclohexane, aspirin, pyridinium): every value finite, the same after a turn and a
+  renumbering of the atoms (the molecule-level ones), but for the condensed Fukui functions of
+  NH4+, whose triply degenerate orbitals the ions break one way or another, and the charged
+  partial surface areas of molecules whose principal axes are not unique (N2, CO2, NH4+,
+  CuCl4 2-), which still move by 0.06 to 0.5 % with the points of the surface.
+- Structures from SMILES (`moledit smiles`, `run_mapper -smiles`, `mopt_rs.chem`, the page of
+  `moledit`): saturated six-membered rings are built as chairs. The layout of a ring held its
+  bonds and angles only, which a chair and a boat satisfy alike, and UFF kept what a start fell
+  into: cyclohexane came out as a twist-boat (theta 90 degrees) from the seeds 0 (the default)
+  and 1, as did oxane and 1,4-dioxane, and g-xTB optimized it to the twist-boat minimum. Such a
+  ring now starts from the layout puckered as a chair (fused rings as two chairs), and the
+  three distances across it are held at those of a chair (bridged rings, whose bridges set
+  their shape, are left as they were); a test builds seven such molecules from six seeds each.
+  The WebAssembly module of the page is built again.
+- `run_biasopt`: a measure or a parameter named like a function or a constant of the grammar
+  of `-ubias` (a measure `bla`, the descriptor `bla`; a parameter `deg`) is refused when the
+  settings are read, by every stage; the stage `evaluate` took it and `optimize` stopped at the
+  objective.
+- The Python package installs every `run_` command with a hyphen as well: `run-mapper`,
+  `run-autots`, `run-automecp` and `run-rcmc` were missing (2.4.0 had `run-kinetics`,
+  `run-biasopt`, `run-bde`, `run-descriptors`). The log of `run_mapper` names the temperature of a
+  kinetic priority (`rcmc_temperature_K`, `kinetics_temperature`) where it said that of the run.
+- Report of `run_mapper`: since 2.4.0 the circles of the species ("Circle", "A circle per
+  species") with their names, the surface behind the map of a surface of two variables, the IRC
+  drawn as curves on it, and the bands of the states ("Layers") were drawn at NaN and did not
+  show. The pass that moves the labels apart declared variables named like the offsets of the
+  figure, which hid them from the whole drawing.
+- Report of `run_mapper` on free energies: the chart of the IRC of a node is that of the
+  electronic energies (as the IRC is) and says so, with its marks at the electronic energies
+  (they were at the free energies, off the curve); a path is drawn from the free energies of its
+  minima and saddle points. The panel of a crossing point no longer draws its chart at NaN. The
+  relative energies, "the lowest minimum" and the highest points on the way are counted from the
+  lowest minimum on the energies shown (they named EQ0, the lowest electronic energy). The text
+  of the kinetics of paths names the energies shown. The lowest energies of the species and of
+  the groups in "Show", in the list of the groups and in the legend of "Circle", and the barrier
+  of the slider of "Focus", are those of the energies shown (they stayed electronic).
+- Report of `run_mapper`: an energy missing from the data (written as null) was taken as 0 by
+  the script; it is not a number now and the link or node is left out, as mopt-rs does. The
+  figure of the slow relaxations could loop without end (the page hung) for a rate of zero or
+  below the smallest number. The titles of the axes of the principal components of a surface of
+  more than two variables no longer say Å amu½.
+- The 3D viewer of the reports: a mode chosen again added its pointer and wheel listeners again.
+- The job pages of `run_mapper` on a model surface (`mb2d`, `six_hump_camel` and the other
+  objectives of plain variables): the viewers of the transition state and of its IRC read the
+  lines `x -0.82`, `y 0.62` as atoms without coordinates, drew at NaN and stopped the script of
+  the page with an error. A point of plain variables is given with its values in a note now (the
+  viewer script also passes over a frame without three coordinates on every line).
+- The documentation comments of 18 items had links that rustdoc could not resolve or that led to
+  private items (warnings of `cargo doc`, also on Read the Docs); `cargo doc` of the workflow
+  `docs` now fails on a warning.
+
+### Added
+
+- The pages of mopt-rs are checked in a browser: `tools/html/check_pages.py` opens a page in a
+  headless Chrome, Chromium or Edge with `tools/html/page_check.js` and works every control in
+  turn (every button, every option of every list, the boxes and sliders, the first nodes of the
+  figures and rows of the tables), and fails on an uncaught error, a drawing call with a
+  coordinate that is not finite, NaN or undefined in an SVG figure or the text, or a report whose
+  script computes other kinetics than mopt-rs (`checkKinetics`). `crates/mopt-rs/tests/html_pages.rs`
+  writes the reports of `run_mapper` (a surface of two variables, the six-hump camel function, HNO
+  in two spin states) with their job pages, `run_autots`, the editor of `moledit` and the pages
+  of `run_bde`, `relaxedscan` and `run_biasopt` from the quick-start examples and checks them where a browser is found; the workflow `html-pages` runs it
+  with Chrome. This check finds the fault of 2.4.0 above in the page of that version.
+- Pipes into `moledit`: `moledit -` reads the structure from standard input (an xyz or a
+  Molden text, saved as `moledit_stdin.xyz` or `.molden`), and `optmain`, `ircmain` and
+  `nebmain -print_xyz` write their result there (the optimized structures, the IRC path, the
+  last chain), `freqmain -print_molden` its Molden file with the normal modes, with the log on
+  standard error: `optmain mol.xyz -os gxtb -print_xyz | moledit -`; any xyz text as well
+  (`cat mol.xyz | moledit -`, lines of atoms alone included). A pipe closed early by its reader
+  (`| head -n 1`) ends the writing quietly (the usage of `mopt` printed into it no longer
+  panics); `-` without a pipe is refused instead of waiting for the keyboard; a byte order
+  mark, UTF-16 and CR LF in the pipe are taken. The other commands do not take the options.
+- `crates/mopt-rs/tests/descriptor_derivatives.rs`: the differentiable descriptors on real
+  molecules and at the symmetric structures where they are least smooth (planar benzene, the
+  chair, a metal over the centre of a ring, the sandwich and T-shaped dimers, a C-H on the axis
+  of a ring, methane, PMe3 on nickel, toluene and tert-butylbenzene): finite values, gradients
+  and Hessians there; gradients of every automatic input and gradients and Hessians of every
+  function of `-ubias` against central differences off them; the same values for every
+  numbering of a ring; and values of known structures (HOMA, the puckering amplitude of the
+  chair, the moment ratios of benzene and methane, the Tolman cone angle of PMe3, the Sterimol
+  parameters of methyl and tert-butyl).
+
 ## [2.4.0] - 2026-12-08
 
 ### Note

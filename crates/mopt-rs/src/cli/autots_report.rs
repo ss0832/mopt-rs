@@ -145,12 +145,15 @@ pub const VIEWER: &str = r##"<script>
         var v = lat[1].trim().split(/\s+/).map(Number);
         if (v.length === 9 && v.every(isFinite)) cell = [[v[0], v[1], v[2]], [v[3], v[4], v[5]], [v[6], v[7], v[8]]];
       }
-      var atoms = [];
+      var atoms = [], plain = false;
       for (var i = 0; i < n; i++) {
-        var f = (lines[k + 2 + i] || '').trim().split(/\s+/);
-        atoms.push({ el: f[0], x: +f[1], y: +f[2], z: +f[3] });
+        var f = (lines[k + 2 + i] || '').trim().split(/\s+/), a = { el: f[0], x: +f[1], y: +f[2], z: +f[3] };
+        if (!(isFinite(a.x) && isFinite(a.y) && isFinite(a.z))) plain = true;
+        atoms.push(a);
       }
-      out.push({ atoms: atoms, cell: cell, comment: comment.trim(), text: lines.slice(k, k + 2 + n).join('\n') + '\n' });
+      // A frame without three coordinates on every line (the plain variables of a model
+      // surface, `x 0.62`) is no structure and is not drawn.
+      if (!plain) out.push({ atoms: atoms, cell: cell, comment: comment.trim(), text: lines.slice(k, k + 2 + n).join('\n') + '\n' });
       k += n + 2;
     }
     return out;
@@ -309,16 +312,19 @@ pub const VIEWER: &str = r##"<script>
     }
     // Turning (drag) and zooming (wheel).
     var drag = null;
-    el.addEventListener('pointerdown', function (e) { drag = { x: e.clientX, y: e.clientY }; el.setPointerCapture(e.pointerId); el.style.cursor = 'grabbing'; });
+    // The listeners of an earlier setup of this element (another mode chosen) are taken off.
+    if (el.moptListeners) el.moptListeners.abort();
+    var listening = el.moptListeners = new AbortController(), only = { signal: listening.signal };
+    el.addEventListener('pointerdown', function (e) { drag = { x: e.clientX, y: e.clientY }; el.setPointerCapture(e.pointerId); el.style.cursor = 'grabbing'; }, only);
     el.addEventListener('pointermove', function (e) {
       if (!drag) return;
       var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       drag = { x: e.clientX, y: e.clientY };
       rot = multiply(rotation(dy * 0.01, dx * 0.01), rot);
       draw();
-    });
-    el.addEventListener('pointerup', function () { drag = null; el.style.cursor = 'grab'; });
-    el.addEventListener('wheel', function (e) { e.preventDefault(); zoom *= e.deltaY < 0 ? 1.1 : 1 / 1.1; draw(); }, { passive: false });
+    }, only);
+    el.addEventListener('pointerup', function () { drag = null; el.style.cursor = 'grab'; }, only);
+    el.addEventListener('wheel', function (e) { e.preventDefault(); zoom *= e.deltaY < 0 ? 1.1 : 1 / 1.1; draw(); }, { passive: false, signal: listening.signal });
     // Frames, display style, atom numbers, layers, the cell, downloads.
     var bar = document.createElement('div');
     bar.className = 'controls';
@@ -602,6 +608,51 @@ fn frames_text(path: &Path) -> Option<String> {
     Some(frames.join("\n") + "\n")
 }
 
+/// The values of xyz frames of plain variables (the lines `name value` of a model surface), as
+/// `x -0.8220, y 0.6243` (the first and last of several frames); `None` where every line of the
+/// first frame has an element and three coordinates (a structure, which a viewer draws).
+fn plain_values(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut frames: Vec<String> = Vec::new();
+    let mut k = 0;
+    while k < lines.len() {
+        let Ok(n) = lines[k].trim().parse::<usize>() else {
+            k += 1;
+            continue;
+        };
+        let rows = &lines[(k + 2).min(lines.len())..(k + 2 + n).min(lines.len())];
+        let structure = rows.iter().all(|row| {
+            let f: Vec<&str> = row.split_whitespace().collect();
+            f.len() >= 4
+                && f[1..4]
+                    .iter()
+                    .all(|x| x.parse::<f64>().is_ok_and(f64::is_finite))
+        });
+        if structure {
+            return None;
+        }
+        let values: Vec<String> = rows
+            .iter()
+            .map(|row| {
+                row.split_whitespace()
+                    .map(|w| {
+                        w.parse::<f64>()
+                            .map_or_else(|_| w.to_string(), |v| format!("{v:.4}"))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        frames.push(values.join(", "));
+        k += 2 + n;
+    }
+    match frames.as_slice() {
+        [] => None,
+        [one] => Some(one.clone()),
+        [first, .., last] => Some(format!("{} points, from {first} to {last}", frames.len())),
+    }
+}
+
 fn read_table(path: &Path) -> Vec<Vec<String>> {
     std::fs::read_to_string(path)
         .map(|t| {
@@ -776,6 +827,13 @@ impl Viewers {
     ) -> String {
         if text.trim().is_empty() {
             return format!("<p class=\"note\">{} (no structure)</p>", escape(caption));
+        }
+        if let Some(values) = plain_values(&text) {
+            return format!(
+                "<p class=\"note\">{} · {} (plain variables: no structure to draw)</p>",
+                escape(caption),
+                escape(&values)
+            );
         }
         let drawing = super::autots_static::drawing(&text);
         let frames = text
@@ -2120,6 +2178,31 @@ mod tests {
         )
         .unwrap();
         path
+    }
+
+    #[test]
+    fn points_of_plain_variables_are_told_and_not_drawn() {
+        // A point of a model surface (2.4.0 drew the job pages of `run_mapper` on one at NaN).
+        let one = "2\nTS0 energy=-0.0407\nx -0.822003600528\ny 0.624312514225\n";
+        assert_eq!(plain_values(one).as_deref(), Some("x -0.8220, y 0.6243"));
+        let path = format!("{one}2\nend\nx -0.5582\ny 1.4417\n");
+        assert_eq!(
+            plain_values(&path).as_deref(),
+            Some("2 points, from x -0.8220, y 0.6243 to x -0.5582, y 1.4417")
+        );
+        let mut viewers = Viewers::new();
+        let html = viewers.add_text("ts", one.to_string(), false, false, "TS0");
+        assert!(
+            html.contains("plain variables") && !html.contains("data-model"),
+            "{html}"
+        );
+        assert!(viewers.models.is_empty());
+        // A structure is drawn, extended XYZ with more columns as well.
+        let water = "3\n0 1\nO 0 0 0.117\nH 0 0.757 -0.469 0.1\nH 0 -0.757 -0.469\n";
+        assert_eq!(plain_values(water), None);
+        assert!(viewers
+            .add_text("w", water.to_string(), false, false, "water")
+            .contains("data-model=\"m0\""));
     }
 
     #[test]
