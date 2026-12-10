@@ -1,5 +1,7 @@
 # mopt-rs
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25033972.svg)](https://doi.org/10.5281/zenodo.25033972)
+
 mopt-rs locates and characterizes the minima, saddle points and reaction paths of molecules
 and periodic systems, maps reaction networks, and solves their kinetics. It is written in
 Rust and runs as command-line programs, as a Python package (`mopt-py`, imported as
