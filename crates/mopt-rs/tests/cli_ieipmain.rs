@@ -377,6 +377,31 @@ fn settings_and_refusals() {
     std::fs::write(&single, HCN).unwrap();
     assert!(config_from_cli(&[single.to_str().unwrap(), "-os", "lj"]).is_err());
     assert!(config_from_cli(&[single.to_str().unwrap(), "-os", "lj", "-addf"]).is_ok());
+    // The settings of the methods.
+    let of =
+        |extra: &[&str]| config_from_cli(&[&[input.as_str(), "-os", "lj"][..], extra].concat());
+    let c = of(&[]).unwrap();
+    assert_eq!((c.gnt_corrector, c.addf_step), (25, 0.1));
+    assert_eq!(c.dimer_separation, 1e-4);
+    assert!((c.dimer_trial_angle - std::f64::consts::PI / 32.0).abs() < 1e-15);
+    let c = of(&["-gnt_mi", "7", "-addf_step", "0.3", "-dimer_sep", "0.01"]).unwrap();
+    assert_eq!((c.gnt_corrector, c.addf_step), (7, 0.3));
+    assert_eq!(c.dimer_separation, 0.01);
+    assert_eq!(
+        of(&["-dimer_trial_angle", "0.2"])
+            .unwrap()
+            .dimer_trial_angle,
+        0.2
+    );
+    for (flag, value) in [
+        ("-dimer_trial_angle", "2"),
+        ("-dimer_sep", "0"),
+        ("-dimer_sep", "-1"),
+        ("-addf_step", "0"),
+        ("-addf_step", "nan"),
+    ] {
+        assert!(of(&[flag, value]).is_err(), "{flag} {value}");
+    }
     // The structures of a directory in the order of their letters, not of their names.
     let swapped = base.join("swapped");
     std::fs::create_dir_all(&swapped).unwrap();

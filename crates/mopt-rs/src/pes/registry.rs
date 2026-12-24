@@ -68,7 +68,7 @@ pub struct CalculatorOptions {
     pub threads: Option<usize>,
     /// Memory (`-mem`, e.g. `2GB`).
     pub memory: Option<String>,
-    /// Implicit solvation for tight binding: (`alpb` or `cpcm`, solvent).
+    /// Implicit solvation (`alpb` or `cpcm`, solvent) of tblite and gxtb_rs; the others refuse it.
     pub solvation: Option<(String, String)>,
     /// `software_path.conf` entries (`name::path`); they override the paths of the engines
     /// built into mopt-rs and of the installed packages, which are used by default.
@@ -1029,6 +1029,13 @@ impl CalculatorRegistry {
             Box::new(counting)
         };
         if let Some(f) = self.factories.get(&head) {
+            // The built-in g-xTB refuses a solvent itself, with what to take.
+            if let Some((kind, solvent)) = options.solvation.as_ref().filter(|_| head != "gxtb") {
+                return Err(MoptError::unsupported(format!(
+                    "{name}: -{kind} {solvent} is for tblite (-xtb GFN2-xTB) and gxtb_rs; this \
+                     calculator has no solvent model"
+                )));
+            }
             return f(&req).map(counted);
         }
         match &self.fallback {

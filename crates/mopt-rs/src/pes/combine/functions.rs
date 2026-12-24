@@ -97,8 +97,8 @@ fn mean<T: Scalar>(e: &[T]) -> T {
     (e[0] + e[1]) * T::from_f64(0.5)
 }
 
-/// `(E_1 + E_2) / 2 + w (E_1 - E_2)^2`: the seam model function of Sato et al. with
-/// `w = 1 / alpha` (J. Phys. Chem. A 2009, 113, 1704; MultiOptPy `seam`, default
+/// `(E_1 + E_2) / 2 + w (E_1 - E_2)^2`: the seam model function of Maeda, Ohno, and
+/// Morokuma with `w = 1 / alpha` (J. Phys. Chem. A 2009, 113, 1704; MultiOptPy `seam`, default
 /// `alpha = 0.05`) and EDEEL's crossing penalty with `w = sigma`.
 #[derive(Debug, Clone, Copy)]
 pub struct QuadraticPenalty {

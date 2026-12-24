@@ -37,10 +37,11 @@
 //! The idea of a ligand as a few constants of a model potential that are optimized for a
 //! reaction and then matched to real ligands is the virtual-ligand strategy: W. Matsuoka,
 //! Y. Harabuchi, S. Maeda, ACS Catal. 2022, 12, 3752 (doi:10.1021/acscatal.2c00267; the
-//! virtual ligand with an electronic and a steric metric, and the cone potential); Org.
-//! Biomol. Chem. 2023, 21, doi:10.1039/D3OB00398A (the steric metric as a 12-6
-//! Lennard-Jones potential); W. Matsuoka et al., ACS Catal. 2024,
-//! doi:10.1021/acscatal.4c06003 (virtual ligand-assisted optimization). Those papers are the
+//! virtual ligand with an electronic and a steric metric, and the cone potential);
+//! W. Matsuoka, Y. Harabuchi, Y. Nagata, S. Maeda, Org. Biomol. Chem. 2023, 21, 3132
+//! (doi:10.1039/D3OB00398A; the steric metric as a 12-6 Lennard-Jones potential);
+//! W. Matsuoka, T. Oki, R. Yamada et al., ACS Catal. 2024, 14, 16297
+//! (doi:10.1021/acscatal.4c06003; virtual ligand-assisted optimization). Those papers are the
 //! source of the idea; the code here (the derivatives, the objectives as expressions, the
 //! barrier functions, the stages) was written for mopt-rs and is not taken from them.
 //!
@@ -57,9 +58,10 @@ use faer::{Col, Mat};
 
 use super::bias::BiasRegistry;
 use super::bias_constants::ConstantResults;
+use super::biasopt_ranking::{Entry, Ranking, PLACE};
 use super::optmain::{self, OptmainConfig};
 use super::spec;
-use crate::core_infra::arg_parser::ParsedArgs;
+use crate::core_infra::arg_parser::{parse_atom_list, ParsedArgs};
 use crate::core_infra::json::JsonValue;
 use crate::core_infra::log::{Level, Logger};
 use crate::domain::{MolecularSystem, Position, SpinCharge, Units};
@@ -71,10 +73,12 @@ use crate::kinetics::{KineticsParts, KineticsSettings};
 use crate::pes::bias::ExpressionBias;
 use crate::pes::registry::CalculatorRegistry;
 use crate::pes::term::TermContext;
+use crate::workflow::bias_opt::species::BUILTIN;
 use crate::workflow::bias_opt::{
-    minimize, BarrierSettings, Distance, Evaluation, Expression, Quantity, Sample, Scaling,
+    minimize, BarrierSettings, Distance, Domain, Evaluation, Expression, Quantity, Sample, Scaling,
     SpeciesTable,
 };
+use crate::workflow::model_ligand;
 
 /// The file of the optimized parameters.
 pub const PARAMETERS_FILE: &str = "biasopt_parameters.csv";
@@ -86,6 +90,9 @@ pub const QUANTITIES_FILE: &str = "biasopt_quantities.csv";
 pub const SPECIES_FILE: &str = "species_parameters.csv";
 /// The fit of every species.
 pub const FIT_FILE: &str = "species_fit.csv";
+/// The parameters of the species without one of the data they were fitted to: the columns of
+/// [`SPECIES_FILE`] that differ, and several rows per species.
+pub const LEFT_OUT_FILE: &str = "species_parameters_left_out.csv";
 /// The ranking of the species.
 pub const RANKING_FILE: &str = "species_ranking.csv";
 
@@ -166,6 +173,66 @@ struct Structure {
     file: PathBuf,
     args: Vec<String>,
     saddle_order: usize,
+    /// The atoms of every kind of model substituents (`caps`); empty where it has none.
+    cap_atoms: Vec<String>,
+    /// `fixed`: the energies of the structure as it is, without an optimization.
+    fixed: bool,
+    /// `lone_pair`: the atom (0-based) whose lone pair is the quantity `LP_<name>`.
+    lone_pair: Option<usize>,
+    /// `cut`: the substituents of the file that become model atoms.
+    cut: Option<CutRequest>,
+}
+
+/// What of a structure is replaced by model atoms.
+#[derive(Debug, Clone, Default)]
+pub(super) struct CutRequest {
+    donors: Vec<usize>,
+    pub(super) bonds: Vec<[usize; 2]>,
+    /// The distance of the model atoms (Bohr).
+    pub(super) distance: Option<f64>,
+}
+
+impl CutRequest {
+    /// `{"donors": "1,20"}` or `{"bonds": ["1,5", "1,9"]}`, both with `"distance"` (Angstrom).
+    pub(super) fn read(v: &JsonValue, what: &str) -> MoptResult<Self> {
+        const KEYS: [&str; 3] = ["donors", "bonds", "distance"];
+        let object = v
+            .as_object()
+            .filter(|o| o.keys().all(|k| KEYS.contains(&k.as_str())))
+            .ok_or_else(|| {
+                MoptError::config(format!(
+                    "{what} is an object of donors or bonds, and distance"
+                ))
+            })?;
+        Ok(Self {
+            donors: match object.get("donors").map(|d| (d.as_usize(), d.as_str())) {
+                None => Vec::new(),
+                Some((Some(k), _)) if k > 0 => vec![k - 1],
+                Some((_, Some(text))) => parse_atom_list(what, text, None)?,
+                Some(_) => return Err(MoptError::config(format!("{what}.donors names atoms"))),
+            },
+            bonds: strings(object.get("bonds"), &format!("{what}.bonds"))?
+                .iter()
+                .map(|t| match parse_atom_list(what, t, None)?.as_slice() {
+                    [a, b] => Ok([*a, *b]),
+                    _ => Err(MoptError::config(format!(
+                        "{what}.bonds: '{t}' is no pair of atoms (the atom that stays, the first \
+                         one of the substituent)"
+                    ))),
+                })
+                .collect::<MoptResult<_>>()?,
+            distance: object
+                .get("distance")
+                .map(|x| number(x, &format!("{what}.distance")))
+                .transpose()?
+                .map(|x| x * Units::ANGSTROM_TO_BOHR),
+        })
+    }
+
+    fn apply(&self, sys: &MolecularSystem) -> MoptResult<model_ligand::Model> {
+        let cuts = model_ligand::find_cuts(sys, &self.donors, &self.bonds)?;
+        model_ligand::cut(sys, &cuts, self.distance)
+    }
 }
 
 /// A place of the bias options that a parameter fills.
@@ -203,16 +270,29 @@ struct Target {
     weight: f64,
 }
 
+/// Add `setting` to the settings of the calculator (`-calc_opt`) among the arguments `args`.
+pub(super) fn add_calculator_setting(args: &mut Vec<String>, setting: String) {
+    let known = ["-calc_opt", "--calc_option"];
+    match args.iter().position(|a| known.contains(&a.as_str())) {
+        Some(at) => args.insert(at + 1, setting),
+        None => args.extend([known[0].to_string(), setting]),
+    }
+}
+
 /// The settings of a run.
 #[derive(Debug, Clone)]
 struct Settings {
     base: PathBuf,
+    /// What is computed (a reaction), the heading of the page.
+    title: Option<String>,
     common: Vec<String>,
     structures: Vec<Structure>,
     /// The bias options, each flag once, with their arguments as written (placeholders).
     bias: Vec<(String, Vec<String>)>,
     parameters: Vec<Parameter>,
     slots: Vec<Slot>,
+    /// The kinds of model substituents of g-xTB (`caps`).
+    caps: Vec<CapKind>,
     measures: Vec<(String, String, String)>,
     kinetics: Option<Kinetics>,
     objective: Option<String>,
@@ -226,6 +306,109 @@ struct Settings {
     free_energy_third: super::bias_constants::CubicTerm,
     training: Vec<(String, Vec<Target>, Vec<(String, f64)>)>,
     matching: Option<JsonValue>,
+    /// `model_ligand`: the real ligands whose model atoms the stage `learn` fits
+    /// ([`super::biasopt_ligand`]).
+    model_ligand: Option<JsonValue>,
+}
+
+/// A kind of model substituents in the settings: `{"atoms": "2-4", "level": "{lev}", "potential":
+/// "{pot}"}`, its parameters numbers or placeholders.
+#[derive(Debug, Clone)]
+struct CapKind {
+    /// Its atoms (1-based), where a structure does not name its own.
+    atoms: String,
+    /// The parameters as written: their place in `CapParameter::ALL` and the text.
+    values: Vec<(usize, String)>,
+}
+
+impl CapKind {
+    /// The kinds of the settings `v`; their placeholders become `slots`.
+    fn read(
+        v: Option<&JsonValue>,
+        parameters: &[Parameter],
+        slots: &mut Vec<Slot>,
+    ) -> MoptResult<Vec<Self>> {
+        use crate::pes::native::gxtb::caps::CapParameter;
+        let Some(v) = v else { return Ok(Vec::new()) };
+        let list = v.as_array().ok_or_else(|| {
+            MoptError::config(
+                "caps is a list of kinds: [{\"atoms\": \"2-4\", \"level\": \"{lev}\"}]",
+            )
+        })?;
+        let mut out = Vec::new();
+        for (kind, item) in list.iter().enumerate() {
+            let object = item
+                .as_object()
+                .ok_or_else(|| MoptError::config("caps: every kind is an object"))?;
+            let mut own = Self {
+                atoms: String::new(),
+                values: Vec::new(),
+            };
+            for (key, value) in object {
+                if key == "atoms" {
+                    own.atoms = value
+                        .as_str()
+                        .ok_or_else(|| MoptError::config("caps: atoms is a text (\"2-4\")"))?
+                        .to_string();
+                    continue;
+                }
+                let p = CapParameter::named(key)?;
+                let field = CapParameter::ALL.iter().position(|q| *q == p).unwrap_or(0);
+                let text = match (value.as_f64(), value.as_str()) {
+                    (Some(x), _) => x.to_string(),
+                    (None, Some(s)) => s.to_string(),
+                    (None, None) => {
+                        return Err(MoptError::config(format!(
+                            "caps: {key} is a number or a placeholder {{name}}"
+                        )))
+                    }
+                };
+                if let Some(parsed) = placeholder(&text) {
+                    let (name, factor) = parsed?;
+                    let parameter =
+                        parameters
+                            .iter()
+                            .position(|p| p.name == name)
+                            .ok_or_else(|| {
+                                MoptError::config(format!(
+                                    "caps: the placeholder {{{name}}} has no entry in parameters"
+                                ))
+                            })?;
+                    slots.push(Slot {
+                        flag: super::bias_constants::CAPS_FLAG.to_string(),
+                        argument: kind,
+                        field,
+                        parameter,
+                        factor,
+                    });
+                }
+                own.values.push((field, text));
+            }
+            out.push(own);
+        }
+        Ok(out)
+    }
+
+    /// `ATOMS@key=value,...` with the parameters at `values`.
+    fn text(&self, atoms: &str, parameters: &[Parameter], values: &[f64]) -> MoptResult<String> {
+        use crate::pes::native::gxtb::caps::CapParameter;
+        let mut items = Vec::new();
+        for (field, text) in &self.values {
+            let value = match placeholder(text) {
+                Some(parsed) => {
+                    let (name, factor) = parsed?;
+                    let k = parameters.iter().position(|p| p.name == name).unwrap_or(0);
+                    (factor * values[k]).to_string()
+                }
+                None => text.clone(),
+            };
+            items.push(format!("{}={value}", CapParameter::ALL[*field].name()));
+        }
+        if items.is_empty() {
+            items.push("level=0".to_string());
+        }
+        Ok(format!("{atoms}@{}", items.join(",")))
+    }
 }
 
 fn is_identifier(name: &str) -> bool {
@@ -274,6 +457,14 @@ fn placeholder(field: &str) -> Option<MoptResult<(String, f64)>> {
 }
 
 impl Settings {
+    /// The heading of the page of `stage`.
+    fn heading(&self, stage: &str) -> String {
+        match &self.title {
+            Some(title) => format!("{title} \u{b7} {stage}"),
+            None => format!("run_biasopt \u{b7} {stage}"),
+        }
+    }
+
     fn read(path: &Path) -> MoptResult<Self> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| MoptError::config(format!("cannot read {}: {e}", path.display())))?;
@@ -289,7 +480,10 @@ impl Settings {
         let object = doc
             .as_object()
             .ok_or_else(|| MoptError::config("the settings must be a JSON object"))?;
-        const KEYS: [&str; 13] = [
+        const KEYS: [&str; 16] = [
+            "title",
+            "model_ligand",
+            "caps",
             "free_energy",
             "free_energy_third_derivatives",
             "optmain",
@@ -412,6 +606,7 @@ impl Settings {
                 }
             }
         }
+        let caps = CapKind::read(doc.get("caps"), &parameters, &mut slots)?;
         // The stationary points.
         let mut structures = Vec::new();
         if let Some(map) = doc.get("structures").and_then(JsonValue::as_object) {
@@ -435,6 +630,37 @@ impl Settings {
                     name: name.clone(),
                     file: base.join(file),
                     args: strings(v.get("optmain"), &format!("structures.{name}.optmain"))?,
+                    cap_atoms: match v.get("caps") {
+                        Some(x) => {
+                            let own = strings(Some(x), &format!("structures.{name}.caps"))?;
+                            if own.len() != caps.len() {
+                                return Err(MoptError::config(format!(
+                                    "structures.{name}.caps names the atoms of {} kinds of model \
+                                     substituents, and there are {}",
+                                    own.len(),
+                                    caps.len()
+                                )));
+                            }
+                            own
+                        }
+                        None => caps.iter().map(|c| c.atoms.clone()).collect(),
+                    },
+                    fixed: v.get("fixed").and_then(JsonValue::as_bool).unwrap_or(false),
+                    lone_pair: match v.get("lone_pair") {
+                        None => None,
+                        Some(x) => match x.as_usize() {
+                            Some(k) if k > 0 => Some(k - 1),
+                            _ => {
+                                return Err(MoptError::config(format!(
+                                    "structures.{name}.lone_pair is the number of an atom"
+                                )))
+                            }
+                        },
+                    },
+                    cut: v
+                        .get("cut")
+                        .map(|x| CutRequest::read(x, &format!("structures.{name}.cut")))
+                        .transpose()?,
                     saddle_order: v
                         .get("saddle_order")
                         .map(|x| {
@@ -587,6 +813,7 @@ impl Settings {
             parameters,
             slots,
             measures,
+            caps,
             kinetics,
             objective: doc
                 .get("objective")
@@ -605,7 +832,36 @@ impl Settings {
                 .unwrap_or(super::bias_constants::CubicTerm::Auto),
             training,
             matching: doc.get("match").cloned(),
+            title: match doc.get("title") {
+                None => None,
+                Some(t) => Some(
+                    t.as_str()
+                        .ok_or_else(|| MoptError::config("title is a text"))?
+                        .to_string(),
+                ),
+            },
+            model_ligand: doc.get("model_ligand").cloned(),
         };
+        if settings.model_ligand.is_some() && !settings.training.is_empty() {
+            return Err(MoptError::config(
+                "training and model_ligand both say what the stage learn fits: give one of them",
+            ));
+        }
+        for s in &settings.structures {
+            if s.lone_pair.is_some() && !s.fixed {
+                return Err(MoptError::config(format!(
+                    "structures.{}.lone_pair needs \"fixed\": true: how an orbital energy \
+                     follows an optimized structure is not available",
+                    s.name
+                )));
+            }
+            if s.fixed && settings.free_energy {
+                return Err(MoptError::config(format!(
+                    "structures.{}: a fixed structure has no free energy (free_energy)",
+                    s.name
+                )));
+            }
+        }
         // The names of the quantities are the variables of the objective, the inequalities and
         // the targets: checked here, so that every stage refuses a measure or a parameter named
         // like a function or a constant of the grammar (a measure `bla` is the descriptor
@@ -654,6 +910,9 @@ impl Settings {
         for s in &self.structures {
             names.push(format!("E_{}", s.name));
             names.push(format!("E0_{}", s.name));
+            if s.lone_pair.is_some() {
+                names.push(format!("LP_{}", s.name));
+            }
             if self.free_energy {
                 names.push(format!("G_{}", s.name));
             }
@@ -666,6 +925,21 @@ impl Settings {
         }
         names.extend(self.parameters.iter().map(|p| p.name.clone()));
         names
+    }
+
+    /// The quantities that are no free parameter, with their places in [`Self::quantity_names`]:
+    /// the columns of the tables that list the free parameters before them.
+    fn other_quantities(&self) -> Vec<(usize, String)> {
+        let free: Vec<&str> = self
+            .free()
+            .into_iter()
+            .map(|k| self.parameters[k].name.as_str())
+            .collect();
+        self.quantity_names()
+            .into_iter()
+            .enumerate()
+            .filter(|(_, name)| !free.contains(&name.as_str()))
+            .collect()
     }
 
     /// `optimizer.max_displacement` (Angstrom; 0.5): how far the atoms of a stationary point
@@ -686,6 +960,69 @@ impl Settings {
         }
     }
 
+    /// The table that `optimizer.domain` names.
+    fn domain_table(&self) -> Option<&str> {
+        let given = self.optimizer.get("domain")?;
+        given
+            .as_str()
+            .or_else(|| given.get("table").and_then(JsonValue::as_str))
+    }
+
+    /// `optimizer.domain`: the part of the space of the free parameters that the species of a table
+    /// fill (the file, or `{"table": file, "margin": 0.1}`).
+    fn domain(&self) -> MoptResult<Option<Domain>> {
+        let given = match self.optimizer.get("domain") {
+            None | Some(JsonValue::Null | JsonValue::Bool(false)) => return Ok(None),
+            Some(v) => v,
+        };
+        if let Some(object) = given.as_object() {
+            if let Some(unknown) = object.keys().find(|k| *k != "table" && *k != "margin") {
+                return Err(MoptError::config(format!(
+                    "optimizer.domain: unknown key '{unknown}' (the keys: table, margin)"
+                )));
+            }
+        }
+        let file = self
+            .domain_table()
+            .ok_or_else(|| {
+                MoptError::config("optimizer.domain is the file of a table of species, or {\"table\": file, \"margin\": number}")
+            })?;
+        let margin = given
+            .get("margin")
+            .map(|v| number(v, "optimizer.domain.margin"))
+            .transpose()?
+            .unwrap_or(0.1);
+        let table = SpeciesTable::named(file, &self.base)?;
+        let names: Vec<String> = self
+            .free()
+            .iter()
+            .map(|&k| self.parameters[k].name.clone())
+            .collect();
+        let columns = names
+            .iter()
+            .map(|name| {
+                table
+                    .parameters
+                    .iter()
+                    .position(|p| p == name)
+                    .ok_or_else(|| {
+                        MoptError::config(format!(
+                        "optimizer.domain: {file} has no column '{name}' (fix the parameter or \
+                         give it a range without a domain)"
+                    ))
+                    })
+            })
+            .collect::<MoptResult<Vec<_>>>()?;
+        let rows: Vec<Vec<f64>> = table
+            .species
+            .iter()
+            .map(|(_, v)| columns.iter().map(|&c| v[c]).collect())
+            .collect();
+        Domain::of(&names, &rows, margin)
+            .context("optimizer.domain")
+            .map(Some)
+    }
+
     /// The settings of the barrier method for the free parameters.
     fn barrier(&self) -> MoptResult<BarrierSettings> {
         let free = self.free();
@@ -700,7 +1037,8 @@ impl Settings {
                 .transpose()
         };
         if let Some(object) = o.as_object() {
-            const KEYS: [&str; 7] = [
+            const KEYS: [&str; 8] = [
+                "domain",
                 "max_evaluations",
                 "mu",
                 "shrink",
@@ -775,6 +1113,11 @@ struct Model<'a> {
     /// The second lines of the structure files (charge and multiplicity, or a comment).
     headers: Vec<String>,
     starts: Vec<MolecularSystem>,
+    /// The atoms of every kind of model substituents in every structure.
+    cap_atoms: Vec<Vec<String>>,
+    /// Whether the second derivatives of quantities that have none count as zero (the Hessian of
+    /// a sum of squares is then that of Gauss and Newton).
+    gauss_newton: bool,
     /// The stationary points at the last accepted parameters ([`Model::commit`]).
     references: Vec<Option<Reference>>,
     /// Those of the last evaluation, which become the references when it is accepted.
@@ -805,13 +1148,43 @@ impl<'a> Model<'a> {
         }
         let mut headers = Vec::new();
         let mut starts = Vec::new();
+        let mut cap_atoms = Vec::new();
         for s in &settings.structures {
             let text = std::fs::read_to_string(&s.file)
                 .map_err(|e| MoptError::config(format!("cannot read {}: {e}", s.file.display())))?;
             headers.push(text.lines().nth(1).unwrap_or("").trim().to_string());
-            starts.push(
-                read_xyz_file(&s.file, SpinCharge::default(), None).context(s.file.display())?,
-            );
+            let mut start =
+                read_xyz_file(&s.file, SpinCharge::default(), None).context(s.file.display())?;
+            let mut own = s.cap_atoms.clone();
+            if let Some(request) = &s.cut {
+                let model = request
+                    .apply(&start)
+                    .context(format!("structures.{}.cut", s.name))?;
+                let named = |atoms: &[usize]| {
+                    atoms
+                        .iter()
+                        .map(|a| (a + 1).to_string())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                };
+                log.info(&format!(
+                    "structure '{}': {} atoms, the model atoms are {}; the others are the atoms {} \
+                     of {}",
+                    s.name,
+                    model.system.n_atoms(),
+                    named(&model.caps),
+                    named(&model.kept),
+                    s.file.display()
+                ));
+                if let [one] = own.as_mut_slice() {
+                    if one.trim().is_empty() {
+                        *one = named(&model.caps);
+                    }
+                }
+                start = model.system;
+            }
+            cap_atoms.push(own);
+            starts.push(start);
         }
         Ok(Self {
             settings,
@@ -828,6 +1201,8 @@ impl<'a> Model<'a> {
             free: settings.free(),
             headers,
             starts,
+            cap_atoms,
+            gauss_newton: false,
             references: vec![None; settings.structures.len()],
             pending: vec![None; settings.structures.len()],
             max_move: settings.max_displacement()? * Units::ANGSTROM_TO_BOHR,
@@ -931,6 +1306,164 @@ impl<'a> Model<'a> {
         out
     }
 
+    /// The arguments of `optmain` for structure `k` in the file `input` at the parameters `values`.
+    fn arguments(
+        &self,
+        k: usize,
+        input: &str,
+        values: &[f64],
+        bias: &[String],
+    ) -> MoptResult<Vec<String>> {
+        let s = &self.settings.structures[k];
+        let mut args = vec![input.to_string()];
+        args.extend(self.settings.common.iter().cloned());
+        args.extend(s.args.iter().cloned());
+        args.extend(bias.iter().cloned());
+        let kinds = self
+            .settings
+            .caps
+            .iter()
+            .zip(&self.cap_atoms[k])
+            .filter(|(_, atoms)| !atoms.trim().is_empty())
+            .map(|(c, atoms)| c.text(atoms, &self.settings.parameters, values))
+            .collect::<MoptResult<Vec<_>>>()?;
+        if !kinds.is_empty() {
+            add_calculator_setting(&mut args, format!("caps={}", kinds.join(";")));
+        }
+        Ok(args)
+    }
+
+    /// Every place of a free parameter in structure `k` must have its exact derivative in `d`.
+    fn check_places(&self, k: usize, d: &ConstantResults) -> MoptResult<()> {
+        for slot in &self.settings.slots {
+            if !self.free.contains(&slot.parameter) {
+                continue;
+            }
+            // A kind of model substituents that this structure does not have.
+            if slot.flag == super::bias_constants::CAPS_FLAG
+                && self.cap_atoms[k][slot.argument].trim().is_empty()
+            {
+                continue;
+            }
+            let at = |c: &super::bias_constants::BiasConstant| {
+                c.flag == slot.flag && c.argument == slot.argument && c.field == slot.field
+            };
+            if !d.results.iter().any(|r| at(&r.constant)) {
+                let why = d
+                    .skipped
+                    .iter()
+                    .find(|(c, _)| at(c))
+                    .map_or("the option does not read it as a constant", |(_, w)| {
+                        w.as_str()
+                    });
+                return Err(MoptError::config(format!(
+                    "parameter '{}' ({} argument {}): no exact derivative: {why}",
+                    self.settings.parameters[slot.parameter].name,
+                    slot.flag,
+                    slot.argument + 1
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// The energies of the fixed structure `k` (and its lone pair) with their derivatives: the
+    /// energy with the bias for the kinetic network, and the quantities.
+    fn fixed(
+        &self,
+        k: usize,
+        values: &[f64],
+        bias: &[String],
+    ) -> MoptResult<((f64, Col<f64>), Vec<Quantity>)> {
+        let s = &self.settings.structures[k];
+        let what = || format!("structure '{}'", s.name);
+        let args = self.arguments(k, &s.file.to_string_lossy(), values, bias)?;
+        let parsed = super::option::parser("optmain", spec::OPTMAIN)
+            .parse(&args)
+            .context(what())?;
+        let config = OptmainConfig::from_args(&parsed).context(what())?;
+        let mut sys = self.starts[k].clone();
+        sys.spin_charge = config.state.of_file(&s.file).context(what())?;
+        let calc = self
+            .registry
+            .create(&config.calculator, &config.calculator_options, &sys)
+            .context(what())?;
+        let energy = calc
+            .evaluate(&sys, &crate::domain::EvalRequest::ENERGY_ONLY)
+            .context(what())?
+            .energy
+            .value();
+        let ctx = TermContext::at_iteration(0, &sys);
+        let registry = BiasRegistry::new();
+        let mut added = 0.0;
+        for (flag, tokens) in &config.bias_options {
+            for term in super::bias_constants::option_terms(&registry, flag, tokens, &sys)? {
+                added += term
+                    .evaluate(&sys, &ctx, false)
+                    .context(what())?
+                    .energy
+                    .value();
+            }
+        }
+        let mut d = super::bias_constants::constant_results(
+            &registry,
+            &config.bias_options,
+            &sys,
+            &ctx,
+            None,
+            false,
+        )
+        .context(what())?;
+        let of_bias = d.results.len();
+        let own = calc.parameter_derivatives(&sys).context(what())?;
+        super::bias_constants::add_calculator_constants(&mut d, own.clone(), None)?;
+        self.check_places(k, &d)?;
+        let zero = self
+            .gauss_newton
+            .then(|| Mat::<f64>::zeros(self.free.len(), self.free.len()));
+        let gradient = self.in_parameters(&d, &|i| d.results[i].derivative.d_energy);
+        let mut out = vec![
+            Quantity {
+                name: format!("E_{}", s.name),
+                value: energy + added,
+                gradient: gradient.clone(),
+                hessian: zero.clone(),
+            },
+            Quantity {
+                name: format!("E0_{}", s.name),
+                value: energy,
+                gradient: self.in_parameters(&d, &|i| {
+                    if i < of_bias {
+                        0.0
+                    } else {
+                        d.results[i].derivative.d_energy
+                    }
+                }),
+                hessian: zero.clone(),
+            },
+        ];
+        if let Some(donor) = s.lone_pair {
+            let orbitals = calc.orbitals(&sys).context(what())?.ok_or_else(|| {
+                MoptError::unsupported(format!(
+                    "structure '{}': the calculator hands out no orbitals for its lone pair",
+                    s.name
+                ))
+            })?;
+            let at = model_ligand::lone_pair(&orbitals, donor).context(what())?;
+            out.push(Quantity {
+                name: format!("LP_{}", s.name),
+                value: orbitals.alpha.energies[at],
+                gradient: self.in_parameters(&d, &|i| {
+                    i.checked_sub(of_bias)
+                        .and_then(|j| own[j].d_orbital_energies.first()?.get(at).copied())
+                        .unwrap_or(0.0)
+                }),
+                hessian: zero,
+            });
+        }
+        Ok(((energy + added, gradient), out))
+    }
+
     fn slots_of<'s>(
         &'s self,
         c: &'s super::bias_constants::BiasConstant,
@@ -958,6 +1491,14 @@ impl<'a> Model<'a> {
         let mut responses: Vec<Vec<Col<f64>>> = Vec::new();
         let mut notes = Vec::new();
         for (k, s) in self.settings.structures.iter().enumerate() {
+            if s.fixed {
+                let (energy, found) = self.fixed(k, &values, &bias)?;
+                energies.push(energy);
+                quantities.extend(found);
+                systems.push(self.starts[k].clone());
+                responses.push(vec![Col::zeros(self.starts[k].dof()); count]);
+                continue;
+            }
             let sub = dir.join(&s.name);
             std::fs::create_dir_all(&sub)?;
             let start = self.start_of(k, free);
@@ -975,9 +1516,7 @@ impl<'a> Model<'a> {
                 );
             }
             std::fs::write(&input, text)?;
-            let mut args = vec![input.to_string_lossy().into_owned()];
-            args.extend(self.settings.common.iter().cloned());
-            args.extend(s.args.iter().cloned());
+            let mut args = self.arguments(k, &input.to_string_lossy(), &values, &bias)?;
             if s.saddle_order > 0
                 && !s
                     .args
@@ -987,7 +1526,6 @@ impl<'a> Model<'a> {
                 args.push("-order".to_string());
                 args.push(s.saddle_order.to_string());
             }
-            args.extend(bias.iter().cloned());
             args.push("-bias_derivatives".to_string());
             let parsed = super::option::parser("optmain", spec::OPTMAIN)
                 .parse(&args)
@@ -997,8 +1535,28 @@ impl<'a> Model<'a> {
             config.bias_free_energy = self.settings.free_energy;
             config.bias_free_energy_third = self.settings.free_energy_third;
             config.bias_free_energy_choices = self.choices[k];
-            let runs = optmain::run_with(&config, &sub, None, self.registry)
+            let mut runs = optmain::run_with(&config, &sub, None, self.registry)
                 .context(format!("structure '{}'", s.name))?;
+            // A minimum that became a saddle point (a methyl group that turns the other way with
+            // these parameters) is left along the negative curvature.
+            let too_many = |run: &optmain::OptmainResult| {
+                run.converged
+                    && run.summary.as_ref().is_some_and(|r| {
+                        r.bias_derivatives.as_ref().is_some_and(|d| {
+                            d.negative_curvatures.is_some_and(|n| n > s.saddle_order)
+                        })
+                    })
+            };
+            if config.settings.mode_kill.is_none() && runs.first().is_some_and(too_many) {
+                self.log.info(&format!(
+                    "structure '{}': more negative curvatures than {}; it goes on along them",
+                    s.name, s.saddle_order
+                ));
+                config.settings.mode_kill =
+                    Some(crate::opt::mode_kill::ModeKillSettings::default());
+                runs = optmain::run_with(&config, &sub, None, self.registry)
+                    .context(format!("structure '{}'", s.name))?;
+            }
             let run = runs
                 .first()
                 .ok_or_else(|| MoptError::calc(format!("structure '{}': no run", s.name)))?;
@@ -1038,30 +1596,7 @@ impl<'a> Model<'a> {
                     s.saddle_order
                 )));
             }
-            // Every place of a free parameter must have its exact derivative.
-            for slot in &self.settings.slots {
-                if !self.free.contains(&slot.parameter) {
-                    continue;
-                }
-                let at = |c: &super::bias_constants::BiasConstant| {
-                    c.flag == slot.flag && c.argument == slot.argument && c.field == slot.field
-                };
-                if !d.results.iter().any(|r| at(&r.constant)) {
-                    let why = d
-                        .skipped
-                        .iter()
-                        .find(|(c, _)| at(c))
-                        .map_or("the option does not read it as a constant", |(_, w)| {
-                            w.as_str()
-                        });
-                    return Err(MoptError::config(format!(
-                        "parameter '{}' ({} argument {}): no exact derivative: {why}",
-                        self.settings.parameters[slot.parameter].name,
-                        slot.flag,
-                        slot.argument + 1
-                    )));
-                }
-            }
+            self.check_places(k, d)?;
             let response: Vec<Col<f64>> = (0..count)
                 .map(|j| {
                     let mut dx = Col::<f64>::zeros(summary.system.dof());
@@ -1357,6 +1892,8 @@ struct Progress<'a> {
     history_path: PathBuf,
     rows: Vec<Row>,
     trials: String,
+    /// What the reader of the result must know.
+    warnings: Vec<String>,
 }
 
 impl<'a> Progress<'a> {
@@ -1371,7 +1908,7 @@ impl<'a> Progress<'a> {
         for k in settings.free() {
             let _ = write!(trials, ",{}", settings.parameters[k].name);
         }
-        for name in settings.quantity_names() {
+        for (_, name) in settings.other_quantities() {
             let _ = write!(trials, ",{name}");
         }
         trials.push('\n');
@@ -1383,6 +1920,7 @@ impl<'a> Progress<'a> {
             history_path,
             rows: Vec::new(),
             trials,
+            warnings: Vec::new(),
         }
     }
 
@@ -1418,8 +1956,10 @@ impl<'a> Progress<'a> {
             let _ = write!(self.trials, ",{v}");
         }
         if let Ok((_, point)) = &outcome {
-            for q in &point.quantities {
-                let _ = write!(self.trials, ",{:.12e}", q.value);
+            for (k, _) in self.settings.other_quantities() {
+                if let Some(q) = point.quantities.get(k) {
+                    let _ = write!(self.trials, ",{:.12e}", q.value);
+                }
             }
         }
         self.trials.push('\n');
@@ -1466,8 +2006,10 @@ impl<'a> Progress<'a> {
         for v in &row.parameters {
             let _ = write!(history, ",{v}");
         }
-        for v in &row.quantities {
-            let _ = write!(history, ",{v:.12e}");
+        for (k, _) in self.settings.other_quantities() {
+            if let Some(v) = row.quantities.get(k) {
+                let _ = write!(history, ",{v:.12e}");
+            }
         }
         history.push('\n');
         std::fs::write(&self.history_path, &*history)?;
@@ -1495,6 +2037,64 @@ impl<'a> Progress<'a> {
     fn finish(&self, status: &str) -> MoptResult<()> {
         std::fs::write(self.dir.join(REPORT_FILE), self.html(status))?;
         Ok(())
+    }
+
+    /// What the names of the objective and the charts stand for (`E_ts`, `E0_ts`, ...).
+    fn names_explained(&self) -> String {
+        use super::autots_report::escape;
+        let s = self.settings;
+        let mut rows = String::new();
+        let mut row = |name: String, text: String| {
+            let _ = write!(
+                rows,
+                "<tr><td><code>{}</code></td><td>{}</td></tr>",
+                escape(&name),
+                escape(&text)
+            );
+        };
+        for x in &s.structures {
+            let kind = match (x.fixed, x.saddle_order) {
+                (true, _) => "the structure as it is".to_string(),
+                (false, 0) => "the minimum".to_string(),
+                (false, 1) => "the transition state".to_string(),
+                (false, n) => format!("the saddle point of order {n}"),
+            };
+            let file = x
+                .file
+                .file_name()
+                .map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+            row(
+                format!("E_{}", x.name),
+                format!(
+                    "energy (Hartree) of {kind} \u{201c}{}\u{201d}, started from {file}, on the surface \
+                     of the model: the calculator and the bias potentials together",
+                    x.name
+                ),
+            );
+            row(
+                format!("E0_{}", x.name),
+                "energy (Hartree) of the same structure without the bias potentials".to_string(),
+            );
+            if x.lone_pair.is_some() {
+                row(
+                    format!("LP_{}", x.name),
+                    "energy of the lone pair of the donor atom in that structure".to_string(),
+                );
+            }
+            if s.free_energy {
+                row(
+                    format!("G_{}", x.name),
+                    "Gibbs free energy (Hartree) of that structure".to_string(),
+                );
+            }
+        }
+        format!(
+            "<section class=\"card glass\" id=\"names\"><h2>What the names mean</h2>\
+             <div class=\"table-wrap\"><table><thead><tr><th>name</th><th>meaning</th></tr></thead>\
+             <tbody>{rows}</tbody></table></div>\n<p class=\"note\">The parameters have the names of \
+             the settings file. A unit in the objective divides by its size: \
+             <code>(E_a - E_b)/kcalmol</code> is an energy difference in kcal/mol.</p></section>"
+        )
     }
 
     /// The page: the objective, the parameters, and the quantities over the evaluations.
@@ -1656,6 +2256,7 @@ impl<'a> Progress<'a> {
             }
         }
         body.push_str("</section>");
+        body.push_str(&self.names_explained());
         // The accepted points as a table.
         let mut table = String::from(
             "<table><thead><tr><th>evaluations</th><th>objective</th><th>barrier weight</th>\
@@ -1688,12 +2289,16 @@ impl<'a> Progress<'a> {
             .collect();
         format!(
             "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+             <meta http-equiv=\"Content-Security-Policy\" \
+             content=\"default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; \
+             style-src 'unsafe-inline'; img-src data: blob:; font-src data:; \
+             base-uri 'none'; form-action 'none'\">\n\
              <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-             <title>run_biasopt {title}</title>\n<style>{STYLE}</style>\n</head>\n<body>\n<main>\n\
-             <div class=\"hero\"><h1>run_biasopt · {title}</h1>\n\
+             <title>{heading}</title>\n<style>{STYLE}</style>\n</head>\n<body>\n<main>\n\
+             <div class=\"hero\"><h1>{heading}</h1>\n\
              <p>mopt-rs {version} · {status} · {points} accepted point(s) · {free} free \
              parameter(s) · {structures} stationary point(s)</p>\n\
-             <p>Objective: <code>{objective}</code></p></div>\n{body}\n\
+             <p>Objective: <code>{objective}</code></p></div>\n{warnings}{place}{end}{body}\n\
              <section class=\"card glass\" id=\"points\"><h2>Accepted points</h2>\
              <div class=\"table-wrap\">{table}</div>\n\
              <p class=\"note\">Every evaluation of the model, the rejected trials and the \
@@ -1702,7 +2307,14 @@ impl<'a> Progress<'a> {
              accepted points are the frames of {paths}; the optimizations behind every \
              evaluation are in <code>evaluations/</code>. This page is written again at every \
              accepted point.</p></section>\n</main>\n</body>\n</html>\n",
-            title = escape(&self.title),
+            warnings = self
+                .warnings
+                .iter()
+                .map(|w| format!("<p class=\"warn\">{}</p>", escape(w)))
+                .collect::<String>(),
+            heading = escape(&s.heading(&self.title)),
+            place = PLACE.0,
+            end = PLACE.1,
             version = crate::VERSION,
             status = escape(status),
             points = self.rows.len(),
@@ -1732,11 +2344,48 @@ fn fit(
     history: &mut String,
     progress: &mut Progress<'_>,
     log: &Logger,
+    domain: Option<Domain>,
 ) -> MoptResult<Fit> {
     let settings = model.settings;
     let free = settings.free();
-    let barrier = settings.barrier()?;
+    let mut barrier = settings.barrier()?;
     let begin: Vec<f64> = free.iter().map(|&k| start[k]).collect();
+    if let Some(d) = domain {
+        // A range that is given counts, the domain has the others.
+        for j in 0..free.len() {
+            if barrier.lower[j] == f64::NEG_INFINITY {
+                barrier.lower[j] = d.lower[j];
+            }
+            if barrier.upper[j] == f64::INFINITY {
+                barrier.upper[j] = d.upper[j];
+            }
+        }
+        let outside = d.inequality(&begin).value;
+        if outside >= 0.0 {
+            let mean: Vec<String> = free
+                .iter()
+                .zip(d.centre())
+                .map(|(&k, v)| format!("{} = {v:.6}", settings.parameters[k].name))
+                .collect();
+            return Err(MoptError::config(format!(
+                "optimizer.domain: the start lies outside what the species fill ({:.2} times as far \
+                 from their mean as its edge); start for example from the mean: {}",
+                (outside + 1.0).sqrt(),
+                mean.join(", ")
+            )));
+        }
+        barrier.domain = Some(d);
+    }
+    let unlimited: Vec<&str> = (0..free.len())
+        .filter(|&j| barrier.lower[j].is_infinite() || barrier.upper[j].is_infinite())
+        .map(|j| settings.parameters[free[j]].name.as_str())
+        .collect();
+    if !unlimited.is_empty() {
+        log.warn(&format!(
+            "no barrier keeps {} from growing without limit (give \"lower\" and \"upper\")",
+            unlimited.join(", ")
+        ));
+    }
     if free.is_empty() {
         return Err(MoptError::config(
             "no parameter is free to move (every one is fixed)",
@@ -1801,6 +2450,47 @@ fn fit(
         minimize(&begin, &barrier, &mut evaluate, &mut report)?
     };
     let (_, accepted, progress) = state.into_inner();
+    let mut values = start.to_vec();
+    for (&k, &v) in free.iter().zip(&result.parameters) {
+        values[k] = v;
+    }
+    // What the barriers hold: the objective would go on falling there.
+    let mut held: Vec<String> = Vec::new();
+    for (j, &v) in result.parameters.iter().enumerate() {
+        let (l, u) = (barrier.lower[j], barrier.upper[j]);
+        let near = 1e-3 * (u - l);
+        let end = if v - l < near {
+            Some(("lower", l))
+        } else if u - v < near {
+            Some(("upper", u))
+        } else {
+            None
+        };
+        if let Some((which, at)) = end.filter(|_| near.is_finite()) {
+            let name = &settings.parameters[free[j]].name;
+            held.push(format!("{name} at its {which} end {at:.6}"));
+        }
+    }
+    if let Some(d) = &barrier.domain {
+        if d.inequality(&result.parameters).value > -1e-2 {
+            held.push("the parameters together at the edge of the domain".into());
+        }
+    }
+    if !held.is_empty() {
+        progress.warnings.push(format!(
+            "held by the barriers, not by the objective: {}",
+            held.join("; ")
+        ));
+    }
+    // The model at the result: the last accepted point (the last evaluation may have been a
+    // rejected trial).
+    let point = accepted.map(|(_, point)| point);
+    if let Some(point) = &point {
+        progress.warnings.extend(merged(settings, point));
+    }
+    for warning in &progress.warnings {
+        log.warn(warning);
+    }
     progress.finish(&format!(
         "{} after {} evaluations ({})",
         if result.converged {
@@ -1811,13 +2501,6 @@ fn fit(
         result.evaluations,
         result.reason
     ))?;
-    let mut values = start.to_vec();
-    for (&k, &v) in free.iter().zip(&result.parameters) {
-        values[k] = v;
-    }
-    // The model at the result: the last accepted point (the last evaluation may have been a
-    // rejected trial).
-    let point = accepted.map(|(_, point)| point);
     Ok(Fit {
         values,
         objective: result.evaluation.objective.value,
@@ -1828,6 +2511,54 @@ fn fit(
     })
 }
 
+/// The stationary points of `point` that have become one structure: between them there is no
+/// barrier any more.
+fn merged(settings: &Settings, point: &Point) -> Vec<String> {
+    merged_pairs(settings, point)
+        .into_iter()
+        .map(|(a, b)| {
+            format!(
+                "the stationary points {a} and {b} have become one structure: what lies between \
+                 them (a barrier) has vanished at these parameters, and the model says no \
+                 more about it than that"
+            )
+        })
+        .collect()
+}
+
+/// The names of the stationary points of `point` that are one structure, in pairs.
+fn merged_pairs(settings: &Settings, point: &Point) -> Vec<(String, String)> {
+    /// The largest difference of a distance between two atoms of one structure (Bohr).
+    const SAME: f64 = 0.05;
+    let distances = |sys: &MolecularSystem| -> Vec<f64> {
+        let x = sys.coords_flat_bohr();
+        let n = sys.n_atoms();
+        (0..n)
+            .flat_map(|i| (0..i).map(move |j| (i, j)))
+            .map(|(i, j)| {
+                (0..3)
+                    .map(|c| (x[3 * i + c] - x[3 * j + c]).powi(2))
+                    .sum::<f64>()
+                    .sqrt()
+            })
+            .collect()
+    };
+    let mut out = Vec::new();
+    for (i, a) in point.structures.iter().enumerate() {
+        for (j, b) in point.structures.iter().enumerate().take(i) {
+            let (one, other) = (&settings.structures[i], &settings.structures[j]);
+            if one.fixed || other.fixed || a.elements != b.elements || a.n_atoms() < 2 {
+                continue;
+            }
+            let (da, db) = (distances(a), distances(b));
+            if da.iter().zip(&db).all(|(p, q)| (p - q).abs() < SAME) {
+                out.push((other.name.clone(), one.name.clone()));
+            }
+        }
+    }
+    out
+}
+
 fn history_header(settings: &Settings) -> String {
     let mut out = String::from(
         "run,evaluations,barrier_weight,objective,largest_inequality,gradient,exact_hessian",
@@ -1835,9 +2566,9 @@ fn history_header(settings: &Settings) -> String {
     for k in settings.free() {
         let _ = write!(out, ",{}", settings.parameters[k].name);
     }
-    // The quantities of the model at every accepted point (the parameters among them again,
-    // the fixed ones included).
-    for name in settings.quantity_names() {
+    // The quantities of the model at every accepted point (the fixed parameters among them; the
+    // free ones have their columns already).
+    for (_, name) in settings.other_quantities() {
         let _ = write!(out, ",{name}");
     }
     out.push('\n');
@@ -1904,7 +2635,7 @@ pub struct BiasoptRun {
     pub quantities: Vec<(String, f64)>,
     /// The table of the species (`learn`).
     pub species: Option<SpeciesTable>,
-    /// The ranking (`match`): species and distance, nearest first.
+    /// The ranking (`match`): species and distance (or objective), the best first.
     pub ranking: Vec<(String, f64)>,
 }
 
@@ -1964,6 +2695,7 @@ fn learn(
         let sub = dir.join(format!("learn_{species}"));
         std::fs::create_dir_all(&sub)?;
         let mut model = Model::new(settings, registry, &sub, log)?;
+        model.gauss_newton = true;
         let mut progress = Progress::new(
             settings,
             species,
@@ -1979,6 +2711,7 @@ fn learn(
             &mut history,
             &mut progress,
             log,
+            None,
         )
         .context(format!("species '{species}'"))?;
         log.info(&format!(
@@ -2019,6 +2752,16 @@ fn learn(
     Ok(table)
 }
 
+/// The stage `learn` with the settings of `file`.
+pub(super) fn learn_from(
+    file: &Path,
+    registry: &CalculatorRegistry,
+    dir: &Path,
+    log: &Logger,
+) -> MoptResult<SpeciesTable> {
+    learn(&Settings::read(file)?, registry, dir, log)
+}
+
 /// `optimize`: the parameters that minimize the objective.
 fn optimize(
     settings: &Settings,
@@ -2050,6 +2793,7 @@ fn optimize(
         &mut history,
         &mut progress,
         log,
+        settings.domain()?,
     )?;
     write(dir, HISTORY_FILE, &history)?;
     write(dir, PARAMETERS_FILE, &parameters_csv(settings, &out.values))?;
@@ -2080,9 +2824,356 @@ fn optimize(
     Ok(out)
 }
 
-/// `match`: the species of a table by their distance from a set of parameters.
+/// How far the objective of a species can be trusted (`match` with `"by": "objective"`).
+struct Trust {
+    /// The parameters of the species without one of their data each.
+    left_out: Option<SpeciesTable>,
+    /// The error to be expected, an expression of the names.
+    error: Option<(Expression, Vec<String>, Vec<usize>)>,
+    /// The largest error that passes.
+    largest: Option<f64>,
+    /// Whether a species above it is taken out of the ranking (or only marked).
+    drop: bool,
+}
+
+/// The name of the spread of the objective in `expected_error`.
+const SPREAD: &str = "spread";
+
+impl Trust {
+    /// `beside` is the table of the species, whose neighbour [`LEFT_OUT_FILE`] is read when no
+    /// other file is given.
+    fn read(m: &JsonValue, base: &Path, beside: &Path, table: &SpeciesTable) -> MoptResult<Self> {
+        let left_out = match m.get("left_out").and_then(JsonValue::as_str) {
+            Some(path) => Some(SpeciesTable::named(path, base)?),
+            None if m
+                .get("table")
+                .and_then(JsonValue::as_str)
+                .is_some_and(|t| t.starts_with(BUILTIN)) =>
+            {
+                m.get("table")
+                    .and_then(JsonValue::as_str)
+                    .map(SpeciesTable::builtin_left_out)
+                    .transpose()?
+                    .flatten()
+            }
+            None => {
+                let own = beside.with_file_name(LEFT_OUT_FILE);
+                own.is_file()
+                    .then(|| SpeciesTable::read(&own))
+                    .transpose()?
+            }
+        };
+        let error = m
+            .get("expected_error")
+            .map(|v| {
+                let source = v.as_str().ok_or_else(|| {
+                    MoptError::config("match.expected_error is an expression (a text)")
+                })?;
+                // Only the columns that it names: another may be called like a function.
+                let columns: Vec<usize> = (0..table.parameters.len())
+                    .filter(|&c| uses(source, &table.parameters[c]))
+                    .collect();
+                let names: Vec<String> = std::iter::once(SPREAD.to_string())
+                    .chain(columns.iter().map(|&c| table.parameters[c].clone()))
+                    .collect();
+                Ok::<_, MoptError>((
+                    Expression::parse(source, &names).context("match.expected_error")?,
+                    names,
+                    columns,
+                ))
+            })
+            .transpose()?;
+        let largest = m
+            .get("max_error")
+            .map(|v| number(v, "match.max_error"))
+            .transpose()?;
+        let drop = match m.get("drop_uncertain") {
+            None => false,
+            Some(v) => v
+                .as_bool()
+                .ok_or_else(|| MoptError::config("match.drop_uncertain is true or false"))?,
+        };
+        if drop && largest.is_none() {
+            return Err(MoptError::config(
+                "match.drop_uncertain needs match.max_error",
+            ));
+        }
+        Ok(Self {
+            left_out,
+            error,
+            largest,
+            drop,
+        })
+    }
+
+    /// The standard error of the objective when one of the data of the parameters is left out
+    /// (the jackknife, to first order), from its `gradient` in the parameters `names`; `None`
+    /// without such data for the species.
+    fn spread(
+        &self,
+        table: &SpeciesTable,
+        species: &str,
+        row: &[f64],
+        gradient: &[(String, f64)],
+    ) -> Option<f64> {
+        let left_out = self.left_out.as_ref()?;
+        let change: Vec<f64> = left_out
+            .species
+            .iter()
+            .filter(|s| s.0 == species)
+            .map(|(_, values)| {
+                gradient
+                    .iter()
+                    .filter_map(|(name, g)| {
+                        let own = table.parameters.iter().position(|p| p == name)?;
+                        let other = left_out.parameters.iter().position(|p| p == name)?;
+                        Some(g * (values[other] - row[own]))
+                    })
+                    .sum()
+            })
+            .collect();
+        let n = change.len() as f64;
+        (change.len() > 1).then(|| {
+            let mean = change.iter().sum::<f64>() / n;
+            ((n - 1.0) / n * change.iter().map(|c| (c - mean).powi(2)).sum::<f64>()).sqrt()
+        })
+    }
+
+    /// The error to be expected: that of the expression, or the spread where there is none.
+    fn expected(&self, spread: Option<f64>, row: &[f64]) -> MoptResult<Option<f64>> {
+        let Some((expression, names, columns)) = &self.error else {
+            return Ok(spread);
+        };
+        if spread.is_none() && uses(expression.source(), SPREAD) {
+            return Ok(None);
+        }
+        let all: Vec<Quantity> = names
+            .iter()
+            .zip(std::iter::once(spread.unwrap_or(0.0)).chain(columns.iter().map(|&c| row[c])))
+            .map(|(name, value)| Quantity {
+                name: name.clone(),
+                value,
+                gradient: faer::Col::zeros(0),
+                hessian: None,
+            })
+            .collect();
+        Ok(Some(expression.evaluate(&all)?.value))
+    }
+}
+
+/// Whether the expression `source` has the name `name`.
+fn uses(source: &str, name: &str) -> bool {
+    source
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|word| word == name)
+}
+
+/// A species in the ranking by the objective.
+struct ByObjective {
+    species: String,
+    value: f64,
+    quantities: Vec<Quantity>,
+    spread: Option<f64>,
+    expected: Option<f64>,
+    ranked: bool,
+    remark: String,
+}
+
+/// `match` with `"by": "objective"`: the species of `table` by the objective that the model gives
+/// with their parameters, every stationary point optimized again, with the error to be expected.
+/// A species at whose parameters the model cannot be evaluated comes last, with the reason.
+fn by_objective(
+    settings: &Settings,
+    registry: &CalculatorRegistry,
+    table: &SpeciesTable,
+    trust: &Trust,
+    from: &str,
+    dir: &Path,
+    log: &Logger,
+) -> MoptResult<Vec<(String, f64)>> {
+    let names = settings.quantity_names();
+    let source = settings.objective.as_deref().ok_or_else(|| {
+        MoptError::config("match: the ranking by the objective needs \"objective\"")
+    })?;
+    let objective = Expression::parse(source, &names).context("objective")?;
+    let free = settings.free();
+    let of_table = |k: usize| {
+        let name = &settings.parameters[k].name;
+        table.parameters.iter().position(|p| p == name)
+    };
+    for (c, name) in table.parameters.iter().enumerate() {
+        let Some(p) = settings.parameters.iter().find(|p| p.name == *name) else {
+            log.info(&format!(
+                "match: the model has no parameter '{name}'; this column of the table is not used"
+            ));
+            continue;
+        };
+        if p.fixed && table.species.iter().any(|s| s.1[c] != p.value) {
+            return Err(MoptError::config(format!(
+                "match: '{name}' is fixed in the settings at another value than in the table"
+            )));
+        }
+    }
+    let mut found: Vec<ByObjective> = Vec::new();
+    for (species, row) in &table.species {
+        // Every species starts from the structures as given, so that the order of the table does
+        // not matter.
+        let mut model = Model::new(
+            settings,
+            registry,
+            &dir.join(format!("match_{species}")),
+            log,
+        )?;
+        let p: Vec<f64> = free
+            .iter()
+            .map(|&k| of_table(k).map_or(settings.parameters[k].value, |c| row[c]))
+            .collect();
+        let at = model
+            .evaluate(&p)
+            .and_then(|point| Ok((objective.evaluate(&point.quantities)?, point)));
+        match at {
+            Ok((value, point)) => {
+                write_structures(settings, &point, dir, &format!("match_{species}_"))?;
+                let gradient: Vec<(String, f64)> = free
+                    .iter()
+                    .zip(value.gradient.iter())
+                    .map(|(&k, g)| (settings.parameters[k].name.clone(), *g))
+                    .collect();
+                let spread = trust.spread(table, species, row, &gradient);
+                let expected = trust.expected(spread, row)?;
+                let above = match (expected, trust.largest) {
+                    (Some(e), Some(most)) if e > most => {
+                        format!("the expected error {e:.4} is above {most}")
+                    }
+                    (None, Some(_)) => "no expected error is known".to_string(),
+                    _ => String::new(),
+                };
+                let ranked = above.is_empty() || !trust.drop;
+                let mut remarks = merged_pairs(settings, &point)
+                    .into_iter()
+                    .map(|(a, b)| {
+                        format!("{a} and {b} have become one structure (no barrier between them)")
+                    })
+                    .collect::<Vec<_>>();
+                if !above.is_empty() {
+                    remarks.push(above);
+                }
+                found.push(ByObjective {
+                    species: species.clone(),
+                    value: value.value,
+                    quantities: point.quantities,
+                    spread,
+                    expected,
+                    ranked,
+                    remark: remarks.join("; "),
+                });
+            }
+            Err(e) => {
+                log.warn(&format!(
+                    "match: no value of the objective for {species}: {e}"
+                ));
+                let why = e.to_string().replace(['"', '\n'], " ");
+                found.push(ByObjective {
+                    species: species.clone(),
+                    value: f64::INFINITY,
+                    quantities: Vec::new(),
+                    spread: None,
+                    expected: None,
+                    ranked: false,
+                    remark: why,
+                });
+            }
+        }
+    }
+    found.sort_by(|a, b| b.ranked.cmp(&a.ranked).then(a.value.total_cmp(&b.value)));
+    let mut csv = format!(
+        "rank,species,objective,{},spread,expected_error,remark\n",
+        names.join(",")
+    );
+    let mut text = format!("Species by the objective {source} at their parameters:");
+    for (i, f) in found.iter().enumerate() {
+        let rank = if f.ranked {
+            (i + 1).to_string()
+        } else {
+            String::new()
+        };
+        let _ = write!(csv, "{rank},{},{:.10e}", f.species, f.value);
+        let values = names
+            .iter()
+            .map(|name| {
+                f.quantities
+                    .iter()
+                    .find(|q| q.name == *name)
+                    .map(|q| q.value)
+            })
+            .chain([f.spread, f.expected]);
+        for v in values {
+            csv.push(',');
+            if let Some(v) = v {
+                let _ = write!(csv, "{v:.10}");
+            }
+        }
+        let _ = writeln!(csv, ",\"{}\"", f.remark);
+        let _ = write!(
+            text,
+            "\n  {}. {} ({:.6e}{}){}{}",
+            if f.ranked { rank.as_str() } else { "-" },
+            f.species,
+            f.value,
+            f.expected
+                .map_or_else(String::new, |e| format!(" +- {e:.2e}")),
+            if f.remark.is_empty() { "" } else { ": " },
+            f.remark
+        );
+    }
+    log.info(&text);
+    write(dir, RANKING_FILE, &csv)?;
+    // The columns of the table that this model has: the others had no part in the values.
+    let used: Vec<usize> = (0..table.parameters.len())
+        .filter(|&k| {
+            settings
+                .parameters
+                .iter()
+                .any(|p| p.name == table.parameters[k])
+        })
+        .collect();
+    let columns: Vec<String> = used.iter().map(|&k| table.parameters[k].clone()).collect();
+    Ranking {
+        heading: settings.heading("match"),
+        table: from.to_string(),
+        by: source.to_string(),
+        objective: true,
+        columns: &columns,
+        point: None,
+        entries: found
+            .iter()
+            .map(|f| Entry {
+                species: f.species.clone(),
+                value: f.value,
+                error: f.expected,
+                ranked: f.ranked,
+                remark: f.remark.clone(),
+                parameters: table
+                    .species
+                    .iter()
+                    .find(|s| s.0 == f.species)
+                    .map_or_else(Vec::new, |s| used.iter().map(|&k| s.1[k]).collect()),
+            })
+            .collect(),
+    }
+    .write(&dir.join(REPORT_FILE))?;
+    Ok(found
+        .into_iter()
+        .filter(|f| f.ranked || !f.value.is_finite())
+        .map(|f| (f.species, f.value))
+        .collect())
+}
+
+/// `match`: the species of a table by their distance from a set of parameters, or by the
+/// objective of the model with their parameters.
 fn matching(
     settings: &Settings,
+    registry: &CalculatorRegistry,
     learned: Option<&SpeciesTable>,
     optimized: Option<&[f64]>,
     dir: &Path,
@@ -2090,8 +3181,22 @@ fn matching(
 ) -> MoptResult<Vec<(String, f64)>> {
     let empty = JsonValue::empty_object();
     let m = settings.matching.as_ref().unwrap_or(&empty);
-    let table = match (m.get("table").and_then(JsonValue::as_str), learned) {
-        (Some(path), _) => SpeciesTable::read(&settings.base.join(path))?,
+    // Without a table of its own, that of the stage learn, or that of the domain of the search.
+    let given = m.get("table").and_then(JsonValue::as_str).or_else(|| {
+        let own = learned.is_some() || dir.join(SPECIES_FILE).is_file();
+        settings.domain_table().filter(|_| !own)
+    });
+    let from = match given {
+        Some(name) if name.starts_with(BUILTIN) => {
+            format!("built into mopt-rs ({})", &name[BUILTIN.len()..])
+        }
+        Some(path) => Path::new(path)
+            .file_name()
+            .map_or_else(|| path.to_string(), |f| f.to_string_lossy().into_owned()),
+        None => format!("{SPECIES_FILE} of the stage learn"),
+    };
+    let table = match (given, learned) {
+        (Some(name), _) => SpeciesTable::named(name, &settings.base)?,
         (None, Some(t)) => t.clone(),
         (None, None) => {
             let own = dir.join(SPECIES_FILE);
@@ -2103,6 +3208,57 @@ fn matching(
                 )));
             }
             SpeciesTable::read(&own)?
+        }
+    };
+    match m.get("by").map(|v| v.as_str().unwrap_or("")) {
+        None => {}
+        Some(by) if by.eq_ignore_ascii_case("distance") => {}
+        Some(by) if by.eq_ignore_ascii_case("objective") => {
+            let beside = m
+                .get("table")
+                .and_then(JsonValue::as_str)
+                .map_or_else(|| dir.join(SPECIES_FILE), |path| settings.base.join(path));
+            let trust = Trust::read(m, &settings.base, &beside, &table)?;
+            return by_objective(settings, registry, &table, &trust, &from, dir, log);
+        }
+        Some(_) => {
+            return Err(MoptError::config(
+                "match.by is \"distance\" or \"objective\"",
+            ))
+        }
+    }
+    // The distance from a result of the stage optimize is over the parameters of the model; the
+    // other columns of the table say nothing about it. A point given by name has them all.
+    let table = if m.get("point").is_some() {
+        table
+    } else {
+        let kept: Vec<usize> = (0..table.parameters.len())
+            .filter(|&c| {
+                settings
+                    .parameters
+                    .iter()
+                    .any(|p| p.name == table.parameters[c])
+            })
+            .collect();
+        if kept.is_empty() || kept.len() == table.parameters.len() {
+            table
+        } else {
+            let left: Vec<&str> = (0..table.parameters.len())
+                .filter(|c| !kept.contains(c))
+                .map(|c| table.parameters[c].as_str())
+                .collect();
+            log.info(&format!(
+                "match: columns of the table that are no parameters of the model are not used: {}",
+                left.join(", ")
+            ));
+            SpeciesTable::new(
+                kept.iter().map(|&c| table.parameters[c].clone()).collect(),
+                table
+                    .species
+                    .iter()
+                    .map(|(name, row)| (name.clone(), kept.iter().map(|&c| row[c]).collect()))
+                    .collect(),
+            )?
         }
     };
     // The point: given by name, read from a file of the stage optimize, or its result.
@@ -2207,6 +3363,30 @@ fn matching(
     }
     log.info(&text);
     write(dir, RANKING_FILE, &csv)?;
+    Ranking {
+        heading: settings.heading("match"),
+        table: from,
+        by: format!("{} distance", distance.name()),
+        objective: false,
+        columns: &table.parameters,
+        point: Some(point),
+        entries: ranked
+            .iter()
+            .map(|r| Entry {
+                species: r.species.clone(),
+                value: r.distance,
+                error: None,
+                ranked: true,
+                remark: String::new(),
+                parameters: table
+                    .species
+                    .iter()
+                    .find(|s| s.0 == r.species)
+                    .map_or_else(Vec::new, |s| s.1.clone()),
+            })
+            .collect(),
+    }
+    .write(&dir.join(REPORT_FILE))?;
     Ok(ranked
         .into_iter()
         .map(|r| (r.species, r.distance))
@@ -2266,11 +3446,26 @@ pub fn run_with(
         }
         log.info(&text);
     }
-    if wants(Stage::Learn, !settings.training.is_empty()) {
-        if settings.training.is_empty() {
-            return Err(MoptError::config("the stage learn needs \"training\""));
-        }
-        run.species = Some(learn(&settings, registry, &dir, &log)?);
+    if wants(
+        Stage::Learn,
+        !settings.training.is_empty() || settings.model_ligand.is_some(),
+    ) {
+        run.species = Some(match &settings.model_ligand {
+            Some(section) => super::biasopt_ligand::learn(
+                section,
+                &settings.base,
+                &settings.common,
+                registry,
+                &dir,
+                &log,
+            )?,
+            None if settings.training.is_empty() => {
+                return Err(MoptError::config(
+                    "the stage learn needs \"training\" or \"model_ligand\"",
+                ))
+            }
+            None => learn(&settings, registry, &dir, &log)?,
+        });
     }
     let mut optimized = None;
     if wants(Stage::Optimize, settings.objective.is_some()) {
@@ -2292,9 +3487,13 @@ pub fn run_with(
         }
         optimized = Some(out.values);
     }
-    if wants(Stage::Match, settings.matching.is_some()) {
+    // A search within the species of a table ends with the ones nearest to its result, also
+    // without a section match.
+    let nearest = optimized.is_some() && settings.domain_table().is_some();
+    if nearest || wants(Stage::Match, settings.matching.is_some()) {
         run.ranking = matching(
             &settings,
+            registry,
             run.species.as_ref(),
             optimized.as_deref(),
             &dir,

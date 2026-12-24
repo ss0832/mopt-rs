@@ -88,7 +88,7 @@ fn read_frames(path: &Path) -> Vec<Frame> {
         let Ok(n) = lines[at].trim().parse::<usize>() else {
             break;
         };
-        if at + 2 + n > lines.len() {
+        if n > lines.len().saturating_sub(at + 2) {
             break;
         }
         let comment = lines[at + 1];
@@ -499,9 +499,9 @@ pub fn write(
         let _ = write!(
             summary,
             "<p class=\"warn\">{} {} a saddle point on the seam by the analysis within the seam \
-             (one or more imaginary modes): kept, but not a minimum-energy crossing point. To go \
-             on, displace it along the imaginary mode within the seam and optimize it again \
-             (freqmain -mf at the structure shows the mode).</p>",
+             (SSP; 2SSP, 3SSP, ... with as many imaginary modes): kept, but not a minimum-energy \
+             crossing point. The search goes on down the seam from such a point unless \
+             \"mode_kill\" is false in step2_settings.</p>",
             saddles.join(", "),
             if saddles.len() == 1 { "is" } else { "are" }
         );
@@ -516,7 +516,9 @@ pub fn write(
         let _ = write!(
             summary,
             "<p class=\"warn\">{loose} crossing point(s) are not joined to a minimum on both \
-             states: a meta-IRC gave no path, or its end did not converge to a minimum.</p>"
+             states: a meta-IRC gave no path, or its end did not converge to a minimum (an upper \
+             state often has none: the tip of a conical intersection can be its lowest point). The \
+             warnings of the run say which.</p>"
         );
     }
     let diagram = if levels.is_empty() {
@@ -1004,6 +1006,7 @@ pub fn write(
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AutoMECP {name}</title>
 <style>{style}</style>
@@ -1134,6 +1137,7 @@ mod tests {
                 NodeKind::Crossing {
                     kind: CrossingKind::Mecp,
                     states: [s, t],
+                    order: 0,
                 },
                 0.01,
                 s,

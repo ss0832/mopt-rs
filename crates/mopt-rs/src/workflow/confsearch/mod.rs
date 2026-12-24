@@ -180,8 +180,8 @@ pub const OFF_CONSTRAINTS: &str = "the candidate could not be restored onto the 
 /// What became of a candidate.
 #[derive(Debug, Clone)]
 pub enum CandidateFate {
-    /// The optimization did not converge.
-    NotConverged,
+    /// The optimization did not converge (its last energy, Hartree).
+    NotConverged(f64),
     /// Fragments separated.
     Dissociated,
     /// The calculation failed (the message).

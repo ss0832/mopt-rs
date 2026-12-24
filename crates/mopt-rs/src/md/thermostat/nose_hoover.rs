@@ -6,6 +6,11 @@
 //! Klein, Tuckerman, J. Chem. Phys. 1992, 97, 2635), so that `tau` is the period of the
 //! motion of the chain.
 //!
+//! References: one thermostat, Nosé, J. Chem. Phys. 1984, 81, 511, doi:10.1063/1.447334, and
+//! Hoover, Phys. Rev. A 1985, 31, 1695, doi:10.1103/PhysRevA.31.1695; the weights of order 3 and
+//! 5, Suzuki, J. Math. Phys. 1991, 32, 400, doi:10.1063/1.529425, and Yoshida, Phys. Lett. A
+//! 1990, 150, 262, doi:10.1016/0375-9601(90)90092-3.
+//!
 //! MultiOptPy: `MD/thermostat.py:Thermostat.Nose_Hoover_thermostat`,
 //! `Thermostat._propagate_nhc_zeta`, `Thermostat.Nose_Hoover_chain_thermostat`.
 //!

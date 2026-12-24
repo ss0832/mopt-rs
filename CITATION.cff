@@ -1,0 +1,28 @@
+# How to cite mopt-rs (https://citation-file-format.github.io/). `version` and `date-released`
+# are those of the last release (tests/test_citation.py compares the version with Cargo.toml).
+cff-version: 1.2.0
+message: "If you use mopt-rs, please cite it with the metadata of this file."
+type: software
+title: "mopt-py: Geometry optimization, saddle points, reaction paths, IRC, reaction-network mapping and kinetics for molecules and periodic systems, in Rust with a Python interface"
+authors:
+  - name: "ss0832"
+version: "2.6.0"
+date-released: "2026-12-24"
+license: GPL-3.0-or-later
+repository-code: "https://github.com/ss0832/mopt-rs"
+url: "https://mopt-rs.readthedocs.io/en/stable/"
+doi: "10.5281/zenodo.25033971"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.25033971"
+    description: "All versions (leads to the newest one)"
+  - type: doi
+    value: "10.5281/zenodo.25033972"
+    description: "Version 2.5.0"
+keywords:
+  - quantum chemistry
+  - geometry optimization
+  - transition state
+  - reaction path
+  - reaction network
+  - chemical kinetics

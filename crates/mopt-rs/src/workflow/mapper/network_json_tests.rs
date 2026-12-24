@@ -44,6 +44,7 @@ fn a_network_comes_back_as_it_was_written() {
             4.0,
             NodeKind::Crossing {
                 kind: CrossingKind::Mecp,
+                order: 0,
                 states: [
                     state,
                     ElectronicState {
@@ -205,6 +206,8 @@ fn the_vibrations_within_the_seam_of_a_crossing_point_come_back() {
             NodeKind::Crossing {
                 kind,
                 states: [singlet, other],
+                // The conical intersection is a saddle point on its seam.
+                order: u8::from(kind == CrossingKind::Meci),
             },
             Level::Exploration,
             sys(x).into(),
@@ -222,8 +225,12 @@ fn the_vibrations_within_the_seam_of_a_crossing_point_come_back() {
     let mut doc = to_json(&net, JsonValue::Null);
     let text = doc.to_string_pretty();
     assert_eq!(text.matches("\"frequencies_estimate\": true").count(), 1);
+    assert_eq!(net.nodes[0].label(), "SSP0");
+    assert_eq!(net.nodes[1].label(), "MECP0");
+    assert_eq!(text.matches("\"crossing_kind\": \"MECI\"").count(), 1);
     let (back, _) = from_json(&JsonValue::parse(&text).unwrap()).unwrap();
     assert_eq!(to_json(&back, JsonValue::Null).to_string_pretty(), text);
+    assert_eq!(back.nodes[0].kind, net.nodes[0].kind);
     assert_eq!(back.nodes[0].frequencies, net.nodes[0].frequencies);
     assert!(back.nodes[0].frequencies_estimate);
     assert_eq!(back.nodes[0].free_energy, Some(-0.0125));

@@ -11,14 +11,15 @@ authors.workspace = true
 license.workspace = true
 description = "The chemistry layer of mopt-rs (mopt-chem) and the wavefunctions, grids and descriptors of mopt-descriptors as a WebAssembly module with a JSON interface"
 repository.workspace = true
+rust-version.workspace = true
 publish = false
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-mopt-chem = { path = "../mopt-chem" }
-mopt-descriptors = { path = "../mopt-descriptors" }
+mopt-chem.workspace = true
+mopt-descriptors.workspace = true
 
 # The exported functions of a WebAssembly module need `#[no_mangle]` and raw pointers, which the
 # workspace's `forbid(unsafe_code)` would not let a module allow; here `unsafe_code` is denied

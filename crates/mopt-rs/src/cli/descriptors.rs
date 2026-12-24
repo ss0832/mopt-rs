@@ -178,13 +178,13 @@ pub fn run_with(
                 let wf = first_wavefunction(&text, &input.display().to_string())?;
                 structure_of(&wf, config.state.charge, config.state.multiplicity)?
             } else {
-                let spin = config.state.of_file(input)?;
-                read_xyz_file(input, spin, None)?
+                let spin = config.state.of_file(input).context(input.display())?;
+                read_xyz_file(input, spin, None).context(input.display())?
             };
             let now = DateTime::now_utc();
-            let dir = base.join(now.date_dir()).join(format!(
+            let dir = PathBuf::from(format!(
                 "{}_DESC_{}",
-                input.with_extension("").to_string_lossy(),
+                crate::core_infra::paths::run_stem(base, &now.date_dir(), input).to_string_lossy(),
                 now.timestamp()
             ));
             std::fs::create_dir_all(&dir)?;
@@ -231,6 +231,9 @@ pub fn run_with(
                     &log,
                 )?
             };
+            for line in config.extended.where_written() {
+                log.info(&line);
+            }
             let extended = if config.extended.any() {
                 let e = if from_file {
                     extended_from_files(&sys, &descriptors, &config.extended)

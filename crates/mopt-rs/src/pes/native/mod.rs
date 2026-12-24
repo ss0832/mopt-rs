@@ -8,6 +8,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
 pub mod eam;
+pub(crate) mod earlier_charges;
 pub mod embedding;
 pub mod emt;
 /// The central-difference Hessians of [crate::pes::fd_hessian], at their former path.

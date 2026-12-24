@@ -107,6 +107,9 @@ pub struct DriverSettings {
     /// between them) is kept as a dissociation channel, with the margin of the contacts
     /// (Bohr; `channel_margin`); `None` (`channels=false`): it stays a minimum.
     pub cell_contact_margin: Option<f64>,
+    /// The directions that the molecules of the inputs span, below which a minimum came apart
+    /// ([`super::ChannelSettings::span`]).
+    pub cell_contact_span: Option<usize>,
     /// Every minimum is verified by its Hessian (`verify_minima`): a new minimum of a
     /// structure that comes without the wavenumbers of that check (its Hessian could not be
     /// had to convergence) is kept with a warning that its stability was not judged.
@@ -322,6 +325,13 @@ impl MapperDriver {
     /// Why the exploration has ended, once it has.
     pub fn finished(&self) -> Option<&str> {
         self.finished.as_deref()
+    }
+
+    /// The exploration ended: the priority records what it says of the network as it is now
+    /// ([`ExplorationPriority::finish`]).
+    pub fn finish_priority(&mut self) -> MoptResult<()> {
+        let mut rng = Rng::from_seed(mix(self.settings.seed, u64::MAX));
+        self.priority.finish(&self.network, &mut rng)
     }
 
     /// The name of the priority.
@@ -1111,7 +1121,7 @@ impl MapperDriver {
         let sys = system.structure()?;
         let contacts =
             super::channels::cell_contacts(sys, self.settings.matcher.bond_scale, margin)?;
-        contacts.apart().then(|| {
+        contacts.apart(self.settings.cell_contact_span).then(|| {
             format!(
                 "it came apart in its cell: {}; kept as a dissociation channel, not explored",
                 contacts.describe()
@@ -1634,7 +1644,9 @@ impl MapperDriver {
         for (k, p) in outcome.peaks.iter().enumerate() {
             let mut known = false;
             for q in &self.network.path_peaks {
+                // One that stands for a transition state is not known by a mere record.
                 if q.level == Level::Exploration
+                    && (q.bound.is_some() || p.bound.is_none())
                     && q.system
                         .same_as(q.energy, &p.point.system, p.point.energy, &matcher)?
                 {
@@ -1659,7 +1671,8 @@ impl MapperDriver {
             let mut barriers = [None, None];
             for (s, end) in ends.iter().enumerate() {
                 if let Some(id) = end {
-                    barriers[s] = Some(p.point.energy - self.network.node(*id)?.energy);
+                    let top = p.bound.as_ref().map_or(p.point.energy, |b| b.energy);
+                    barriers[s] = Some(top - self.network.node(*id)?.energy);
                 }
             }
             let id = self.network.path_peaks.len();
@@ -1672,6 +1685,7 @@ impl MapperDriver {
                 barriers,
                 basis: p.basis.clone(),
                 job: Some(job.id),
+                bound: p.bound.clone(),
             });
             told.new_peaks.push((k, id));
         }

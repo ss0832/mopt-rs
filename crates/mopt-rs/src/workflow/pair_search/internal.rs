@@ -282,6 +282,7 @@ impl SearchSurface for InternalSearchSurface<'_> {
             biased_energy: v.biased_energy,
             biased_gradient: to_q(&v.biased_gradient),
             hessian,
+            held: None,
         };
         state.known.push((reached, x));
         Ok(value)

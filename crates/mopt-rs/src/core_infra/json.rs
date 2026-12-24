@@ -259,10 +259,16 @@ fn write_escaped_str(out: &mut String, s: &str) {
     out.push('"');
 }
 
+/// The deepest nesting of arrays and objects that is read: the parser calls itself for every level, and
+/// a file of brackets alone would otherwise use up the stack and end the program.
+pub const MAX_JSON_NESTING: usize = 128;
+
 struct JsonParser<'a> {
     bytes: &'a [u8],
     src: &'a str,
     pos: usize,
+    /// Arrays and objects that are open.
+    open: usize,
 }
 
 impl<'a> JsonParser<'a> {
@@ -272,6 +278,7 @@ impl<'a> JsonParser<'a> {
             bytes: stripped.as_bytes(),
             src: stripped,
             pos: 0,
+            open: 0,
         }
     }
 
@@ -303,8 +310,22 @@ impl<'a> JsonParser<'a> {
             b't' => self.parse_literal(b"true", JsonValue::Bool(true)),
             b'f' => self.parse_literal(b"false", JsonValue::Bool(false)),
             b'"' => self.parse_string().map(JsonValue::String),
-            b'[' => self.parse_array(),
-            b'{' => self.parse_object(),
+            b'[' | b'{' => {
+                if self.open == MAX_JSON_NESTING {
+                    return Err(MoptError::parse(format!(
+                        "JSON nested deeper than {MAX_JSON_NESTING} levels at byte {}",
+                        self.pos
+                    )));
+                }
+                self.open += 1;
+                let value = if b == b'[' {
+                    self.parse_array()
+                } else {
+                    self.parse_object()
+                };
+                self.open -= 1;
+                value
+            }
             b'-' | b'0'..=b'9' => self.parse_number(),
             other => Err(MoptError::parse(format!(
                 "Unexpected character '{}' at byte {}",
@@ -540,6 +561,19 @@ impl<'a> JsonParser<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deep_nesting_is_an_error_and_not_a_stack_overflow() {
+        for text in ["[".repeat(200_000), "{\"a\":".repeat(100_000)] {
+            let e = JsonValue::parse(&text).unwrap_err().to_string();
+            assert!(e.contains("nested deeper than 128"), "{e}");
+        }
+        let deep = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+        assert!(JsonValue::parse(&deep(MAX_JSON_NESTING)).is_ok());
+        assert!(JsonValue::parse(&deep(MAX_JSON_NESTING + 1)).is_err());
+        // Beside each other they do not count.
+        assert!(JsonValue::parse(&format!("[{}[]]", "[],".repeat(1000))).is_ok());
+    }
 
     #[test]
     fn json_roundtrip_and_types() {

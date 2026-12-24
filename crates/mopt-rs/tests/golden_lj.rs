@@ -92,6 +92,8 @@ fn run_rust(file: &str) -> (JsonValue, Run) {
     // The reference runs without -opt used MultiOptPy's default method.
     let mut settings = OptimizerSettings {
         methods: vec!["FIRELARS".to_string()],
+        // MultiOptPy starts from the unit matrix.
+        start_from_model: false,
         ..OptimizerSettings::default()
     };
     let mut it = args.iter();

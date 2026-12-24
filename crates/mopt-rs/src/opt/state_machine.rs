@@ -30,6 +30,7 @@ use super::molecules::{Molecules, Motion};
 use super::registry::{MethodContext, MethodRegistry, ResolvedMethod};
 use super::stationary::{StationaryKind, StationaryPoint};
 use super::step::ccqn::CcqnSettings;
+use super::step::dimer::{axis_line, guess_axis, AxisWanted};
 use super::step::{ensure_finite_step, NullSpaceStep, PreviousPoint, StepInput};
 use super::trust::{OuterTrustRadius, TrustSettings, TrustUpdateInput};
 use super::update::{apply_update, project_out_rigid};
@@ -45,6 +46,7 @@ use crate::math::projection::{
     build_tr_rot_basis, project_out_basis_mat, project_out_basis_vec, project_out_tr_rot_hessian,
 };
 use crate::model_hessian::ModelHessian;
+use crate::path::dimer::rotation::AxisSearch;
 use crate::pes::combine::{CrossingStates, EvalTask, PesExpr, SurfaceEvaluation};
 use crate::pes::constraint::{
     breaks_rigid_body, Constraint, ConstraintFrame, ConstraintMethod, ConstraintSet,
@@ -70,6 +72,16 @@ const SHORTEST_TAKEN_BACK: f64 = 0.02;
 const TAKEN_BACK_IN_ROW: usize = 6;
 /// Bounds of the length of the next step relative to the one taken back.
 const FRACTION_AFTER: (f64, f64) = (0.1, 0.5);
+
+/// The model Hessian of [`OptimizerSettings::start_from_model`]: the one of `-modelhess` without a
+/// name.
+pub const START_MODEL: &str = crate::model_hessian::DEFAULT_MODEL;
+
+/// The model Hessian of [`OptimizerSettings::start_from_model`] on a search for a crossing point by
+/// gradient projection: the one that needed the fewest iterations there (65 searches with g-xTB
+/// and GFN1-xTB: 3347 against 3850 with [`START_MODEL`] and 4440 from the unit matrix;
+/// `docs/source/optimization.md`).
+pub const CROSSING_START_MODEL: &str = "lindh";
 
 /// Optimizer settings (the `optmain` options handled by the state machine).
 #[derive(Debug, Clone)]
@@ -108,9 +120,20 @@ pub struct OptimizerSettings {
     /// Python) rather than taken by default: a null space that does not apply is then refused
     /// instead of falling back to the projection.
     pub constraint_method_given: bool,
+    /// Take the steps of a search for a crossing point by gradient projection within the seam
+    /// (the null space of the branching plane) also without hard constraints, where the
+    /// coordinates and the method allow it (`crossing_null_space` of the mapper); on by
+    /// default, and off with [`Self::constraint_method`] set to the projection.
+    pub null_space_seam: bool,
     /// `-modelhess`: model Hessian replacing the current Hessian (see
     /// [`crate::model_hessian::resolve`]); used when no exact Hessians are requested.
     pub model_hessian: Option<String>,
+    /// Start from the model Hessian [`START_MODEL`] where nothing else gives a first Hessian (no
+    /// model, no exact Hessians, no scale of the method's own) and a minimum of one state of a
+    /// structure of two or more atoms is searched (on by default); off: the unit matrix, as with the
+    /// model `identity` and in MultiOptPy. A search for a crossing point by gradient projection
+    /// starts from [`CROSSING_START_MODEL`]; other combinations of states from the unit matrix.
+    pub start_from_model: bool,
     /// `-mfc`: model Hessian every this many iterations.
     pub model_hessian_interval: usize,
     /// `-modekill`: at convergence, leave a stationary point with more negative curvatures
@@ -156,7 +179,9 @@ impl Default for OptimizerSettings {
             constraints: Vec::new(),
             constraint_method: crate::pes::constraint::ConstraintMethod::NullSpace,
             constraint_method_given: false,
+            null_space_seam: true,
             model_hessian: None,
+            start_from_model: true,
             model_hessian_interval: 50,
             mode_kill: None,
             crossing_check: Some(CrossingCheckSettings::default()),
@@ -194,6 +219,10 @@ struct ReducedStep {
     /// The gradient convergence is judged by there (Cartesian; see `gap`).
     seam_judged: Option<Col<f64>>,
 }
+
+/// The slope of the energy difference of two states below which it says nothing about where they
+/// cross (Hartree/Bohr); that of two different states is a hundred times larger and more.
+const FLAT_GAP: f64 = 1e-4;
 
 /// What a step on a gradient projection of two states is judged by.
 ///
@@ -507,6 +536,43 @@ fn with_rigid_body_curvature(sys: &MolecularSystem, h: &Mat<f64>, scale: f64) ->
     out
 }
 
+/// The least curvature a model Hessian gives an inner mode (Hartree/Bohr^2). Iterations with
+/// `lindh2007d3` and GFN2-xTB for 0, 1e-3, 3e-3, 1e-2 and 3e-2: two water molecules 62, 19, 20, 23,
+/// 29; three 111, 64, 73, 116, 120; two of methane 26, 12, 11, 27, 3 (the last ends early);
+/// butane, one molecule, 30, 30, 30, 30, 32.
+const LEAST_MODEL_CURVATURE: f64 = 1e-3;
+
+/// `h` of a model with every curvature smaller in size than [`LEAST_MODEL_CURVATURE`] raised to
+/// it; the rigid motions `rigid` (where the surface does not change under them) keep none.
+///
+/// The bonded models have no curvature between molecules that lie apart, or next to none with a
+/// dispersion term. The step generators drop such modes as rigid-body ones, no step goes there, and
+/// so no update learns the curvature: the molecules of a loose complex did not move at all, whatever
+/// the force between them.
+///
+/// MultiOptPy: no counterpart (new in mopt-rs; MultiOptPy takes the model as it is).
+fn with_least_curvature(h: &Mat<f64>, rigid: Option<&Mat<f64>>) -> MoptResult<Mat<f64>> {
+    let inner = match rigid {
+        Some(d) => project_out_basis_mat(d, h),
+        None => h.clone(),
+    };
+    let (values, modes) = symmetric_eigen(&inner)?;
+    let least = LEAST_MODEL_CURVATURE;
+    let mut raise = Mat::<f64>::zeros(h.nrows(), h.ncols());
+    for (k, value) in values.iter().enumerate() {
+        if value.abs() < least {
+            let v = modes.col(k);
+            raise += (v * v.transpose()) * (least - value);
+        }
+    }
+    // The flat modes and the rigid ones span one space of (nearly) no curvature together: the
+    // projection leaves the flat ones of it.
+    if let Some(d) = rigid {
+        raise = project_out_basis_mat(d, &raise);
+    }
+    Ok(h + raise)
+}
+
 /// Energies and gradients of one evaluated structure, of the calculator alone (`raw_*`) and
 /// of the whole surface.
 #[derive(Debug, Clone)]
@@ -576,6 +642,9 @@ pub struct GeometryOptimizer {
     constraints: Option<ConstraintSet>,
     /// `-modelhess`.
     model: Option<Box<dyn ModelHessian>>,
+    /// The model is that of [`OptimizerSettings::start_from_model`], which nobody named: a
+    /// surface that combines states takes another or none.
+    model_by_default: bool,
     /// The Hessian is requested at the current structure for the mode-kill check.
     verify_hessian: bool,
     /// Displacements made by the mode kill so far.
@@ -594,6 +663,10 @@ pub struct GeometryOptimizer {
     refined: Option<LowestModeSearch>,
     /// The iteration of the last refinement.
     last_refinement: Option<usize>,
+    /// The rotations of a dimer axis under way ([`crate::opt::step::dimer`]).
+    axis_turn: Option<Box<AxisTurn>>,
+    /// The iteration whose axis was turned.
+    axis_turned: Option<usize>,
     /// Steps taken back since the last one that was kept.
     taken_back_in_row: usize,
     /// An exact Hessian was computed at a structure whose step was taken back: the next
@@ -625,6 +698,17 @@ struct Refinement {
     /// Direction of the displacement under way.
     direction: Col<f64>,
     eta: f64,
+}
+
+/// The rotations of a dimer axis at the current structure: the evaluations of the structure
+/// wait while gradients at displaced structures are taken.
+struct AxisTurn {
+    results: Vec<EvalOutput>,
+    /// The report shown for each gradient at a displaced structure.
+    report: IterationReport,
+    x: Col<f64>,
+    search: AxisSearch,
+    separation: f64,
 }
 
 /// A check of the branching plane of a converged search for a conical intersection.
@@ -695,6 +779,15 @@ impl GeometryOptimizer {
         // or rigid-body projection (MultiOptPy's `allactive_flag`).
         if breaks_rigid_body(&settings.constraints) {
             settings.rigid_body_invariant = false;
+        }
+        // `-modelhess identity`: the unit matrix, as MultiOptPy starts.
+        if settings
+            .model_hessian
+            .as_deref()
+            .is_some_and(crate::model_hessian::is_identity)
+        {
+            settings.model_hessian = None;
+            settings.start_from_model = false;
         }
         // O1NumHess is not a model: it is a Hessian from the calculator's gradients, asked for
         // like an exact Hessian every `-mfc` iterations (see `pes::o1numhess`).
@@ -777,6 +870,20 @@ impl GeometryOptimizer {
             Some(c) => c.restore(&initial).context("constraints at the start")?,
             None => initial,
         };
+        let model_by_default = settings.start_from_model
+            && initial.n_atoms() > 1
+            && settings.model_hessian.is_none()
+            && settings.exact_hessian_interval.is_none()
+            && settings.saddle_order == 0
+            // A search for a saddle point whatever the order says.
+            && !crate::opt::registry::uses_ccqn(&settings.methods)
+            && resolved.iter().any(|m| m.generator.uses_hessian())
+            && resolved
+                .iter()
+                .all(|m| m.generator.initial_hessian_scale().is_none());
+        if model_by_default {
+            settings.model_hessian = Some(START_MODEL.to_string());
+        }
         let model = settings
             .model_hessian
             .as_deref()
@@ -839,6 +946,7 @@ impl GeometryOptimizer {
             last_eval: None,
             constraints,
             model,
+            model_by_default,
             verify_hessian: false,
             mode_kill_rounds: 0,
             hisd_mode_kill: false,
@@ -848,6 +956,8 @@ impl GeometryOptimizer {
             refinement: None,
             refined: None,
             last_refinement: None,
+            axis_turn: None,
+            axis_turned: None,
             taken_back_in_row: 0,
             hessian_owed: false,
             surface_invariant,
@@ -867,6 +977,13 @@ impl GeometryOptimizer {
             ));
         }
         surface.validate()?;
+        // The start from a model on surfaces of several states (`-mf`): the searches for a
+        // crossing point have a model of their own, the other functions of the states none.
+        if self.model_by_default && surface.combines_states() {
+            let name = surface.searches_crossing().then_some(CROSSING_START_MODEL);
+            self.model = name.map(crate::model_hessian::resolve).transpose()?;
+            self.settings.model_hessian = name.map(str::to_string);
+        }
         // An optimizer that removes rigid-body motions (recentering, superposition, projection
         // of the rigid modes) is only right on a surface that does not see them; a term that
         // depends on where the structure is must have been accounted for when the settings
@@ -914,6 +1031,40 @@ impl GeometryOptimizer {
         self.settings.rigid_body_invariant
     }
 
+    /// Take `moved` as the current structure and forget the points before it: the previous
+    /// one and the histories of the methods and of their Hessian updates.
+    fn start_anew_at(&mut self, moved: MolecularSystem) {
+        self.current = moved;
+        self.previous = None;
+        for m in &mut self.methods {
+            m.generator.reset();
+            if let Some(up) = m.updater.as_mut() {
+                up.reset();
+            }
+            for e in &mut m.enhancers {
+                e.reset();
+            }
+        }
+    }
+
+    /// Send a converged optimization on from `moved`, a structure displaced from the one it
+    /// converged to (the mode kill within a seam, whose analysis is made outside the
+    /// optimizer), with an exact Hessian there. `false`, and nothing changed, where it did not
+    /// converge or has no iteration left.
+    pub fn go_on_from(&mut self, moved: MolecularSystem) -> MoptResult<bool> {
+        if self.termination != Some(Termination::Converged)
+            || self.iteration >= self.settings.max_iterations
+        {
+            return Ok(false);
+        }
+        self.termination = None;
+        self.seam = None;
+        self.hessian_owed = true;
+        self.start_anew_at(moved);
+        self.refresh_pending()?;
+        Ok(true)
+    }
+
     /// Select the post-displacement method for an explicit standalone mode kill.
     pub(crate) fn enable_hisd_mode_kill(&mut self) {
         self.hisd_mode_kill = self.settings.mode_kill.is_some();
@@ -922,7 +1073,8 @@ impl GeometryOptimizer {
     /// Follow `directions` (Cartesian displacements, one per mode of the saddle order) from
     /// the start instead of the lowest modes of the first Hessian: the mode closest to them is
     /// taken uphill, and then tracked by overlap. The method must follow modes
-    /// (`mf_rsirfo_*`), and the coordinates must be Cartesian.
+    /// (`mf_rsirfo_*`) or be the dimer method, whose first axis the direction is, and the
+    /// coordinates must be Cartesian.
     pub fn follow_directions(&mut self, directions: &[Col<f64>]) -> MoptResult<()> {
         if !self.coords.is_cartesian() {
             return Err(MoptError::unsupported(
@@ -945,7 +1097,8 @@ impl GeometryOptimizer {
             Ok(())
         } else {
             Err(MoptError::config(
-                "a direction to follow (-follow) needs a method that follows modes (mf_rsirfo_*)",
+                "a direction to follow (-follow) needs a method that follows modes (mf_rsirfo_*) \
+                 or the dimer method (dimer)",
             ))
         }
     }
@@ -954,6 +1107,7 @@ impl GeometryOptimizer {
     /// model of your own; `None` removes it.
     pub fn set_model_hessian(&mut self, model: Option<Box<dyn ModelHessian>>) {
         self.model = model;
+        self.model_by_default = false;
     }
 
     /// Add an in-process term (e.g. a bias potential) to the whole surface.
@@ -1174,6 +1328,11 @@ impl GeometryOptimizer {
             return self
                 .refinement_step(results)
                 .map_err(|e| e.context(format!("refinement of the lowest modes, iteration {it}")));
+        }
+        if self.axis_turn.is_some() {
+            return self
+                .axis_step(results)
+                .map_err(|e| e.context(format!("rotation of the dimer, iteration {it}")));
         }
         if self.probe.is_some() {
             return self
@@ -1486,6 +1645,219 @@ impl GeometryOptimizer {
         }
     }
 
+    /// Whether the last [`Self::tell`] took a gradient of a dimer at a displaced structure and
+    /// asks for another one: its report is that of the structure before its iteration is made.
+    pub fn turning_axis(&self) -> bool {
+        self.axis_turn.is_some()
+    }
+
+    /// The axis a method asks to have turned at this iteration
+    /// ([`StepGenerator::axis_wanted`]); `None` where it was, or where a converged structure
+    /// is checked with its Hessian.
+    fn axis_due(&self) -> Option<AxisWanted> {
+        if self.axis_turned == Some(self.iteration) || self.verify_hessian || self.probe.is_some() {
+            return None;
+        }
+        self.methods.iter().find_map(|m| m.generator.axis_wanted())
+    }
+
+    /// `v` at the structure `sys` (Cartesian) without the motions that a step does not make:
+    /// averaged over the fragments, without the rigid motions, within the constraints.
+    fn free_part(
+        &self,
+        sys: &MolecularSystem,
+        constraints: Option<&ConstraintSet>,
+        v: &Col<f64>,
+    ) -> MoptResult<Col<f64>> {
+        let mut out = v.clone();
+        if !self.settings.fragments.is_empty() {
+            average_over_fragments(&mut out, &self.settings.fragments);
+        }
+        if self.settings.rigid_body_invariant {
+            out = project_out_basis_vec(&build_tr_rot_basis(sys, false), &out);
+        }
+        match constraints {
+            Some(c) => Ok(c.frame(sys, &out)?.project_gradient(&out)),
+            None => Ok(out),
+        }
+    }
+
+    /// The constraints of the run, also before its first iteration has resolved them.
+    fn constraints_now(&self) -> MoptResult<Option<ConstraintSet>> {
+        if self.constraints.is_some() || self.settings.constraints.is_empty() {
+            return Ok(self.constraints.clone());
+        }
+        let resolved = self
+            .settings
+            .constraints
+            .iter()
+            .map(|c| c.resolve(&self.current, None))
+            .collect::<MoptResult<Vec<_>>>()?;
+        ConstraintSet::new(&resolved, &self.current, None).map(Some)
+    }
+
+    /// The report of the current structure, evaluated as `surf`, before its iteration is made.
+    fn waiting_report(&self, surf: SurfaceEvaluation) -> IterationReport {
+        let mut convergence = self.settings.criteria.check(
+            &surf.total.gradient_bohr,
+            &Col::zeros(surf.total.gradient_bohr.nrows()),
+        );
+        convergence.converged = false;
+        IterationReport {
+            iteration: self.iteration,
+            system: self.current.clone(),
+            energy: surf.raw.energy,
+            biased_energy: surf.total.energy,
+            gradient: surf.total.gradient_bohr,
+            raw_gradient: surf.raw.gradient_bohr,
+            components: surf.components,
+            convergence,
+            step_norm: Quantity::new(0.0),
+            trust_radius: self.trust.radius(),
+            notes: Vec::new(),
+            debug_notes: Vec::new(),
+            program_outputs: Vec::new(),
+            coordinates: None,
+            spin_squares: Vec::new(),
+            hessian_eigenvalues: None,
+            crossing: None,
+            step_taken_back: false,
+        }
+    }
+
+    /// Start the rotations of the axis `wanted` at the current structure with its evaluations
+    /// `results`: the gradient at the end point is asked for. `Err(results)`: nothing is left
+    /// to turn (the iteration goes on, and the method says what it lacks).
+    fn start_axis(
+        &mut self,
+        results: Vec<EvalOutput>,
+        wanted: AxisWanted,
+    ) -> MoptResult<Result<IterationReport, Vec<EvalOutput>>> {
+        if !self.coords.is_cartesian() {
+            return Err(MoptError::unsupported(
+                "-opt dimer takes its steps in Cartesian coordinates: use -coord cart",
+            ));
+        }
+        if self.surface.is_two_state() {
+            return Err(MoptError::unsupported(
+                "-opt dimer takes one function to search on, not a model function of two states",
+            ));
+        }
+        let ctx = TermContext::new(self.iteration, &self.initial, None);
+        let request = self.request();
+        let surf =
+            self.surface
+                .evaluate_as_requested(&self.current, &request, results.clone(), &ctx)?;
+        let set = self.constraints_now()?;
+        let x = self.current.coords_flat_bohr();
+        let gradient = self.free_part(&self.current, set.as_ref(), &surf.total.gradient_bohr)?;
+        let start = match wanted.axis {
+            Some(axis) if axis.nrows() == x.nrows() => Some(axis),
+            _ => self.first_axis(&surf, &gradient)?,
+        };
+        let axis = match start {
+            Some(a) => {
+                let a = self.free_part(&self.current, set.as_ref(), &a)?;
+                let size = col_norm(&a);
+                (size > 1e-8).then(|| a * (1.0 / size))
+            }
+            None => None,
+        };
+        let Some(axis) = axis else {
+            return Ok(Err(results));
+        };
+        let search = AxisSearch::new(wanted.settings, gradient, axis);
+        let separation = wanted.settings.separation;
+        let report = self.waiting_report(surf);
+        if let Some(a) = search.asked() {
+            self.pending = self.displaced_tasks(&x, a, separation)?;
+        }
+        self.axis_turn = Some(Box::new(AxisTurn {
+            results,
+            report: report.clone(),
+            x,
+            search,
+            separation,
+        }));
+        Ok(Ok(report))
+    }
+
+    /// The first axis of a dimer: the lowest mode of the exact Hessian of this structure where
+    /// there is one, else a guess from the model Hessian of the run (or a default one).
+    fn first_axis(
+        &self,
+        surf: &SurfaceEvaluation,
+        gradient: &Col<f64>,
+    ) -> MoptResult<Option<Col<f64>>> {
+        let rigid = self.rigid_basis();
+        let without_rigid = |h: Mat<f64>| match &rigid {
+            Some(d) if d.nrows() == h.nrows() => project_out_basis_mat(d, &h),
+            _ => h,
+        };
+        if let Some(h) = surf.total.hessian_bohr.clone() {
+            return guess_axis(&without_rigid(h), rigid, gradient, false);
+        }
+        let default_model = self
+            .model
+            .is_none()
+            .then(|| crate::model_hessian::resolve(PRECONDITIONER))
+            .transpose()?;
+        let mut pre = self.hessian.clone();
+        if let Some(model) = self.model.as_ref().or(default_model.as_ref()) {
+            if let Ok(h) = model.hessian(&self.current, &surf.raw.gradient_bohr) {
+                let finite = (0..h.nrows()).all(|i| (0..h.ncols()).all(|j| h[(i, j)].is_finite()));
+                if h.nrows() == pre.nrows() && finite {
+                    pre = h;
+                }
+            }
+        }
+        guess_axis(&without_rigid(pre), rigid, gradient, true)
+    }
+
+    /// Consume the gradient at the end point of the dimer; when the rotations are done, the
+    /// iteration of the current structure is made with the axis.
+    fn axis_step(&mut self, results: Vec<EvalOutput>) -> MoptResult<IterationReport> {
+        let Some(mut run) = self.axis_turn.take() else {
+            return Err(MoptError::config("no rotation of a dimer under way"));
+        };
+        let Some(asked) = run.search.asked().cloned() else {
+            return Err(MoptError::config("the rotations of the dimer are done"));
+        };
+        let moved = self
+            .current
+            .with_flat_coords_bohr(&(&run.x + &asked * run.separation))?;
+        let ctx = TermContext::new(self.iteration, &self.initial, None);
+        let surf =
+            self.surface
+                .evaluate_as_requested(&moved, &EvalRequest::ENERGY_GRAD, results, &ctx)?;
+        // Within the constraints of the displaced structure first: the difference then has the
+        // curvature of the constraint surface; and only the motions of this structure turn.
+        let set = self.constraints_now()?;
+        let there = match &set {
+            Some(c) => c
+                .frame(&moved, &surf.total.gradient_bohr)?
+                .project_gradient(&surf.total.gradient_bohr),
+            None => surf.total.gradient_bohr,
+        };
+        let end = self.free_part(&self.current, set.as_ref(), &there)?;
+        run.search.tell(end);
+        if let Some(next) = run.search.asked() {
+            self.pending = self.displaced_tasks(&run.x, next, run.separation)?;
+            let shown = run.report.clone();
+            self.axis_turn = Some(run);
+            return Ok(shown);
+        }
+        self.axis_turned = Some(self.iteration);
+        for m in &mut self.methods {
+            m.generator
+                .take_axis(run.search.axis().clone(), run.search.curvature());
+        }
+        self.refresh_pending()?;
+        let mut report = self.step(run.results)?;
+        report.notes.insert(0, axis_line(&run.search));
+        Ok(report)
+    }
+
     /// The rigid-body basis of the current structure where the surface does not change under
     /// rigid motions (Cartesian coordinates).
     fn rigid_basis(&self) -> Option<Mat<f64>> {
@@ -1535,10 +1907,17 @@ impl GeometryOptimizer {
             (Some(why), _) | (None, Some(why)) => {
                 if !self.fallback_said {
                     self.fallback_said = true;
-                    notes.push(format!(
-                        "The constraints are kept by projection: the null-space method (the \
-                         default) does not apply here ({why})"
-                    ));
+                    notes.push(if self.settings.constraints.is_empty() {
+                        format!(
+                            "The search follows the projected gradient: steps within the null \
+                             space of the seam (the default) do not apply here ({why})"
+                        )
+                    } else {
+                        format!(
+                            "The constraints are kept by projection: the null-space method (the \
+                             default) does not apply here ({why})"
+                        )
+                    });
                 }
                 Ok(ConstraintMethod::Projection)
             }
@@ -1684,31 +2063,7 @@ impl GeometryOptimizer {
         let Some(direction) = search.first_direction(&gradient) else {
             return Ok(Err(results));
         };
-        let mut convergence = self
-            .settings
-            .criteria
-            .check(&surf.total.gradient_bohr, &Col::zeros(x.nrows()));
-        convergence.converged = false;
-        let report = IterationReport {
-            iteration: self.iteration,
-            system: self.current.clone(),
-            energy: surf.raw.energy,
-            biased_energy: surf.total.energy,
-            gradient: surf.total.gradient_bohr.clone(),
-            raw_gradient: gradient.clone(),
-            components: surf.components,
-            convergence,
-            step_norm: Quantity::new(0.0),
-            trust_radius: self.trust.radius(),
-            notes: Vec::new(),
-            debug_notes: Vec::new(),
-            program_outputs: Vec::new(),
-            coordinates: None,
-            spin_squares: Vec::new(),
-            hessian_eigenvalues: None,
-            crossing: None,
-            step_taken_back: false,
-        };
+        let report = self.waiting_report(surf);
         self.pending = self.displaced_tasks(&x, &direction, settings.eta)?;
         let mut shown = report.clone();
         shown.notes.push(
@@ -1982,6 +2337,13 @@ impl GeometryOptimizer {
     }
 
     fn step(&mut self, results: Vec<EvalOutput>) -> MoptResult<IterationReport> {
+        let results = match self.axis_due() {
+            Some(wanted) => match self.start_axis(results, wanted)? {
+                Ok(report) => return Ok(report),
+                Err(results) => results,
+            },
+            None => results,
+        };
         let results = match self.refinement_due()? {
             Some(settings) => match self.start_refinement(results, settings)? {
                 Ok(report) => return Ok(report),
@@ -2183,6 +2545,19 @@ impl GeometryOptimizer {
                         .find_map(|m| m.generator.initial_hessian_scale())
                         .unwrap_or(1.0);
                     h = with_rigid_body_curvature(&self.current, &h, scale);
+                }
+                let finite = (0..h.nrows()).all(|i| (0..h.ncols()).all(|j| h[(i, j)].is_finite()));
+                // The names of MultiOptPy's own models are for comparison with it, and `ts` made
+                // the lowest mode a negative one on purpose.
+                let as_it_is = self.settings.model_hessian.as_deref().is_some_and(|n| {
+                    crate::model_hessian::ModelSpec::parse(n).is_ok_and(|s| s.legacy || s.ts)
+                });
+                if finite && !as_it_is && !self.current.has_pbc() {
+                    let rigid = self
+                        .settings
+                        .rigid_body_invariant
+                        .then(|| build_tr_rot_basis(&self.current, false));
+                    h = with_least_curvature(&h, rigid.as_ref())?;
                 }
                 if let Some(results) = for_model {
                     let here = TermContext::new(self.iteration, &self.initial, None);
@@ -2522,7 +2897,17 @@ impl GeometryOptimizer {
         }
         // How the constraints are kept at this iteration (before the step input borrows the
         // optimizer).
-        let method = self.constraint_method_here(cframe.is_some(), &mut notes)?;
+        // On a search for a crossing point by gradient projection without hard constraints, the
+        // null space is that of the seam and of the rigid motions alone.
+        let nothing_held = (cframe.is_none()
+            && self.seam.is_some()
+            && (self.settings.constraint_method_given || self.settings.null_space_seam)
+            && self.settings.constraint_method == ConstraintMethod::NullSpace
+            && self.coords.is_cartesian()
+            && self.settings.fragments.is_empty())
+        .then(|| ConstraintFrame::nothing_held(self.current.dof()));
+        let method =
+            self.constraint_method_here(cframe.is_some() || nothing_held.is_some(), &mut notes)?;
         let rigid = inertia_basis.or_else(|| self.internal_rigid_basis(&frame));
         let x = self.current.coords_flat_bohr();
         let step_hessian = match (&projection, &cframe) {
@@ -2560,7 +2945,7 @@ impl GeometryOptimizer {
             (Some(s), ConstraintMethod::NullSpace) => s.plane.clone(),
             _ => Vec::new(),
         };
-        let reduced = match (&cframe, method) {
+        let reduced = match (cframe.as_ref().or(nothing_held.as_ref()), method) {
             (Some(cf), ConstraintMethod::NullSpace) => {
                 let ns = self.null_space_basis(&frame, cf, g_q.nrows(), &seam_plane)?;
                 let gap = match (&self.seam, seam_plane.first()) {
@@ -2574,7 +2959,11 @@ impl GeometryOptimizer {
                         let kept = xc.norm_l2();
                         // dE changes by |g1 - g2| x1 . u = |g1 - g2| |xc| along the unit u.
                         let u = within.expand(&xc) * faer::Scale(1.0 / kept);
-                        let alpha = -s.gap / (s.difference * kept);
+                        // Right at the crossing both can vanish (the lower and the upper root
+                        // of a cone have no difference gradient at its tip), and their quotient
+                        // would throw the search off the seam again and again.
+                        let slope = s.difference * kept;
+                        let alpha = -s.gap * slope / (slope * slope + FLAT_GAP * FLAT_GAP);
                         // Judged by the mean gradient within the seam and the constraints, and
                         // the gap along u as the pseudo-gradient has it (2 dE): the projected
                         // pseudo-gradient does not vanish at the crossing point where the
@@ -2708,10 +3097,19 @@ impl GeometryOptimizer {
         if let Some(c) = &self.constraints {
             notes.extend(c.lenient_notes());
         }
-        let displacement = if self.iteration == 0 {
-            dx.clone()
-        } else {
-            next.coords_flat_bohr() - &x
+        let displacement = {
+            let whole = next.coords_flat_bohr() - &x;
+            // The first iteration is judged by the step itself, unless the constraints move the
+            // structure further than that (constraints that waited for the first Hessian: their
+            // targets are met by no structure before): from a minimum the step is nothing, and the
+            // run ended as converged with the targets unmet.
+            let further = self.constraints.is_some()
+                && col_norm(&whole) > (1.0 + 1e-6) * col_norm(&dx) + 1e-10;
+            if self.iteration == 0 && !further {
+                dx.clone()
+            } else {
+                whole
+            }
         };
         // A search on two states that removes rigid-body motions is judged by its gradient
         // without them. The second direction of the branching plane of a MECI search is carried
@@ -2816,8 +3214,14 @@ impl GeometryOptimizer {
                         )
                     }
                 };
-                let (verdict, retained) =
-                    mode_kill::examine_retaining(&h, &g, order, &mk, weights, basis)?;
+                let (verdict, retained) = mode_kill::examine_retaining(
+                    &h,
+                    &g,
+                    order,
+                    &mk.after(self.mode_kill_rounds),
+                    weights,
+                    basis,
+                )?;
                 match verdict {
                     ModeKillVerdict::Accept { negative } => {
                         if negative < order {
@@ -3009,18 +3413,8 @@ impl GeometryOptimizer {
                     self.termination = Some(Termination::MaxIterations);
                 }
                 AfterConvergence::Continue(moved) => {
-                    self.current = *moved;
-                    self.previous = None;
                     self.mode_kill_rounds += 1;
-                    for m in &mut self.methods {
-                        m.generator.reset();
-                        if let Some(up) = m.updater.as_mut() {
-                            up.reset();
-                        }
-                        for e in &mut m.enhancers {
-                            e.reset();
-                        }
-                    }
+                    self.start_anew_at(*moved);
                 }
             }
             if self.termination.is_none() && self.iteration + 1 >= self.settings.max_iterations {

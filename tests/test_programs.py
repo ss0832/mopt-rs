@@ -10,6 +10,8 @@ This file is part of mopt-py (the Python interface of mopt-rs).
 from __future__ import annotations
 
 import importlib.util
+import os
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -408,3 +410,20 @@ def test_orca_tests_its_solution_when_asked(tmp_path: Path) -> None:
     # Gaussian has no such test in one job: it says so (None).
     gaussian = program_engine("gaussian", CalculatorOptions(extra={"directory": str(tmp_path)}))
     assert gaussian.check_stability(structure, "report") is None
+
+
+def test_names_are_one_word_of_the_command_of_a_program(tmp_path: Path) -> None:
+    """ASE runs these commands in a shell: a directory with a space or a sign of the shell."""
+    from mopt_rs.calculators import program_inputs
+
+    program = tmp_path / "my $(touch x) programs" / "g16"
+    program.parent.mkdir()
+    program.write_text("", encoding="utf-8")
+    word = program_inputs._for_shell(str(program))
+    assert shlex.split(word) == [str(program)] if os.name != "nt" else word.startswith('"')
+    if os.name != "nt":
+        assert program_inputs._for_shell("g16 -m=2GB") == "g16 -m=2GB"
+    assert program_inputs._plain_label("run_1.a") == "run_1.a"
+    for label in ("a; touch x", "$(x)", "a b", "`x`", "a|b", ""):
+        with pytest.raises(ValueError, match="part of a command"):
+            program_inputs._plain_label(label)

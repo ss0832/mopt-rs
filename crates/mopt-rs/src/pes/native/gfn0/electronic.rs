@@ -11,6 +11,9 @@
 //! The gradient is `Tr(P dH/dx) - Tr(W dS/dx)` (`W` energy-weighted), with the self-energy
 //! derivatives handed back as `dE/dCN` and `dE/dq` per atom.
 //!
+//! Reference: the electronic free energy, Mermin, Phys. Rev. 1965, 137, A1441,
+//! doi:10.1103/PhysRev.137.A1441.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.

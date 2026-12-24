@@ -53,6 +53,7 @@ pub mod pagination;
 pub mod paths;
 pub mod policy;
 pub mod prompts;
+pub mod properties;
 pub mod protocol;
 pub mod resources;
 pub mod run_files;

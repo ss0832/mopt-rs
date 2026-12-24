@@ -99,7 +99,8 @@ pub enum RidgeSpring {
 /// The step rule of the images.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RidgeStep {
-    /// Barzilai-Borwein steps of each image on its effective gradient.
+    /// Steps of each image on its effective gradient with the lengths of J. Barzilai,
+    /// J. M. Borwein, IMA J. Numer. Anal. 1988, 8, 141.
     BarzilaiBorwein,
     /// The step rule of the bands of this module ([`ChainFire`]: steps along the forces of
     /// the whole band with a common time step, bounded by the curvature observed).
@@ -818,7 +819,8 @@ impl RidgeBand {
         self.fire_last = Some((forces, steps));
     }
 
-    /// Barzilai-Borwein steps of each image on its effective gradient.
+    /// Steps of each image on its effective gradient with the lengths of J. Barzilai,
+    /// J. M. Borwein, IMA J. Numer. Anal. 1988, 8, 141.
     fn bb_step(&mut self, effective: &[Col<f64>]) {
         let last = self.chain.len() - 1;
         for (i, g_eff) in effective.iter().enumerate().take(last).skip(1) {

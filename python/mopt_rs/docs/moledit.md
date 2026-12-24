@@ -48,9 +48,9 @@ it is: every frame of a trajectory can be chosen and played, and the cell of ext
   blue positive, full at one charge) are chosen above it. Bonds are drawn where two atoms are
   closer than 1.2 times the sum of their covalent radii (without the images of a cell). The dipole
   is an arrow from the centre of the atoms (0.5 Angstrom per debye).
-- **Choosing**: with the tool "Choose atoms", a click chooses an atom or lets it go; up to four are
-  chosen, named A, B, C, D in the order of the clicks (a fifth click lets the first go). "Choose
-  none" and Esc let all go.
+- **Choosing**: with the tool "Choose atoms", a click chooses an atom or lets it go, as many as
+  wanted. The first four are named A, B, C, D in the order of the clicks, the others 5, 6, ...
+  "Choose none" and Esc let all go.
 - **Placing**: with the tool "Draw" (or after a click on the palette), a click on empty space places
   the element or group of the palette: bonded to the chosen atom (the last one chosen), in the
   direction of the click at the depth of that atom, at the sum of the covalent radii; with no atom
@@ -74,6 +74,25 @@ it is: every frame of a trajectory can be chosen and played, and the cell of ext
   both fragments (half each).
 - **Four atoms**: the dihedral A-B-C-D, turning the side of C (with D) about the bond B-C, D alone,
   the side of B (with A), or both sides.
+- **Any number of atoms**: "Move the chosen atoms" moves them as one rigid piece. "Whole molecule"
+  adds every atom joined by bonds to those chosen, "Side of B" (two atoms chosen) takes the atoms on
+  the side of B of the bond A-B, "The others" the atoms that are not chosen. The arrows move the
+  piece by the step along the axes of the view, and the buttons below turn it by the angle about
+  those axes, through its centre or through atom A. With "Dragging moves them" a drag on the figure
+  moves the piece and Shift+drag turns it; without the tick, Alt+drag and Alt+Shift+drag do so.
+  Each move is one step of Undo.
+- **Ellipsoids of `-aerp` and `-aerpv2`**: the asymmetric (ovoid) repulsive potentials are drawn
+  as half-transparent surfaces with their six semi-axes, each turned about its bond to where the
+  potential is lowest, as a calculation turns it. Give them on the command line
+  (`moledit mol.xyz -aerp 1.0 1.8,1.8,1.8,1.8,2.0,2.0 2.5 1,2 0`) or write the same text under
+  "Ellipsoids"; "Add for A, B" writes a line for two chosen atoms. The surface is that of the
+  semi-axes, or where a chosen element is at the minimum of the potential. They follow the atoms when
+  these are moved, and the energy of the potential and the deepest atom are shown.
+- **Soft bodies of `-softbody`** (the substituents of [model ligands](model_ligands.md)) are drawn in the same
+  place as ellipsoids on their bonds, with the ratios of their axes:
+  `moledit pre.xyz -softbody 1.7 10 0 0 2.5 2.2 1.6 2,3 4,5 0 1.7 10 0 0 2.5 2.2 1.6 2,4 3,5 0`. The surface is the
+  one from which their repulsion counts. A flat body is drawn at the angle about its bond at which its energy
+  is lowest; a calculation takes the mean over all angles.
 - In a ring a "fragment" cannot be cut off by one bond: the atom alone moves, and the page says so.
 - Delete removes the chosen atoms; every change is undone (Undo, Ctrl+Z) and done again (Redo,
   Ctrl+Y), up to 200 steps. "Save XYZ" downloads `<name>_edited.xyz`, "Copy XYZ" puts it on the
@@ -150,8 +169,10 @@ marching tetrahedra on the steps of the file, so oblique cells work; no basis is
 
 ### Spectra (IR, Raman, NMR)
 
-mopt-rs computes no IR intensities, Raman activities or NMR shieldings: the page draws what a
-file gives (Gaussian or ORCA output, ORCA `.hess`, xtb `g98.out`, a Molden file with `[INT]`).
+The page draws what a file gives (Gaussian or ORCA output, ORCA `.hess`, xtb `g98.out`, a Molden
+file with `[INT]`). The Molden file of `optmain -freq -ir` and `freqmain -ir` has the infrared
+intensities of mopt-rs ([vibrations.md](vibrations.md)); Raman activities and NMR shieldings are not
+computed.
 
 - IR and Raman: a stick per mode at its wavenumber times the scale factor ("scale", e.g. 0.96 for
   a harmonic B3LYP calculation; imaginary modes left out), broadened by Lorentzian or Gaussian lines
@@ -230,7 +251,8 @@ region down to 1e-3 e/Bohr^3 (4 % down to 1e-4); the script that computes and fi
 the free atoms are single-zeta Slater functions with the exponents of Slater's rules (J. C. Slater,
 Phys. Rev. 1930, 36, 57), a much coarser density (carbon: 28 % below the Hartree-Fock density at
 3 Bohr), so the regions around such atoms are qualitative. IGMH (T. Lu, Q. Chen, J. Comput. Chem.
-2022, 43, 539) takes the Hirshfeld partition of the density of a wavefunction, `rho_i = w_i rho`
+2022, 43, 539) takes the partition of Hirshfeld (*Theor. Chim. Acta* 1977,
+44, 129) of the density of a wavefunction, `rho_i = w_i rho`
 with the weights of these free atoms, and the gradients `grad(w_i rho)`. `--igm_atoms slater` (and
 "Slater free atoms" in the page) takes the atoms of Slater's rules for every element instead, the
 coarser free atoms of the first IGM of mopt-rs, to compare with results made with them; `hf`, the

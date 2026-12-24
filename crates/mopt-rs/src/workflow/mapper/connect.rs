@@ -1,12 +1,13 @@
 //! Missing connections (`method=connect`, `goal=FILE`): the known minima as a complete graph,
 //! a pair joined by a transition-state edge weighing 0, a pair whose attempts are used up
 //! infinitely much, and any other pair `D^2` (`D` the distance after the best superposition);
-//! Dijkstra's method gives the path of least weight from the starts to the goal, and every
-//! pair of it with a weight above 0 (a gap) is a task of the minimum that runs it: a two-point
-//! method of [`crate::workflow::pair_search`] between the two, its maxima followed to
-//! transition states and their IRCs as for the other methods. The path is computed again
-//! after every job, until the goal is joined to a start (the stop of the goal in
-//! [`super::driver`]) or no gap can be tried. The rules are in `docs/source/mapper_design.md`.
+//! Dijkstra's method (E. W. Dijkstra, Numer. Math. 1959, 1, 269) gives the path of least weight
+//! from the starts to the goal, and every pair of it with a weight above 0 (a gap) is a task of
+//! the minimum that runs it: a two-point method of [`crate::workflow::pair_search`] between the
+//! two, its maxima followed to transition states and their IRCs as for the other methods. The
+//! path is computed again after every job, until the goal is joined to a start (the stop of the
+//! goal in [`super::driver`]) or no gap can be tried. The rules are in
+//! `docs/source/mapper_design.md`.
 //!
 //! After J. M. Carr, S. A. Trygubenko, D. J. Wales, J. Chem. Phys. 2005, 122, 234903
 //! (arXiv:cond-mat/0504785).
@@ -17,7 +18,7 @@
 //! Copyright (C) 2023-2026 ss0832
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
 use super::configuration::Configuration;
@@ -117,7 +118,7 @@ struct Gap {
 /// The plan of a network (the gaps of its path), kept until the network changes.
 #[derive(Default)]
 struct Cache {
-    key: Option<(usize, usize, usize)>,
+    key: Option<[usize; 4]>,
     gaps: Vec<Gap>,
     /// `D^2` of pairs (structures never change).
     distances: HashMap<[usize; 2], f64>,
@@ -218,11 +219,12 @@ impl Connect {
 
     /// The gaps of the path of least weight from the starts to the goal of `network`.
     fn plan(&self, network: &Network) -> MoptResult<Vec<Gap>> {
-        let key = (
+        let key = [
             network.nodes.len(),
             network.ts_edges.len(),
+            network.path_peaks.len(),
             network.jobs.len(),
-        );
+        ];
         let mut cache = self
             .cache
             .lock()
@@ -255,12 +257,7 @@ impl Connect {
             .collect();
         let index: HashMap<usize, usize> =
             minima.iter().enumerate().map(|(k, &id)| (id, k)).collect();
-        let joined: BTreeSet<[usize; 2]> = network
-            .ts_edges
-            .iter()
-            .filter(|e| e.level == Level::Exploration)
-            .map(|e| ordered(e.ends[0], e.ends[1]))
-            .collect();
+        let joined = network.joined_pairs(Level::Exploration);
         let tried = Self::attempts(network);
         let runnable = |id: usize| network.nodes.get(id).is_some_and(|n| n.excluded.is_none());
         let m = minima.len();

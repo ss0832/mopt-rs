@@ -28,6 +28,9 @@
 //! The force field has the cubic constants and the quartic ones with two equal indices; the
 //! vibration-rotation coupling is not included.
 //!
+//! References: Bowman, J. Chem. Phys. 1978, 68, 608, doi:10.1063/1.435782; Gerber, Ratner, Chem.
+//! Phys. Lett. 1979, 68, 195, doi:10.1016/0009-2614(79)80099-8.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.

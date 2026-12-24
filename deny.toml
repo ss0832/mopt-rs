@@ -1,0 +1,56 @@
+# The dependencies mopt-rs may have (cargo-deny: `cargo deny check`; run by
+# .github/workflows/dependencies.yml). mopt-rs is GPL-3.0-or-later: a crate whose licence cannot be
+# combined with that is refused, and so is every licence that is not listed here.
+# crates/mopt-rs/tests/dependency_licences.rs reads the same list in `cargo test`.
+# Copyright (C) 2023-2026 ss0832
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[graph]
+# Every target and every feature, not only those of this machine.
+all-features = true
+
+[licenses]
+# Licences that the GNU project lists as compatible with GPL-3.0 and that keep "or later" open.
+# Not here on purpose: GPL-2.0-only and LGPL-2.1-only (without "or later"), GPL-3.0-only (the whole
+# would lose "or later"), AGPL-3.0 (adds terms for the use over a network), CDDL, EPL, SSPL, BUSL
+# and other licences with restrictions of their own.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "GPL-2.0-or-later",
+    "GPL-3.0-or-later",
+    "ISC",
+    "LGPL-2.1-or-later",
+    "LGPL-3.0-or-later",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+# The list says what may come, not only what is there.
+unused-allowed-license = "allow"
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+# The crates of the workspace that are not published depend on the others by path.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[advisories]
+yanked = "deny"
+# A crate without a maintainer is a matter of the crates named in our manifests; those that come
+# with faer are for faer. Vulnerabilities are refused everywhere.
+unmaintained = "workspace"

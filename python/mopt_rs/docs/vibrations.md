@@ -28,6 +28,8 @@ the ideal gas (`thermochemistry.txt`).
 | `-freq_bav` | moment of inertia that bounds the free rotor of `grimme`: `global` (1e-44 kg m^2) or `molecule` (the mean moment of the molecule) | `global` |
 | `-freq_scale` | scale factor of the frequencies | 1 |
 | `-zpe_scale` | scale factor of the frequencies in the zero-point energy | `-freq_scale` |
+| `-save_hessian` | write the Hessian of the analysis to `hessian.npy` (Hartree/Bohr^2, the form that `-ih` reads) | off |
+| `-ir` | infrared intensities of the modes (see "Infrared intensities") | off |
 | `-freq_invert` | imaginary frequencies up to this magnitude (cm^-1) count as real ones | off |
 | `-conc` | concentration (mol/L): translational entropy of a solute at this concentration instead of the gas at `-press` | off |
 | `-project_gradient` | project the direction of the gradient out as well | off |
@@ -65,6 +67,25 @@ The symmetry number comes from the point group of the structure, which is also w
 finite differences, or `-modelhess o1numhess`. From Rust: `vib::analyze`, `vib::normal_modes`,
 `vib::thermochemistry`, `vib::point_group`.
 
+### Infrared intensities (`-ir`)
+
+`optmain ... -ir` and `freqmain ... -ir` add the infrared intensities (km/mol) of the normal modes:
+a row of `normal_modes.txt`, the table `infrared.csv` (mode, wavenumber, intensity) and the section
+`[INT]` of the Molden file, from which `moledit` draws the spectrum ([moledit.md](moledit.md)). In
+optmain the option includes `-freq`.
+
+The intensity of a mode is `N_A / (12 eps0 c^2)` times the square of the derivative of the dipole
+moment along it (974.88 km/mol for one elementary charge per square root of an atomic mass unit).
+The derivatives in the coordinates of the atoms are central differences of the dipole moment of the
+electron density (steps of 0.01 Bohr, 6N calculations of the density for N atoms). They add up to the
+charge of the molecule; the log says how closely. What the numbers are: the double-harmonic
+approximation in the gas phase, without overtones and combination bands, and without scaling of the
+wavenumbers.
+
+The method has to give its density in a Gaussian basis: the built-in g-xTB, GFN0-, GFN1- and GFN2-xTB.
+Other calculators, periodic cells, excited states (`-es`) and pairs of states (`-mf`) are refused, as
+is `-ir` with `-partial_atoms`, `-phonon_supercell` or `-path`. Raman activities are not computed.
+
 ### Molden files
 
 The normal modes of `optmain -freq`, `freqmain`, `confsearch -freq` (`vibrations/EQ<k>/EQ<k>.molden`)
@@ -81,7 +102,8 @@ The file holds (G. Schaftenaar, J. H. Noordik, J. Comput.-Aided Mol. Des. 2000, 
 - `[Atoms] AU` (Bohr), `[FREQ]` (cm^-1, imaginary ones negative), `[FR-COORD]` (Bohr) and
   `[FR-NORM-COORD]` (the Cartesian displacements of every mode) for the modes above
   10 cm^-1 in magnitude;
-- where the calculator hands out its orbitals in a Gaussian basis (the built-in g-xTB): `[GTO]`,
+- where the calculator hands out its orbitals in a Gaussian basis (the built-in g-xTB, GFN0-, GFN1-
+  and GFN2-xTB): `[GTO]`,
   `[5D7F]` and `[MO]` (`Ene=` in Hartree, `Spin=`, `Occup=`), the orbitals of the structure where
   the Hessian was computed. A closed shell is one set (occupations 0 to 2), U and RO an alpha and
   a beta set. Spherical d and f functions in Molden's order (`d0, d+1, d-1, d+2, d-2`;
@@ -221,12 +243,14 @@ Hessians there give the cubic force constants and the quartic ones with two equa
 (two Hessians per vibration; they are evaluated through the journal, so an interrupted run
 continues with `--restart`). On this force field:
 
-- **VPT2** (second-order vibrational perturbation theory): anharmonic constants `x_ij`,
+- **VPT2** (second-order vibrational perturbation theory; Nielsen, Rev. Mod. Phys. 1951, 23, 90;
+  Mills, in *Molecular Spectroscopy: Modern Research*, Academic Press, 1972, 115): anharmonic constants `x_ij`,
   fundamentals, first overtones, and the zero-point energy, with the Coriolis terms of an
   asymmetric top. Fermi resonances (`2 w_i ~ w_k`, `w_i + w_j ~ w_k`) are found by the test
-  of Martin et al., their terms are left out, and the two coupled levels are listed from
+  of Martin, Lee, Taylor, François (J. Chem. Phys. 1995, 103, 2589), their terms are left out, and the two coupled levels are listed from
   their 2x2 problem.
-- **VSCF** (vibrational self-consistent field): every mode in the mean field of the others,
+- **VSCF** (vibrational self-consistent field; Bowman, J. Chem. Phys. 1978, 68, 608; Gerber, Ratner,
+  Chem. Phys. Lett. 1979, 68, 195): every mode in the mean field of the others,
   each solved in harmonic oscillator functions; fundamentals from the separately converged
   one-quantum states.
 
@@ -416,7 +440,7 @@ for the displaced evaluations itself, so a loop over `ask` and `tell` needs no c
 
 `freqmain path.xyz -os ... -path` evaluates energy, gradient, and Hessian at every frame and
 describes the path in mass-weighted coordinates, as the reaction-path Hamiltonian of Miller,
-Handy, and Adams does: the arc length `s`, the unit tangent `t(s)`, the curvature vector
+Handy, and Adams (J. Chem. Phys. 1980, 72, 99) does: the arc length `s`, the unit tangent `t(s)`, the curvature vector
 `k(s) = dt/ds`, and the vibrations orthogonal to the path (the tangent is projected out with
 the rigid-body motions).
 
@@ -562,7 +586,7 @@ according to the paper.
   occupied orbital of a displaced structure overlaps with its original by less than 0.99.
 
 **`-roet`: orbital energies along the path** (reactive orbital energy theory; Tsuneda,
-Singh, Chattaraj, Phys. Chem. Chem. Phys. 2018, 20, 14211). The orbitals are followed from
+Singh, J. Comput. Chem. 2014, 35, 1093; Tsuneda, Singh, Chattaraj, Phys. Chem. Chem. Phys. 2018, 20, 14211). The orbitals are followed from
 frame to frame, so that an orbital keeps its column when the order of the energies
 changes.
 

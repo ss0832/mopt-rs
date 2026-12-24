@@ -18,6 +18,7 @@ pub mod counting;
 pub mod dispersion;
 pub mod fd_hessian;
 pub mod followed;
+pub mod fragments;
 pub mod given_hessian;
 pub mod hessian_cache;
 pub mod microiter;

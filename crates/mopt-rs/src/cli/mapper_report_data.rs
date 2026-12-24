@@ -456,6 +456,8 @@ pub enum KineticRun {
         /// The job.
         job: usize,
     },
+    /// The kinetics of the kinetic priority on the network at the end of the exploration.
+    QueueEnd,
 }
 
 /// Populations of the minima from a kinetics of the run, with where they come from.
@@ -499,6 +501,9 @@ impl KineticPopulations {
             KineticRun::Queue { job } => {
                 format!("the kinetic priority of the queue when it chose job {job}")
             }
+            KineticRun::QueueEnd => {
+                "the kinetic priority of the queue at the end of the exploration".to_string()
+            }
         }
     }
 }
@@ -540,6 +545,9 @@ pub struct Species {
 /// The most points of the energies along one IRC in the page.
 const PROFILE_POINTS_EACH: usize = 40;
 
+/// The fewest points to which a profile is thinned when the budget is short.
+const PROFILE_POINTS_LEAST: usize = 8;
+
 /// The most frames of one IRC path in the page.
 pub const IRC_FRAMES: usize = 30;
 
@@ -557,7 +565,7 @@ fn thin_frames(text: &str, most: usize) -> Option<(String, usize)> {
             continue;
         }
         let n: usize = lines[at].trim().parse().ok()?;
-        if n == 0 || at + 2 + n > lines.len() {
+        if n == 0 || n > lines.len().saturating_sub(at + 2) {
             return None;
         }
         frames.push((at, n));
@@ -1266,6 +1274,14 @@ impl<'a> View<'a> {
             .map(|i| self.populations[i])
     }
 
+    /// Whether node `id` is a path peak that stands for a transition state (an upper bound).
+    pub fn is_bound(&self, id: usize) -> bool {
+        self.network
+            .nodes
+            .get(id)
+            .is_some_and(|n| n.path_peak.is_some())
+    }
+
     /// Whether node `id` is a crossing point shown.
     pub fn is_crossing(&self, id: usize) -> bool {
         self.crossings.contains(&id)
@@ -1484,25 +1500,29 @@ impl<'a> View<'a> {
         )]
     }
 
-    /// The profiles in the page: the lowest links first, each thinned to at most
-    /// [`PROFILE_POINTS_EACH`] points (the ends and the transition state kept), until the
-    /// budget of points is spent.
+    /// The profiles in the page: every link that has one, each thinned to at most
+    /// [`PROFILE_POINTS_EACH`] points (the ends and the transition state kept), and to fewer
+    /// where the budget of points does not hold as many of all: the curves become coarser, and
+    /// none is left out before each has [`PROFILE_POINTS_LEAST`] points (then the highest links
+    /// go first).
     fn budgeted_profiles(&self) -> BTreeMap<usize, Vec<(f64, f64)>> {
-        let mut out = BTreeMap::new();
+        let full: Vec<(usize, Vec<(f64, f64)>)> = self
+            .links
+            .iter()
+            .enumerate()
+            .map(|(k, l)| (k, self.profile(l)))
+            .filter(|(_, p)| p.len() >= 2)
+            .collect();
+        let each = (self.options.profile_points / full.len().max(1))
+            .clamp(PROFILE_POINTS_LEAST, PROFILE_POINTS_EACH);
         let mut spent = 0;
-        for (k, l) in self.links.iter().enumerate() {
-            let full = self.profile(l);
-            if full.len() < 2 {
-                continue;
-            }
-            let thin = thin_out(&full, PROFILE_POINTS_EACH);
-            if spent + thin.len() > self.options.profile_points {
-                break;
-            }
-            spent += thin.len();
-            out.insert(k, thin);
-        }
-        out
+        full.into_iter()
+            .map(|(k, p)| (k, thin_out(&p, each)))
+            .take_while(|(_, p)| {
+                spent += p.len();
+                spent <= self.options.profile_points
+            })
+            .collect()
     }
 
     /// The data of the page's script: columns of numbers (JSON text).
@@ -1523,8 +1543,11 @@ impl<'a> View<'a> {
             json_string(&self.map_method)
         );
         // The conditions of the free energies: the page holds its temperature at them when it
-        // shows free energies.
-        if let (true, Some(c)) = (self.free_energies, self.options.free_conditions) {
+        // shows free energies, also those of a part of the nodes.
+        let some_free = nodes
+            .iter()
+            .any(|n| n.is_some_and(|n| n.free_energy.is_some()));
+        if let (true, Some(c)) = (some_free, self.options.free_conditions) {
             let _ = write!(
                 out,
                 ",\"free_conditions\":{{\"temperature\":{},\"pressure\":{},\"concentration\":{}}}",
@@ -1534,12 +1557,29 @@ impl<'a> View<'a> {
                     .map_or_else(|| "null".to_string(), |x| number(x, 6))
             );
         }
-        let kind = |n: &Node| match n.kind.tag() {
-            "EQ" => 0.0,
-            "TS" => 1.0,
-            "MECP" => 2.0,
+        let kind = |n: &Node| match &n.kind {
+            NodeKind::Minimum => 0.0,
+            NodeKind::TransitionState => 1.0,
+            NodeKind::Crossing {
+                kind: crate::workflow::mapper::network::CrossingKind::Mecp,
+                ..
+            } => 2.0,
             _ => 3.0,
         };
+        // The saddle points on a seam by their places in the columns: their tags.
+        let seam: Vec<String> = nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| match n.map(|n| n.kind) {
+                Some(kind @ NodeKind::Crossing { order, .. }) if order > 0 => {
+                    Some(format!("\"{i}\":{}", json_string(kind.tag())))
+                }
+                _ => None,
+            })
+            .collect();
+        if !seam.is_empty() {
+            let _ = write!(out, ",\"seam\":{{{}}}", seam.join(","));
+        }
         column(&mut out, "id", ids.iter().map(|&i| i as f64), 0);
         column(
             &mut out,
@@ -1555,6 +1595,18 @@ impl<'a> View<'a> {
             nodes.iter().map(|n| n.map_or(1.0, kind)),
             0,
         );
+        // The numbers of the path peaks that stand for transition states (-1: none), in a
+        // network that has some.
+        if nodes.iter().flatten().any(|n| n.path_peak.is_some()) {
+            column(
+                &mut out,
+                "pp",
+                nodes
+                    .iter()
+                    .map(|n| n.and_then(|n| n.path_peak).map_or(-1.0, |k| k as f64)),
+                0,
+            );
+        }
         // The surfaces of a run of several states: the state of every node (of a crossing
         // point its first, `pes2` its second; -1 for none), and their names.
         let states = &self.network.states;
@@ -1618,10 +1670,7 @@ impl<'a> View<'a> {
             nodes.iter().map(|n| n.map_or(f64::NAN, |n| n.energy)),
             10,
         );
-        if nodes
-            .iter()
-            .any(|n| n.is_some_and(|n| n.free_energy.is_some()))
-        {
+        if some_free {
             let low_g = self
                 .minima
                 .iter()
@@ -1636,6 +1685,32 @@ impl<'a> View<'a> {
                 }),
                 unit_digits,
             );
+            // The entropies (per K) in them, for the free energies at another temperature
+            // (`G(T) = G(T0) - (T - T0) S`); only where every free energy has its entropy.
+            // A node without a free energy has none at any temperature.
+            if let Some(at) = self.options.free_conditions {
+                let entropies: Vec<Option<f64>> = nodes
+                    .iter()
+                    .map(|n| {
+                        let n = n.filter(|n| n.free_energy.is_some())?;
+                        crate::workflow::mapper::free_energy::node_entropy(self.network, n, &at)
+                    })
+                    .collect();
+                let known = nodes
+                    .iter()
+                    .zip(&entropies)
+                    .all(|(n, s)| s.is_some() || n.is_none_or(|n| n.free_energy.is_none()));
+                if known {
+                    column(
+                        &mut out,
+                        "s",
+                        entropies
+                            .iter()
+                            .map(|s| s.map_or(f64::NAN, |s| self.diff(s))),
+                        unit_digits + 6,
+                    );
+                }
+            }
             // 1 where that free energy is an estimate (the vibrations within the seam of a
             // conical intersection, 2.4.1), in the order of `g`; only where there is one.
             let estimate = |n: &Option<&Node>| {
@@ -2174,15 +2249,20 @@ pub(super) fn json_string(text: &str) -> String {
 /// At most `most` of `points`: the ends, the highest point, and points evenly spread between.
 fn thin_out(points: &[(f64, f64)], most: usize) -> Vec<(f64, f64)> {
     let n = points.len();
-    if n <= most || most < 3 {
+    if n <= most || most < 4 {
         return points.to_vec();
     }
     let top = (0..n)
         .max_by(|&a, &b| points[a].1.total_cmp(&points[b].1))
         .unwrap_or(0);
-    let mut keep: Vec<usize> = (0..most - 1)
-        .map(|k| k * (n - 1) / (most - 2))
-        .chain([top])
+    // The transition state or crossing point (arc length 0).
+    let middle = (0..n)
+        .min_by(|&a, &b| points[a].0.abs().total_cmp(&points[b].0.abs()))
+        .unwrap_or(0);
+    let even = most.saturating_sub(2).max(2);
+    let mut keep: Vec<usize> = (0..even)
+        .map(|k| k * (n - 1) / (even - 1))
+        .chain([top, middle])
         .collect();
     keep.sort_unstable();
     keep.dedup();

@@ -90,6 +90,9 @@
 //! up to [`ROUNDS`] times. A stable solution is not mentioned with `-stability N` alone;
 //! `scf_stability` puts the table of every analysis into the notes ([`StabilitySettings`]).
 //!
+//! Reference: the iterative eigensolver, Davidson, J. Comput. Phys. 1975, 17, 87,
+//! doi:10.1016/0021-9991(75)90065-0.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs 2.2.0).
 //!
 //! This file is part of mopt-rs.
@@ -1730,7 +1733,7 @@ mod tests {
     }
 
     /// FeCl2 and CuCl2 of the official set: the program's U solutions have an internal
-    /// instability; following it reaches the lower states WP6 found with `scf=second_order`,
+    /// instability; following it reaches the lower states found with `scf=second_order`,
     /// internally stable.
     #[test]
     fn the_official_fecl2_and_cucl2_solutions_are_internally_unstable() {

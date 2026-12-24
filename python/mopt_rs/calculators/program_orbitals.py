@@ -95,7 +95,8 @@ def resolve(reader: Any) -> OrbitalReader:
     obj = resolve_object(text)
     if not callable(obj):
         raise TypeError(f"orbital_reader={text} is not a function")
-    return obj
+    found = obj
+    return found
 
 
 def normalized(found: Any) -> dict[str, Any] | None:

@@ -183,6 +183,23 @@ impl UpwindProjection {
         iteration: usize,
         tangents: Option<&[Col<f64>]>,
     ) -> MoptResult<ChainForces> {
+        self.forces_held(chain, energies, gradients, iteration, tangents, &[])
+    }
+
+    /// [`Self::forces_along`] on images that hold constraints: `held` has the orthonormal
+    /// directions of every image that its constraints take out of its gradient (none where the
+    /// slice is shorter). Where the held values differ from image to image, the chain has a
+    /// part along them. A gradient without that part is never parallel to a tangent with it, so
+    /// that no chain would come to rest: the part is taken out of the direction too.
+    pub fn forces_held(
+        &self,
+        chain: &[Col<f64>],
+        energies: &[f64],
+        gradients: &[Col<f64>],
+        iteration: usize,
+        tangents: Option<&[Col<f64>]>,
+        held: &[Option<Mat<f64>>],
+    ) -> MoptResult<ChainForces> {
         let n = check_chain(chain, self.block)?;
         if tangents.is_some_and(|t| t.len() != chain.len() || t.iter().any(|d| d.nrows() != n)) {
             return Err(MoptError::config(
@@ -217,12 +234,22 @@ impl UpwindProjection {
             }
             let points = [&chain[i - 1], &chain[i], &chain[i + 1]];
             let around = [energies[i - 1], energies[i], energies[i + 1]];
-            let (direction, mut removed) = match tangents {
-                Some(given) => (
+            let constrained = held.get(i).and_then(Option::as_ref);
+            let (direction, mut removed) = match (tangents, constrained) {
+                (given, Some(q)) => {
+                    let whole = match given {
+                        Some(given) => given[i].clone(),
+                        None => Self::direction(points, around),
+                    };
+                    let direction = without(&whole, q);
+                    let removed = self.along_direction(&gradients[i], &direction);
+                    (direction, removed)
+                }
+                (Some(given), None) => (
                     given[i].clone(),
                     self.along_direction(&gradients[i], &given[i]),
                 ),
-                None => {
+                (None, None) => {
                     let direction = Self::direction(points, around);
                     let removed = self.removed(points, around, &gradients[i], &direction);
                     (direction, removed)
@@ -257,6 +284,18 @@ impl UpwindProjection {
             out.directions.push(direction);
         }
         Ok(out)
+    }
+}
+
+/// `direction` without its part in the span of the orthonormal columns of `held`; zero where
+/// hardly anything else is left (images that differ in the held values alone, as in a scan:
+/// each then relaxes on its own).
+pub(super) fn without(direction: &Col<f64>, held: &Mat<f64>) -> Col<f64> {
+    let rest = direction - held * (held.transpose() * direction);
+    if col_dot(&rest, &rest) > 1e-6 * col_dot(direction, direction) {
+        rest
+    } else {
+        Col::zeros(direction.nrows())
     }
 }
 

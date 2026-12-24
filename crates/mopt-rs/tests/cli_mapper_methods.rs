@@ -261,6 +261,7 @@ fn addf_finds_transition_states_out_of_the_minima() {
             "method=addf",
             "method_paths=4",
             "method_spheres=60",
+            "job_files=keep",
         ],
     );
     let start = std::time::Instant::now();
@@ -288,6 +289,7 @@ fn the_nanoreactor_finds_reactions_and_transition_states() {
         &dir,
         &[
             "-map_opt",
+            "job_files=keep",
             "method=nanoreactor",
             "method_runs=1",
             "method_steps=1500",

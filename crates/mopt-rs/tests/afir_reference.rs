@@ -201,6 +201,9 @@ fn optimization() -> (usize, Vec<f64>) {
         "rsirfo_bfgs",
         "-ns",
         "25",
+        // The start of 2.3.0.
+        "-modelhess",
+        "identity",
         "-ma",
         "50",
         "1,2",

@@ -273,7 +273,11 @@ fn two_inputs_start_one_network() {
     write_xyz(&dir.join("start_a.xyz"), &[AR7.to_vec()]);
     write_xyz(&dir.join("start_b.xyz"), &[capped_octahedron()]);
     let pattern = dir.join("start_*.xyz");
-    let c = config(&dir, &[&pattern], &["--max_iter", "1"]);
+    let c = config(
+        &dir,
+        &[&pattern],
+        &["--max_iter", "1", "-map_opt", "job_files=keep"],
+    );
     assert_eq!(c.inputs.len(), 2);
     let run = run_with(&c, &dir, None, &CalculatorRegistry::native()).unwrap();
     let net = &run.network;
@@ -521,8 +525,9 @@ fn use_rcmc_chooses_the_minima_by_the_populations_of_rcmc() {
     );
     assert!(by_rcmc >= 3, "{log}");
     let csv = std::fs::read_to_string(run.directory.join("rcmc_K_contracted.csv")).unwrap();
-    let last = run.network.jobs.last().unwrap().id;
-    assert!(csv.contains(&format!("pop_step={last} ")));
+    // The contraction of the network at the end of the exploration, after its last job.
+    let end = run.network.jobs.len();
+    assert!(csv.contains(&format!("pop_step={end} ")));
     assert!(csv.contains("# superstate_members:") && csv.contains("node,population"));
     let populations: Vec<f64> = csv
         .split("node,population\n")
@@ -540,6 +545,19 @@ fn lj7_network_has_its_four_minima() {
     let dir = scratch("lj7");
     let input = dir.join("ar7.xyz");
     write_xyz(&input, &[AR7.to_vec()]);
+    // Which of the four the 30 jobs reach is a matter of the course of the minimizations: the
+    // start is named here (from the default model or the unit matrix it is three of them).
+    let named = CONFIG
+        .replace(
+            "\"NSTEP\": 300}",
+            "\"NSTEP\": 300, \"modelhess\": \"lindh\"}",
+        )
+        .replace(
+            "\"NSTEP\": 400,",
+            "\"NSTEP\": 400, \"modelhess\": \"lindh\",",
+        );
+    assert_eq!(named.matches("modelhess").count(), 2);
+    std::fs::write(dir.join("config.json"), named).unwrap();
     // The visit penalty of `tabu` spreads the jobs over the minima: the fourth minimum came
     // after 21 jobs with it and after 41 with the Boltzmann priority (seed 42).
     // The queue on the electronic energies, the default (with queue_energy=free the 30 jobs

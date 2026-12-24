@@ -52,7 +52,7 @@ pub(crate) fn from_python(
     e: &PyErr,
     otherwise: impl FnOnce(String) -> MoptError,
 ) -> MoptError {
-    let interrupted = Python::with_gil(|py| e.is_instance_of::<PyKeyboardInterrupt>(py));
+    let interrupted = Python::attach(|py| e.is_instance_of::<PyKeyboardInterrupt>(py));
     if interrupted {
         MoptError::interrupted(format!(
             "the run was stopped by its user (Ctrl-C, in {context}); what was evaluated is kept, \
@@ -89,7 +89,7 @@ where
             .spawn_scoped(scope, body)
             .map_err(|e| PyRuntimeError::new_err(format!("no thread for the run: {e}")))?;
         loop {
-            let done = py.allow_threads(|| {
+            let done = py.detach(|| {
                 let since = Instant::now();
                 while !handle.is_finished() && since.elapsed() < SIGNAL_PACE {
                     std::thread::sleep(DONE_PACE);
@@ -119,7 +119,7 @@ where
                 seen = Some(e);
             }
         }
-        Ok(py.allow_threads(|| handle.join()))
+        Ok(py.detach(|| handle.join()))
     });
     let outermost = RUNNING.fetch_sub(1, Ordering::SeqCst) == 1;
     if seen.is_some() && outermost {

@@ -13,6 +13,11 @@ authors.workspace = true
 license.workspace = true
 description = "Molecular descriptors differentiable in the Cartesian coordinates (ring geometry, aromaticity, puckering, contacts, sterics) and electronic descriptors from plain matrices, for mopt-rs (no dependencies but libm; builds for WebAssembly)"
 repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["chemistry", "cheminformatics", "descriptors", "aromaticity", "sterics"]
+categories = ["science", "wasm"]
 
 [dependencies]
 libm.workspace = true

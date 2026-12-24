@@ -71,7 +71,7 @@ const MODE_AMPLITUDE: f64 = 0.3;
 /// The most frames of an IRC path in the page.
 const IRC_FRAMES: usize = 40;
 
-fn publish(path: &Path, text: &str) -> MoptResult<()> {
+pub(super) fn publish(path: &Path, text: &str) -> MoptResult<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let temp = path.with_extension(format!(
         "{}.{}.part",
@@ -100,6 +100,7 @@ fn shell(
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {head}<title>{title}</title>
 <style>{STYLE}</style>
@@ -239,6 +240,86 @@ const LOCAL_TIMES: &str = "<script>document.querySelectorAll('time[datetime]').f
      (t) { var d = new Date(t.getAttribute('datetime')); if (!isNaN(d)) t.textContent = \
      d.toLocaleString(); });</script>";
 
+/// The page of a job, in its directory.
+pub(super) const PAGE_FILE: &str = "job_report.html";
+
+/// The page `html` of a job as it stays beside the removed directory of the job
+/// (`jobs/job_000003.html`, [`super::mapper_job_files`]): the links out of the directory from
+/// one level higher, those to the files of `moved` (the name in the directory, the file
+/// relative to the run directory) to where these are now, and the text alone of the links to
+/// files that are gone.
+pub(super) fn kept_page(html: &str, moved: &[(String, String)]) -> String {
+    const HREF: &str = "href=\"";
+    let mut out = String::with_capacity(html.len() + 300);
+    let mut rest = html;
+    while let Some(at) = rest.find("<a ") {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let Some(end) = rest.find('>') else {
+            break;
+        };
+        let (tag, after) = rest.split_at(end + 1);
+        let link = tag.find(HREF).and_then(|k| {
+            let from = k + HREF.len();
+            Some((from, from + tag[from..].find('"')?))
+        });
+        let Some((from, to)) = link else {
+            out.push_str(tag);
+            rest = after;
+            continue;
+        };
+        let target = &tag[from..to];
+        let now = if let Some(up) = target.strip_prefix("../") {
+            Some(up.to_string())
+        } else if target.starts_with('#') || target.contains(':') {
+            Some(target.to_string())
+        } else {
+            moved
+                .iter()
+                .find(|(name, _)| name == target)
+                .map(|(_, file)| format!("../{file}"))
+        };
+        match now {
+            Some(now) => {
+                out.push_str(&tag[..from]);
+                out.push_str(&now);
+                out.push_str(&tag[to..]);
+                rest = after;
+            }
+            None => match after.find("</a>") {
+                Some(close) => {
+                    out.push_str(&after[..close]);
+                    rest = &after[close + "</a>".len()..];
+                }
+                None => rest = after,
+            },
+        }
+    }
+    out.push_str(rest);
+    out.replacen(
+        "<div class=\"toolrow\">",
+        "<p class=\"note\">The files of the job (the trajectories of its stages, the bands of its \
+         searches) were removed when its results were in the network; this page has what it read \
+         from them. -map_opt job_files=keep keeps them.</p><div class=\"toolrow\">",
+        1,
+    )
+}
+
+/// The link of job `id` in the index: its page in its directory, the page that stayed of it,
+/// or its log.
+fn job_link(root: &Path, id: usize) -> String {
+    let page = format!("job_{id:06}/{PAGE_FILE}");
+    let kept = format!("job_{id:06}.html");
+    let log = format!("job_{id:06}.log");
+    [page, kept, log]
+        .into_iter()
+        .find(|file| root.join("jobs").join(file).is_file())
+        .map_or_else(
+            || format!("Job {id}"),
+            |file| format!("<a href=\"{file}\">Job {id}</a>"),
+        )
+}
+
 /// `jobs/index.html`: every job with a page: the state of each, what the network says of those
 /// that were told, and what those that run have done so far.
 pub(super) fn index(root: &Path, jobs: &BTreeMap<usize, IndexRow>) -> MoptResult<()> {
@@ -246,8 +327,8 @@ pub(super) fn index(root: &Path, jobs: &BTreeMap<usize, IndexRow>) -> MoptResult
     fs::create_dir_all(&dir)?;
     let row = |id: usize, job: &IndexRow| {
         format!(
-            "<tr><td><a href=\"job_{id:06}/job_report.html\">Job {id}</a></td><td>{}</td>\
-             <td>{}</td><td>{}</td><td>{}</td></tr>",
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            job_link(root, id),
             escape(&job.from),
             escape(&job.task),
             job.state.pill(),
@@ -423,7 +504,7 @@ fn thin_xyz(text: &str, most: usize) -> String {
         let Ok(n) = lines[at].trim().parse::<usize>() else {
             break;
         };
-        if at + 2 + n > lines.len() {
+        if n > lines.len().saturating_sub(at + 2) {
             break;
         }
         frames.push((at, n));
@@ -609,6 +690,7 @@ fn mode_molden(sys: &MolecularSystem, mode: &NormalMode, name: &str) -> Option<S
     let modes = crate::io::molden::MoldenModes {
         wavenumbers: vec![mode.wavenumber],
         displacements: vec![d.clone()],
+        infrared: None,
     };
     crate::io::molden::molden_text(
         sys,
@@ -1317,9 +1399,9 @@ pub(super) fn write(
         &line,
         &state,
         &body,
-        &viewers.models_json().replace("</", "<\\/"),
+        &viewers.models_json(),
     );
-    publish(&dir.join("job_report.html"), &html)
+    publish(&dir.join(PAGE_FILE), &html)
 }
 
 /// Write the pages of every job of the run directory `root` again from its files and
@@ -1336,10 +1418,17 @@ pub(super) fn regenerate(root: &Path, network: &Network) -> MoptResult<()> {
         let Some(id) = name
             .to_str()
             .and_then(|s| s.strip_prefix("job_"))
-            .and_then(|s| s.parse::<usize>().ok())
+            .and_then(|s| s.strip_suffix(".html").unwrap_or(s).parse::<usize>().ok())
         else {
             continue;
         };
+        // The page that stayed of a job whose files are gone is as it was; the index has it.
+        if entry.path().is_file() {
+            if let Some(row) = IndexRow::told(network, id) {
+                rows.entry(id).or_insert(row);
+            }
+            continue;
+        }
         if !entry.path().join(STEPS_FILE).is_file() {
             continue;
         }

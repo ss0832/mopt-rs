@@ -56,7 +56,6 @@ completes and something is not as one would expect.
   see another surface than the search did. `run_autots` hands the topology on by itself; with
   stand-alone commands pass `-calc_opt topology=FILE` (the structure of the first command).
   There is no warning when this is forgotten (*silent*).
-- **`freqmain` cannot write the Hessian it computed** in the form `-ih` reads.
 
 ## Crossing points (`run_automecp`, `run_mapper` with states)
 
@@ -75,12 +74,26 @@ completes and something is not as one would expect.
   motions"); the rule (half of the step along it) rests on ozone, four other small molecules,
   ethylene, benzene and the models of the tests.
 - A crossing point that the check within the seam finds to be a saddle point on the seam is
-  reported as such, but it is not followed down along the seam automatically.
+  followed down by default in `run_automecp` only; `optmain` and `run_mapper` do so when asked
+  (`-modekill`, `crossing_mode_kill`).
+- **By projection a search can end at a higher crossing point** (`-constraint_method projection`,
+  not the default) when it starts from the model Hessian `lindh`: for the S2/S3 crossing of water with
+  GFN0-xTB about 64 kcal/mol above the one that the null space reaches. `-modelhess identity` gave the lower one.
+- One start of acetaldehyde for its S1/S2 conical intersection fails after five iterations, whatever
+  the first Hessian; the cause is not known.
 
 ## ONIOM
 
+- **Microiterations at the default tolerance can keep a saddle search from converging.** What is
+  left in the environment moves the gradient of the core: vinyl alcohol with two waters made 200 iterations
+  without converging, and `run_mapper` can give up such a transition state (with a warning).
+  `micro_tolerance_factor=0.1` (`oniom.md`) helps: 10 iterations.
 - **Replicas of the environment** (`micro_replicas`): the number of replicas and the
   temperature have no measured recommendation. The option is off by default.
+- In a settings file of `run_mapper`, only the full name of an option of the surface in
+  `step1_settings` is handed to the other steps. `oniom_opt` is read as `oniom_options`, but in its own
+  step only: step 2 keeps the default, and a step 3 or 4 without it is refused as another
+  surface. Write `oniom_options`.
 
 ## Optimizers and options
 
@@ -123,6 +136,8 @@ completes and something is not as one would expect.
 
 ## Performance
 
+- Very long SMILES (a chain of 30,000 atoms, 3,000 molecules in one string) take more than 25 s to
+  read; there is no limit and no message.
 - The tables of a chain relaxation are opened and closed at every iteration.
 - Several callers compute eigenvectors where eigenvalues alone would do.
 - The SCC of the built-in GFN2-xTB takes about 780 iterations for W(CO)6 and for a rectangle

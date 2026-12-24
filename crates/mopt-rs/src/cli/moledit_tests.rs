@@ -31,6 +31,51 @@ fn config(args: &[&str]) -> MoptResult<MoleditConfig> {
 const WATER_DIMER: &str = "6\nwater dimer\nO -1.551 0.000 -0.114\nH -1.934 0.000 0.762\nH -0.599 0.000 0.040\nO 1.351 0.000 0.085\nH 1.680 -0.762 -0.373\nH 1.680 0.762 -0.373\n";
 
 #[test]
+fn the_ellipsoids_of_a_command_go_to_the_page() {
+    let dir = scratch("ovoids");
+    let file = dir.join("dimer.xyz");
+    std::fs::write(&file, WATER_DIMER).unwrap();
+    let f = file.display().to_string();
+    let axes = "1.8,1.2,1.7,1.3,2.0,1.4";
+    let page = |atoms: &str, axes: &str| {
+        let c = config(&[&f, "-aerp", "1.0", axes, "2.5", atoms, "0"]).unwrap();
+        run_with(&c, &CalculatorRegistry::native())
+    };
+    let out = page("1,2", axes).unwrap();
+    let text = std::fs::read_to_string(&out.written[0]).unwrap();
+    assert!(text.contains(&format!("-aerp 1.0 {axes} 2.5 1,2 0")));
+    // The parameters by which the page turns them, for H to Rn.
+    let lj = lennard_jones_parameters();
+    for set in ["gnb", "uff"] {
+        assert_eq!(lj.get(set).and_then(JsonValue::as_array).unwrap().len(), 86);
+    }
+    // Soft bodies with the ratio of their axes, and the radius of the sphere of their volume.
+    let soft = |atoms: &str, ratio: &str| {
+        let body = ["1.0", "2.0", "0", "0", "2.5", ratio, "1.6", atoms, "0", "0"];
+        let mut args = vec![f.as_str(), "-softbody"];
+        args.extend(body);
+        run_with(&config(&args).unwrap(), &CalculatorRegistry::native())
+    };
+    let text = std::fs::read_to_string(&soft("1,2", "1.4").unwrap().written[0]).unwrap();
+    assert!(text.contains("-softbody 1.0 2.0 0 0 2.5 1.4 1.6 1,2 0 0"));
+    let own = lj.get("soft").unwrap();
+    let radius = own.get("radius").and_then(JsonValue::as_f64).unwrap();
+    assert_eq!(
+        own.get("c6").and_then(JsonValue::as_array).unwrap().len(),
+        86
+    );
+    assert!((radius - 2.0).abs() < 1e-12);
+    assert!(soft("1,9", "1.4").is_err());
+    assert!(soft("1,2", "-1").is_err());
+    // What a calculation would refuse is refused here.
+    assert!(page("1,9", axes).is_err());
+    assert!(page("1,1", axes).is_err());
+    assert!(page("1,2", "1.8,1.2").is_err());
+    assert!(page("1,2", "1.8,1.2,1.7,-1.3,2.0,1.4").is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_groups_of_mmff_rs_are_whole() {
     let doc = JsonValue::parse(FRAGMENTS).unwrap();
     let groups = doc.get("fragments").and_then(JsonValue::as_array).unwrap();
@@ -127,7 +172,7 @@ fn the_page_holds_the_structure_the_editor_and_the_module() {
     assert!(html[wasm_start..].starts_with("AGFzbQ"));
     assert!(html.len() > CHEM_WASM.len());
     // The text of the file is in the page as it is, and cannot end its script.
-    assert!(html.contains("water <\\/script> Lattice=\\\"5 0 0 0 5 0 0 0 5\\\""));
+    assert!(html.contains("water \\u003c/script> Lattice=\\\"5 0 0 0 5 0 0 0 5\\\""));
     assert_eq!(
         html.matches("</script>").count(),
         html.matches("<script").count()

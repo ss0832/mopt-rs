@@ -85,7 +85,7 @@ with the `initialize` handshake before it (`2025-11-25`, `2025-06-18`, `2025-03-
 
 **One tool per implemented command** (`optmain`, `nebmain`, `ieipmain`, `mdmain`,
 `confsearch`, `relaxedscan`, `orientsearch`, `run_autots`, `run_mapper`, `run_rcmc`,
-`freqmain`, `ircmain`, `run_kinetics`, `run_automecp`, `etmain`, `run_biasopt`, `run_bde`,
+`freqmain`, `ircmain`, `run_kinetics`, `run_automecp`, `edamain`, `etmain`, `run_biasopt`, `run_bde`,
 `run_descriptors`, `moledit`). The tools are generated when
 the server starts from the option tables of the command line (`crates/mopt-rs/src/cli/spec.rs`,
 written by `tools/cli/gen_cli.py` together with the table of positional inputs,
@@ -109,7 +109,7 @@ is a tool without any change to the server. The arguments of a tool are
 `tools/list` gives each command tool in a **compact form** by default: `INPUT`, `files` and the
 options of `othersoft`, `opt_method`, `NSTEP`, `electronic_charge`, `spin_multiplicity` and
 `calc_option` that the command has, with every other option accepted by its long name
-(`additionalProperties`). The 41 tools take 76 kB of JSON so, against 479 kB with every
+(`additionalProperties`). The 43 tools take 78 kB of JSON so, against 770 kB with every
 option (clients keep tool schemas in the context of a model). `command_help` gives the rest:
 the `--help` text of a command, the schema and help of the options that `options` names (long
 names, flags, or parts of them: `["-ns", "modelhess"]`), and with `schema: true` the full input
@@ -130,6 +130,20 @@ resource URIs, and the totals of the evaluations), `job_list`, and `mapper_steer
 `steer.txt` for a running `run_mapper` job, see [mapper.md](mapper.md): `explore NAME`,
 `skip NAME`, `unskip NAME`, `max_jobs N`, checked by their form; `steer.log` tells what became
 of them).
+
+**Questions about chemistry.** `find_property` answers a question in the words of the user,
+in English or Japanese ("How strong is the C-O bond of ethanol?", "この分子の双極子モーメントは？"),
+with a recipe: the tools to call in their order with all arguments, the files in which the numbers are,
+how to read them, and what to be careful about. It computes nothing itself. The recipes are the table
+`properties.json` (one for both servers): structures from SMILES, geometries, energies, reaction energies,
+thermochemistry, vibrations, orbital energies with ionization energies and electron affinities, charges and
+bond orders, reactive sites, dipole moments, aromaticity, steric descriptors, bond dissociation energies,
+conformers, scans, transition states, barriers, rate constants, interaction energies, excited states, spin states,
+crossings, electron transfer, dynamics, and reaction networks. A question finds recipes by the words that it
+contains (at most three, the best first); a client can also name the property, and gets the list of all where nothing
+fits. `structure`, `second_structure`, `smiles`, `calculator`, `charge` and `multiplicity` are put into the arguments; with
+`smiles` alone the recipe starts with the step that builds the structure. The calculator is the built-in g-xTB unless one
+is given. The prompt `answer_question` leads a client through the whole way from the question to the answer.
 
 **Component tools**, answered at once: `list_commands` (the commands, whether they are
 implemented, their numbers of options, their tools), `command_help` (above),
@@ -258,10 +272,19 @@ At most 16 streams and 256 watched resources at a time.
 
 ## Prompts
 
-`optimize_structure` (an xyz file and a calculator: run `optmain`, follow it, report) and
+`answer_question` (a question about chemistry and, where there is one, an xyz file: find the recipe with
+`find_property`, run it, answer with the numbers and their limits), `optimize_structure` (an xyz file and a calculator: run `optmain`, follow it, report) and
 `follow_job` (follow a job to its end, continue it when it was stopped, summarize its files).
 
 ## Safety
+
+The commands themselves trust the directory they run in, as the programs they use do: `software_path.conf`,
+`mopt_profiles.json`, `mopt_calculator_options.json` and the `.pyscf_conf.py` of PySCF there name programs or code. Do not
+run them in a directory from somebody else without looking for these files. Where a library has a weakness, mopt-rs
+asks for a version without it if there is one, and otherwise keeps it from being reached where it can: PySCF, which
+evaluates texts as Python, is called with its own switch against that for basis sets and core potentials, and a
+checkpoint file for `init_guess=chkfile` is read by mopt-rs first and refused if it holds more than data. `cargo deny
+check` looks for known weaknesses of the Rust crates.
 
 The server is meant for an agent that should work inside one directory and run mopt-rs, and
 nothing else. Every rule below has a test that attacks it (`crates/mopt-rs/tests/mcp_attacks.rs`,
@@ -284,6 +307,9 @@ nothing else. Every rule below has a test that attacks it (`crates/mopt-rs/tests
   strings of a JSON settings file copied in such as `run_autots -cfg`) are seen from the job
   directory: absolute paths, drives, `~`, `..`, backslashes and NUL characters are refused. A
   file an option names is given in `files`, which copies it into the job directory.
+- A copied file counts as settings when it ends in `.json` or its first character is `{`, whatever its
+  name; its paths and settings are checked as those of the request are. One that is not valid JSON, or
+  nested deeper than 128 levels, cannot be checked and is not copied.
 - Resource URIs are refused when they encode dots, slashes, backslashes or NUL characters
   (`%2e`, `%2f`, `%5c`, `%00`); they are decoded once. Resources are regular files of at most
   8 MiB; a directory listing names its entries without following links.

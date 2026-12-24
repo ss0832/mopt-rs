@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -228,6 +229,25 @@ def _executable(path: str | None, *names: str) -> str:
     return names[0]
 
 
+def _for_shell(executable: str) -> str:
+    """``executable`` as one word of the shell command that ASE runs. What is no file (a command
+    with options, as ``software_path.conf`` may have it) stays as it is written."""
+    known = os.path.isfile(executable) or shutil.which(executable) is not None
+    if os.name == "nt" or not known:
+        return f'"{executable}"' if os.name == "nt" else executable
+    return shlex.quote(executable)
+
+
+def _plain_label(label: str) -> str:
+    """``label``, the name of the files of a program. ASE puts it into a shell command: letters,
+    digits and ``._+-/`` only."""
+    if not re.fullmatch(r"[\w.+/\\:-]+", label):
+        raise ValueError(
+            f"label={label!r}: letters, digits and . _ + - only (it is part of a command)"
+        )
+    return label
+
+
 def _ase_configured(calculator: Any) -> bool:
     """Whether ASE's own configuration (``ASE_NAME_COMMAND`` or a section of its
     configuration file) says how to run ``calculator``."""
@@ -302,9 +322,9 @@ def gaussian_calculator(
         os.environ["GAUSS_EXEDIR"] = os.path.expanduser(path.strip())
     executable = _executable(path, program)
     command = (
-        f'"{executable}" PREFIX.com PREFIX.log'
+        f"{_for_shell(executable)} PREFIX.com PREFIX.log"
         if os.name == "nt"
-        else f"{executable} < PREFIX.com > PREFIX.log"
+        else f"{_for_shell(executable)} < PREFIX.com > PREFIX.log"
     )
     keywords: dict[str, Any] = {
         "xc": xc,
@@ -318,7 +338,12 @@ def gaussian_calculator(
         keywords["nosymm"] = ""
     keywords.update(route)
     return GaussianProgram(
-        label=label, directory=directory, command=command, charge=charge, mult=mult, **keywords
+        label=_plain_label(label),
+        directory=directory,
+        command=command,
+        charge=charge,
+        mult=mult,
+        **keywords,
     )
 
 
@@ -443,7 +468,7 @@ def gamess_us_calculator(
     elif basis:
         keywords["basis"] = dict(basis)
     return GAMESSUS(
-        label=label,
+        label=_plain_label(label),
         directory=directory,
         command=command,
         userscr=userscr,
@@ -482,7 +507,7 @@ def nwchem_calculator(
         kw["dft"] = block
     if memory:
         kw["memory"] = nwchem_memory(memory)
-    return NWChem(label=label, directory=directory, command=command, **kw)
+    return NWChem(label=_plain_label(label), directory=directory, command=command, **kw)
 
 
 def mopac_calculator(
@@ -514,7 +539,7 @@ def mopac_calculator(
 
     unpaired = int(mult) - 1
     if command is None and (path or not _ase_configured(MOPAC)):
-        command = f'"{_executable(path, "mopac")}" PREFIX.mop > {os.devnull} 2>&1'
+        command = f"{_for_shell(_executable(path, 'mopac'))} PREFIX.mop > {os.devnull} 2>&1"
     words = [task.strip(), keywords.strip()]
     if threads and threads > 0:
         words.append(f"THREADS={int(threads)}")
@@ -534,7 +559,7 @@ def mopac_calculator(
             super().write_input(written, properties, system_changes)
 
     return MopacProgram(
-        label=label,
+        label=_plain_label(label),
         directory=directory,
         command=command,
         charge=int(charge),

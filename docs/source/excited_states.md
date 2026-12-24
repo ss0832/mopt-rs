@@ -53,7 +53,7 @@ orbitals instead, with its chemical hardnesses (sTDA and the TDA are different m
 replaces the kernel by a damped Coulomb interaction of atomic hardnesses).
 The gradients of the excited states of both are analytic: the excitation energy is
 stationary in its amplitudes, and the response of the orbitals comes from one Z-vector
-(Furche and Ahlrichs 2002 for the Lagrangian of TDDFT, Heringer, Niehaus and Frauenheim 2007
+(Furche and Ahlrichs 2002 for the Lagrangian of TDDFT, Heringer, Niehaus, Wanko and Frauenheim 2007
 for its tight-binding form): `(e_a - e_i) Z + 4 q K q^T Z = L` with the kernel of the
 self-consistent charges of `gfn1xtb`, `Z = L / (e_a - e_i)` for `gfn0xtb`, whose Hamiltonian
 has no self-consistency. The relaxed difference density and the weights of the overlap and
@@ -81,7 +81,7 @@ Limits:
   gradients.
 - As in every Tamm-Dancoff method the ground state takes no part in the response: a
   crossing of the first excited state with the ground state (`-es 0 -mf opt_meci`) is not
-  a conical intersection here.
+  a conical intersection here (`optmain`, `run_mapper` and `run_automecp` warn).
 - Where the gap between occupied and empty orbitals closes (a breaking bond), the
   closed-shell reference fails, and the calculation stops with a message that says so.
 
@@ -326,7 +326,8 @@ freqmain path.xyz -os gfn0xtb -diabatize 1 2 3
 `path.xyz` holds the frames of a path (an IRC, the last chain of `nebmain`, a scan); the
 numbers are those of two or more states at the first frame. The method is the
 propagative block-diagonalisation diabatisation (Neville, Seidu, Schuurman,
-arXiv:1912.09553; the block-diagonalisation of Pacher, Cederbaum and Koppel), which needs
+J. Chem. Phys. 2020, 152, 114110; the block-diagonalisation of Pacher, Cederbaum and Koppel,
+J. Chem. Phys. 1988, 89, 7367, and Adv. Chem. Phys. 1993, 84, 293), which needs
 the overlaps of the adiabatic states of neighbouring frames only: the overlaps of the
 diabatic states of a frame with the adiabatic states of the next are made orthogonal with
 the least change, which gives the diabatic states of the next frame, and `W` is the

@@ -6,7 +6,8 @@
 //! `mopt-descriptors`, `crates/mopt-wasm`, stored base64 in `crates/mopt-rs/assets/`). Nothing
 //! leaves the page. In it:
 //!
-//! - atoms are chosen by clicks (up to four, in order): distances, angles, dihedrals, elements,
+//! - atoms are chosen by clicks (in order, as many as wanted) and moved or turned together; two,
+//!   three or four of them give distances, angles and dihedrals; elements,
 //!   hydrogens and the one-port groups of mmff-rs 0.2.9 (Copyright (C) 2026 ss0832,
 //!   GPL-3.0-or-later; `moledit_fragments.json`) are changed by hand;
 //! - atoms and groups of a palette are placed by clicks on empty space, bonded to the chosen
@@ -26,7 +27,7 @@
 //!   `CHGCAR` and `LOCPOT` files their grids as isosurfaces (no basis needed);
 //! - IR and Raman spectra from the intensities of a file and NMR spectra from its shieldings
 //!   (sticks broadened, a scale factor, a click on a peak animates its mode or chooses its atoms,
-//!   CSV and SVG); mopt-rs computes no intensities or shieldings;
+//!   CSV and SVG); mopt-rs computes IR intensities (`-ir`), no Raman activities or shieldings;
 //! - descriptors: Crippen logP and counts of mopt-chem, radius of gyration, principal moments,
 //!   asphericity, volume, solvent-accessible area, HOMA and puckering of rings;
 //! - the interaction regions of IGM and IGMH, from a grid computed by the command
@@ -50,8 +51,8 @@ use super::autots_report::{escape, STYLE, VIEWER};
 use super::moledit_ops::{self as ops, Atoms, EditRequest, IgmSettings};
 use crate::core_infra::arg_parser::{parse_atom_list, ParsedArgs};
 use crate::core_infra::json::JsonValue;
-use crate::domain::SpinCharge;
-use crate::error::{MoptError, MoptResult};
+use crate::domain::{Element, SpinCharge, Units};
+use crate::error::{MoptError, MoptResult, ResultExt};
 use crate::pes::registry::CalculatorRegistry;
 
 /// The groups of the page: the one-port fragments of mmff-rs.
@@ -117,6 +118,8 @@ pub struct MoleditConfig {
     /// The free atoms of IGM and of the weights of IGMH (`--igm_atoms`: hf, the default, or
     /// slater).
     pub igm_atoms: mopt_descriptors::igm::FreeAtoms,
+    /// The values of `-aerp`, of `-aerpv2` and of `-softbody`: the ellipsoids the page draws.
+    pub ellipsoids: [Vec<String>; 3],
 }
 
 impl Default for MoleditConfig {
@@ -144,6 +147,7 @@ impl Default for MoleditConfig {
             igm_spacing: 0.2,
             igm_margin: 2.5,
             igm_atoms: mopt_descriptors::igm::FreeAtoms::Fitted,
+            ellipsoids: [Vec::new(), Vec::new(), Vec::new()],
         }
     }
 }
@@ -360,6 +364,13 @@ impl MoleditConfig {
         c.igm_margin = p.get_f64("igm_margin", 2.5)?;
         c.igm_atoms = mopt_descriptors::igm::FreeAtoms::parse(p.get_str("igm_atoms", "hf"))
             .map_err(|e| MoptError::parse(format!("--igm_atoms: {e}")))?;
+        c.ellipsoids = [
+            p.get_list("asymmetric_ellipsoidal_repulsive_potential")
+                .to_vec(),
+            p.get_list("asymmetric_ellipsoidal_repulsive_potential_v2")
+                .to_vec(),
+            super::model_ligand::soft_bodies(p)?,
+        ];
         let usable = c.igm_spacing > 0.0 && c.igm_margin >= 0.0;
         if !usable {
             return Err(MoptError::parse(
@@ -471,10 +482,12 @@ fn structure_text(path: &Path) -> MoptResult<String> {
         .to_ascii_lowercase();
     if matches!(ext.as_str(), "xyz" | "extxyz" | "trj" | "txt" | "") {
         // Read once to tell a bad file here rather than in the page.
-        crate::io::xyz::read_xyz_trajectory_file(path, SpinCharge::default(), None)?;
+        crate::io::xyz::read_xyz_trajectory_file(path, SpinCharge::default(), None)
+            .context(path.display())?;
         return Ok(std::fs::read_to_string(path)?);
     }
-    let system = crate::io::chem_formats::read_molecular_file(path, SpinCharge::default(), None)?;
+    let system = crate::io::chem_formats::read_molecular_file(path, SpinCharge::default(), None)
+        .context(path.display())?;
     Ok(crate::io::xyz::format_xyz_system(&system, None))
 }
 
@@ -519,10 +532,11 @@ fn read_atoms(
         .unwrap_or("")
         .to_ascii_lowercase();
     let sys = if matches!(ext.as_str(), "xyz" | "extxyz" | "trj" | "txt" | "") {
-        crate::io::xyz::read_xyz_file(path, sc, None)?
+        crate::io::xyz::read_xyz_file(path, sc, None)
     } else {
-        crate::io::chem_formats::read_molecular_file(path, sc, None)?
-    };
+        crate::io::chem_formats::read_molecular_file(path, sc, None)
+    }
+    .context(path.display())?;
     Ok((Atoms::of_system(&sys), None))
 }
 
@@ -541,6 +555,8 @@ pub struct PageData {
     pub charges: Option<(String, Vec<f64>)>,
     /// The IGM grid (as [`ops::igm_json`] writes it).
     pub igm: Option<JsonValue>,
+    /// Ellipsoids to draw, as the options `-aerp`, `-aerpv2` and `-softbody` give them (empty: none).
+    pub ellipsoids: String,
     /// Notes shown when the page opens.
     pub notes: Vec<String>,
 }
@@ -552,6 +568,57 @@ pub fn page(text: &str, name: &str) -> String {
         name: name.to_string(),
         ..PageData::default()
     })
+}
+
+/// The parameters of `-aerp` (GNB) and `-aerpv2` (UFF) for H to Rn, by which the page turns the
+/// ellipsoids: well depth (Hartree) and van der Waals distance (Bohr) of each element.
+fn lennard_jones_parameters() -> JsonValue {
+    use crate::parameters::forcefield as ff;
+    let table = |depth: fn(Element) -> f64, distance: fn(Element) -> f64| {
+        let rows = (1..=86u8).filter_map(|z| Element::from_atomic_number(z).ok());
+        JsonValue::Array(
+            rows.map(|el| {
+                JsonValue::Array(vec![
+                    JsonValue::Number(depth(el)),
+                    JsonValue::Number(distance(el)),
+                ])
+            })
+            .collect(),
+        )
+    };
+    let mut out = BTreeMap::new();
+    out.insert(
+        "gnb".to_string(),
+        table(ff::gnb_vdw_well_depth_hartree, ff::gnb_vdw_distance_bohr),
+    );
+    out.insert(
+        "uff".to_string(),
+        table(ff::uff_vdw_well_depth_hartree, ff::uff_vdw_distance_bohr),
+    );
+    // What the page needs of the soft bodies: the radius of the sphere of their volume and the decay
+    // length of the repulsion (Angstrom), the scale of the damping, and C6 of the free atoms.
+    use crate::pes::bias::soft_body as soft;
+    let number = |v: f64| JsonValue::Number(v);
+    let c6 = (1..=86u8)
+        .filter_map(|z| Element::from_atomic_number(z).ok())
+        .map(|el| number(crate::pes::dispersion::d3::free_atom_c6(el)))
+        .collect();
+    out.insert(
+        "soft".to_string(),
+        JsonValue::Object(BTreeMap::from([
+            (
+                "radius".to_string(),
+                number(soft::RADIUS * Units::BOHR_TO_ANGSTROM),
+            ),
+            (
+                "decay".to_string(),
+                number(soft::DECAY * Units::BOHR_TO_ANGSTROM),
+            ),
+            ("damping".to_string(), number(soft::DAMPING)),
+            ("c6".to_string(), JsonValue::Array(c6)),
+        ])),
+    );
+    JsonValue::Object(out)
 }
 
 /// The page of `data`.
@@ -587,6 +654,13 @@ pub fn page_with(data: &PageData) -> String {
     if let Some(igm) = &data.igm {
         start.insert("igm".to_string(), igm.clone());
     }
+    if !data.ellipsoids.is_empty() {
+        start.insert(
+            "ellipsoids".to_string(),
+            JsonValue::String(data.ellipsoids.clone()),
+        );
+    }
+    start.insert("lj".to_string(), lennard_jones_parameters());
     start.insert(
         "notes".to_string(),
         JsonValue::Array(
@@ -598,7 +672,7 @@ pub fn page_with(data: &PageData) -> String {
     );
     let start = JsonValue::Object(start)
         .to_string_compact()
-        .replace("</", "<\\/");
+        .replace('<', super::autots_report::JSON_LESS_THAN);
     let title = if data.name.is_empty() {
         "Molecule editor".to_string()
     } else {
@@ -609,6 +683,7 @@ pub fn page_with(data: &PageData) -> String {
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
 <style>{STYLE}{EDIT_STYLE}</style>
@@ -651,18 +726,24 @@ pub fn page_with(data: &PageData) -> String {
 <p class="note" id="grid-info">Drop or choose a cube, CHGCAR or LOCPOT file in “Structure”.</p>
 <div class="row"><select id="grid-set" aria-label="Set of values"></select><label>iso <input id="grid-iso" type="number" value="0.05" step="0.005" aria-label="Isovalue"></label><label><input type="checkbox" id="grid-signed" checked> ± both signs</label><button type="button" id="grid-show">Show</button><button type="button" id="grid-clear">Clear</button></div></details>
 <details id="spectra"><summary>Spectra (IR, Raman, NMR)</summary>
-<p class="note" id="spectrum-info">From the numbers of a file (Gaussian or ORCA output, ORCA .hess, xtb g98.out, Molden with [INT]); mopt-rs computes no intensities or shieldings.</p>
+<p class="note" id="spectrum-info">From the numbers of a file (Gaussian or ORCA output, ORCA .hess, xtb g98.out, Molden with [INT], as optmain and freqmain write it with -ir); mopt-rs computes no Raman activities or shieldings.</p>
 <div class="row"><select id="spectrum-kind" aria-label="Spectrum"><option value="ir">IR</option><option value="raman">Raman</option><option value="nmr">NMR</option></select><select id="spectrum-shape" aria-label="Line shape"><option value="lorentzian">Lorentzian</option><option value="gaussian">Gaussian</option></select><label>width <input id="spectrum-width" type="number" value="10" step="1" min="0" aria-label="Full width at half maximum" title="cm⁻¹ (IR, Raman) or ppm (NMR)"></label><label>scale <input id="spectrum-scale" type="number" value="1.0" step="0.001" min="0" aria-label="Frequency scale factor"></label></div>
 <div class="row" id="nmr-row"><select id="nmr-element" aria-label="Nucleus"></select><label>reference σ <input id="nmr-reference" type="number" step="0.01" size="8" aria-label="Shielding of the reference (ppm)" title="ppm"></label><label>reference file <input type="file" id="nmr-reference-file" aria-label="The output of the reference compound"></label></div>
 <div class="row"><button type="button" id="spectrum-draw">Draw</button><button type="button" id="spectrum-csv">CSV</button><button type="button" id="spectrum-svg">SVG</button></div>
 <canvas id="spectrum" width="360" height="220" hidden aria-label="Spectrum: click a peak to animate its mode or to choose its atoms"></canvas></details>
+<details id="ovoids"><summary>Ellipsoids (-aerp, -aerpv2, -softbody)</summary>
+<p class="note">The asymmetric ellipsoids of the repulsive potentials, as the options take them: well (kJ/mol), six semi-axes x+,x-,y+,y-,z+,z- (Å), distance from the root (Å), root and axis atom, off-target atoms (0: none). z runs from the root to the axis atom; each ellipsoid is turned about it to where the potential is lowest, as in a calculation. The soft bodies of model ligands (-softbody, ten values each) are ellipsoids on their bonds; a flat one is drawn with its face where the energy is lowest, while a calculation takes the mean over its turn.</p>
+<textarea id="ovoid-text" rows="3" aria-label="Ellipsoids" placeholder="-aerp 1.0 1.8,1.8,1.8,1.8,2.0,2.0 2.5 1,2 0"></textarea>
+<div class="row"><button type="button" id="ovoid-show">Show</button><button type="button" id="ovoid-clear">Clear</button><button type="button" id="ovoid-add" title="A line for the chosen atoms: A the root, B the axis atom">Add for A, B</button></div>
+<div class="row"><label>surface <select id="ovoid-surface"><option value="axes">the semi-axes</option></select></label><label>opacity <input id="ovoid-alpha" type="range" min="0.1" max="1" step="0.05" value="0.45" aria-label="Opacity"></label></div>
+<div id="ovoid-out"></div></details>
 <details id="desc"><summary>Descriptors</summary><div class="row"><button type="button" id="desc-run">Compute</button></div><div id="desc-out"></div></details>
 <details id="igm"><summary>Interaction regions (IGM, IGMH)</summary>
 <p class="note" id="igm-info"></p>
 <div class="row"><select id="igm-which" aria-label="Which"><option value="inter">δg inter</option><option value="intra">δg intra</option></select><label>iso <input id="igm-iso" type="number" value="0.01" step="0.001" min="0" aria-label="Isovalue (a.u.)"></label><button type="button" id="igm-show">Show</button></div>
 <div class="row"><select id="igm-mode" aria-label="Fragments" title="auto: the molecules, or the rigid groups of one molecule"><option value="auto">auto</option><option value="molecules">molecules</option><option value="groups">rigid groups</option><option value="atoms">heavy atoms</option><option value="custom">lists:</option></select><input id="igm-fragments" placeholder="lists: 1-3; 4-6" size="14" aria-label="Fragments as lists"><label>ρ cutoff <input id="igm-cutoff" value="auto" size="5" aria-label="Density cutoff of the bonding regions (a.u.)" title="auto (0.1 a.u. when covalent bonds are cut), off, or a number: δg is hidden where ρ is above it and λ2 &lt; 0, and the two atoms of every cut bond are left out of δginter; λ2 &gt; 0 is never hidden"></label><select id="igm-kind" aria-label="Model"><option value="auto">IGMH if a wavefunction</option><option value="IGM">IGM</option><option value="IGMH">IGMH</option></select><select id="igm-atoms" aria-label="Free atoms" title="The free atoms of IGM and of the Hirshfeld weights of IGMH"><option value="hf">HF free atoms</option><option value="slater">Slater free atoms</option></select><label>grid <input id="igm-spacing" type="number" value="0.2" step="0.05" min="0.05" aria-label="Grid spacing (Angstrom)" title="Angstrom"></label><button type="button" id="igm-recompute">New grid here</button></div></details>
 </aside></div>
-<p class="note">Drag to turn, Shift+drag (or the right button) to move, the wheel to zoom; a click chooses an atom or lets it go (A, B, C, D in the order of the clicks). With the tool “Draw”, a click on empty space places the element or group of the palette, bonded to the chosen atom (else at the depth of the view), and chooses it. Two atoms set a distance or replace the side of B, three an angle, four a dihedral; a fragment is every atom on that side of the bond, and in a ring the atom alone moves. Delete, Ctrl+Z, Ctrl+Y and Esc work on the figure. Bonds are drawn from the covalent radii (1.2 times their sum), without the images of a cell.</p>
+<p class="note">Drag to turn, Shift+drag (or the right button) to move, the wheel to zoom; a click chooses an atom or lets it go (A, B, C, D in the order of the clicks), as many as wanted; the chosen atoms move as one piece with Alt+drag and turn with Alt+Shift+drag. With the tool “Draw”, a click on empty space places the element or group of the palette, bonded to the chosen atom (else at the depth of the view), and chooses it. Two atoms set a distance or replace the side of B, three an angle, four a dihedral; a fragment is every atom on that side of the bond, and in a ring the atom alone moves. Delete, Ctrl+Z, Ctrl+Y and Esc work on the figure. Bonds are drawn from the covalent radii (1.2 times their sum), without the images of a cell.</p>
 </section>
 <section class="card glass" id="drop"><h2>Structure</h2><p class="note">Paste XYZ (extended XYZ keeps its cell, every frame of a trajectory can be chosen), or choose files or drop them here: Molden, fchk, wfn, wfx (a Molden file with its <code>_spinors.json</code>); Gaussian or ORCA output, ORCA <code>.hess</code>, xtb <code>g98.out</code> or <code>hessian</code> (after its structure); cube, VASP <code>POSCAR</code>, <code>CONTCAR</code>, <code>OUTCAR</code>, <code>CHGCAR</code>, <code>LOCPOT</code>. Nothing leaves this page.</p>
 <textarea id="text" rows="6" spellcheck="false" aria-label="The structure as XYZ"></textarea>
@@ -683,7 +764,9 @@ pub fn page_with(data: &PageData) -> String {
 </html>
 "##,
         version = crate::VERSION,
-        fragments = FRAGMENTS.trim().replace("</", "<\\/"),
+        fragments = FRAGMENTS
+            .trim()
+            .replace('<', super::autots_report::JSON_LESS_THAN),
         wasm = CHEM_WASM.trim(),
         palette = palette_options(),
         presets = fragment_presets(),
@@ -994,6 +1077,31 @@ fn run_page(config: &MoleditConfig, registry: &CalculatorRegistry) -> MoptResult
         }
         (None, _) => None,
     };
+    for (flag, values) in ["-aerp", "-aerpv2", "-softbody"]
+        .iter()
+        .zip(&config.ellipsoids)
+    {
+        if values.is_empty() {
+            continue;
+        }
+        let a = atoms
+            .as_ref()
+            .ok_or_else(|| MoptError::parse(format!("{flag} needs a structure")))?;
+        if *flag == "-softbody" {
+            super::bias::check_soft_bodies(flag, values, a.z.len())?;
+        } else {
+            super::bias::ellipsoids_of_option(flag, values, a.z.len())?;
+        }
+        if !data.ellipsoids.is_empty() {
+            data.ellipsoids.push('\n');
+        }
+        data.ellipsoids.push_str(flag);
+        for v in values {
+            data.ellipsoids.push(' ');
+            data.ellipsoids
+                .push_str(if v.trim().is_empty() { "0" } else { v.trim() });
+        }
+    }
     if !config.charges.is_empty() {
         let a = atoms
             .as_ref()
@@ -1135,7 +1243,7 @@ table.desc td { padding: 2px 0; }
 #heatmap { margin-top: 6px; border: 1px solid var(--line); border-radius: 6px; image-rendering: pixelated; }
 #walsh { margin-top: 6px; border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
 #spectrum { margin-top: 6px; border: 1px solid var(--line); border-radius: 6px; width: 100%; cursor: crosshair; background: #fff; }
-#text { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: .8rem; }
+#text, #ovoid-text { width: 100%; box-sizing: border-box; font-family: ui-monospace, Consolas, monospace; font-size: .8rem; }
 #drop.over { outline: 2px dashed var(--accent); }
 p.warn { color: var(--bad); }
 "#;

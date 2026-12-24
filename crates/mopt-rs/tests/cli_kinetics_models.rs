@@ -254,6 +254,28 @@ fn corrections_from_the_annotations() {
         "zct",
     );
     assert!(k_ab(&sct) > k_ab(&zct) && k_ab(&zct) > k_ab(&plain));
+    // The parabolic barrier with the wavenumber from the frequencies (u > 2 pi: truncated): the
+    // higher barrier of this step is that from its second state.
+    let modes = "{\"edges\": {\"TS0\": {\"frequencies_cm1\": [900, 2800, -1500]}}}";
+    let bell = |name: &str, side: &[&str]| -> f64 {
+        let list = [&["--corrections", "bell"][..], side].concat();
+        k_ab(&base(&list, modes, name)) / k_ab(&plain)
+    };
+    let higher = bell("bell", &[]);
+    let forward = bell("bell_forward", &["--bell-barrier", "forward"]);
+    let reverse = bell("bell_reverse", &["--bell-barrier", "reverse"]);
+    assert!(higher > 5.0 && higher == forward, "{higher} {forward}");
+    assert!(reverse > 1.1 * forward, "{reverse} {forward}");
+    // A correction without the data that it needs is not left out in silence.
+    let none = base(&["--corrections", "bell"], "{}", "bell_none");
+    assert_eq!(k_ab(&none), k_ab(&plain));
+    let log = std::fs::read_to_string(dir.join("bell_none/mopt.log")).unwrap();
+    assert!(
+        log.contains("the correction bell is not applied to TS0"),
+        "{log}"
+    );
+    let log = std::fs::read_to_string(dir.join("bell/mopt.log")).unwrap();
+    assert!(!log.contains("is not applied to"), "{log}");
     // The refused names say why.
     let mut a = vec![
         net.display().to_string(),
@@ -400,6 +422,20 @@ fn semi_markov_with_kmc_and_from_a_trajectory() {
     assert_eq!(cells[1], "2", "{msm}");
     let mean: f64 = cells[2].parse().unwrap();
     assert!((mean - 7e-15).abs() < 1e-24, "{mean}");
+    // The lag of the Markov state model.
+    assert!(msm.contains("# lag 1.000000e-15 s"), "{msm}");
+    let mut b2 = b.clone();
+    b2.extend(args(&["--md-lag", "2"]));
+    assert_eq!(run(&b2), 0);
+    let msm = std::fs::read_to_string(out2.join("msm.csv")).unwrap();
+    assert!(msm.contains("# lag 2.000000e-15 s"), "{msm}");
+    b2.pop();
+    b2.push("0".into());
+    assert_ne!(run(&b2), 0);
+    // More events than allowed.
+    let mut few = a.clone();
+    few.extend(args(&["--kmc-max-events", "5"]));
+    assert_ne!(run(&few), 0);
 }
 
 #[test]
@@ -408,8 +444,8 @@ fn mass_action_by_contraction_from_the_command_line() {
     // slow: the contraction of mass action against the stiff integration.
     let dir = scratch("contract");
     let net = network(&dir, &[0.0, -0.005, -0.01], &[(0, 1, 0.002), (1, 2, 0.015)]);
-    let run_with = |solver: &str| -> (Vec<f64>, String) {
-        let out = dir.join(solver);
+    let run_with = |solver: &str, name: &str, extra: &[&str]| -> (Vec<f64>, String) {
+        let out = dir.join(name);
         let mut a = vec![net.display().to_string()];
         a.extend(args(&[
             "--model",
@@ -430,8 +466,9 @@ fn mass_action_by_contraction_from_the_command_line() {
             "--ode-tolerance",
             "1e-9",
         ]));
+        a.extend(args(extra));
         a.extend(["--output-dir".into(), out.display().to_string()]);
-        assert_eq!(run(&a), 0, "{solver}");
+        assert_eq!(run(&a), 0, "{name}");
         let text = std::fs::read_to_string(out.join("concentrations.csv")).unwrap();
         let last = text.lines().rfind(|l| !l.trim().is_empty()).unwrap();
         let values = last
@@ -444,8 +481,14 @@ fn mass_action_by_contraction_from_the_command_line() {
             std::fs::read_to_string(out.join("diagnostics.json")).unwrap(),
         )
     };
-    let (contracted, diag) = run_with("contract");
-    let (integrated, _) = run_with("rosenbrock");
+    let (contracted, diag) = run_with("contract", "contract", &[]);
+    let (integrated, _) = run_with("rosenbrock", "rosenbrock", &[]);
+    // A threshold that nothing reaches: the whole equation, with the same result.
+    let (whole, nothing) = run_with("contract", "whole", &["--contract-theta", "1e30"]);
+    assert!(nothing.contains("\"eliminated\": 0"), "{nothing}");
+    for (x, y) in whole.iter().zip(&integrated) {
+        assert!((x - y).abs() < 1e-5 * 1e-3, "{whole:?} {integrated:?}");
+    }
     for (x, y) in contracted.iter().zip(&integrated) {
         assert!((x - y).abs() < 1e-5 * 1e-3, "{contracted:?} {integrated:?}");
     }
@@ -461,8 +504,13 @@ fn the_orders_of_the_steps_are_judged_automatically() {
     // canonical model, pseudo-first order), B at 1 mM is not (mass action).
     let dir = scratch("auto");
     let net = network(&dir, &[0.0, -0.005, -0.01], &[(0, 1, 0.002), (1, 2, 0.015)]);
-    for (b, model) in [("B:1.0", "canonical"), ("B:1e-3", "mass_action")] {
-        let out = dir.join(model);
+    // The last: the reservoir too changes by more than a tolerance of 1e-9.
+    for (b, tolerance, model) in [
+        ("B:1.0", "0.01", "canonical"),
+        ("B:1e-3", "0.01", "mass_action"),
+        ("B:1.0", "1e-9", "mass_action"),
+    ] {
+        let out = dir.join(format!("{model}_{tolerance}"));
         let mut a = vec![net.display().to_string()];
         a.extend(args(&[
             "--model",
@@ -473,6 +521,8 @@ fn the_orders_of_the_steps_are_judged_automatically() {
             "TS0:B:EQ0",
             "--concentration",
             b,
+            "--order-tolerance",
+            tolerance,
             "--total-concentration",
             "1e-3",
             "--times",
@@ -521,4 +571,55 @@ fn the_orders_of_the_steps_are_judged_automatically() {
     for (x, y) in w.iter().zip(&r) {
         assert!((x - y).abs() < 1e-2 * 1e-3, "{w:?} {r:?}");
     }
+}
+
+/// A soft vibration of the first minimum (60 cm^-1): with the quasi-harmonic treatment its
+/// entropy is smaller, so that the forward step is faster, the more the higher the cutoff; the
+/// cells of the direct count are fine enough where a width of 20 gives the rates of 1 cm^-1.
+#[test]
+fn the_cutoff_of_soft_vibrations_and_the_cells_of_the_count() {
+    let dir = scratch("cutoff");
+    let net = network(&dir, &[0.0, 0.002], &[(0, 1, 0.04)]);
+    let ann = dir.join("ann.json");
+    std::fs::write(
+        &ann,
+        format!(
+            "{{\"nodes\": {{\"0\": {{\"xyz\": \"{WATER}\", \"frequencies_cm1\": [60, 3600, 3700]}}, \
+             \"1\": {{\"xyz\": \"{WATER}\", \"frequencies_cm1\": [1500, 3500, 3650]}}}}, \
+             \"edges\": {{\"TS0\": {{\"xyz\": \"{WATER}\", \"frequencies_cm1\": [1200, 2800, -1500]}}}}}}"
+        ),
+    )
+    .unwrap();
+    let ln_k = |options: &[&str]| -> Option<f64> {
+        let out = dir.join("out");
+        let _ = std::fs::remove_dir_all(&out);
+        let mut a = args(&["-T", "700"]);
+        a.insert(0, net.display().to_string());
+        a.extend(args(options));
+        a.extend([
+            "--annotations".into(),
+            ann.display().to_string(),
+            "--output-dir".into(),
+            out.display().to_string(),
+        ]);
+        (run(&a) == 0).then(|| {
+            let rates = std::fs::read_to_string(out.join("rates.csv")).unwrap();
+            let line = rates.lines().find(|l| l.starts_with("TS0,")).unwrap();
+            line.split(',').nth(8).unwrap().parse().unwrap()
+        })
+    };
+    let tst = |cutoff: &str| ln_k(&["--rate-theory", "tst", "--qrrho-cutoff", cutoff]);
+    let (none, half, whole) = (tst("0").unwrap(), tst("50").unwrap(), tst("100").unwrap());
+    assert!(
+        none + 0.1 < half && half + 0.1 < whole,
+        "{none} {half} {whole}"
+    );
+    assert_eq!(ln_k(&["--rate-theory", "tst"]), Some(whole));
+    assert!(tst("-5").is_none() && tst("nan").is_none());
+    let rrkm = |cell: &str| ln_k(&["--rate-theory", "rrkm", "--rrkm-cell", cell]);
+    let (fine, coarse) = (rrkm("1").unwrap(), rrkm("20").unwrap());
+    // The count of the harmonic states is the partition function without a cutoff.
+    assert!((fine - none).abs() < 1e-3 && fine != coarse && (coarse - fine).abs() < 1e-2);
+    assert!(rrkm("0").is_none() && rrkm("-1").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
 }

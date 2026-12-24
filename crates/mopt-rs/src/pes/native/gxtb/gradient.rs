@@ -1376,7 +1376,7 @@ mod tests {
     }
 
     /// S3: RO and G gradients against gxtb-rs (`gxtb_RO.json`, `gxtb_G.json`), [`TIGHT`]; a record
-    /// where we reach another (lower) SCF solution than gxtb-rs (Li3, WP6) is compared at our
+    /// where we reach another (lower) SCF solution than gxtb-rs (Li3) is compared at our
     /// own solution (without gxtb-rs's shift) with directional differences of the energy
     /// ([`TIGHT`]).
     #[test]
@@ -1456,7 +1456,7 @@ mod tests {
     /// Two records have more than one solution at their structure and are checked at the one
     /// we reach:
     ///
-    /// - om20_VCO6: another SCF solution, 1.45e-4 Eh below the program's (WP6): differences of
+    /// - om20_VCO6: another SCF solution, 1.45e-4 Eh below the program's: differences of
     ///   the SCF energy along random directions (step 5e-4 Bohr: the state is nearly degenerate,
     ///   the truncation error at [`STEP`] is 3e-8) and [`transported_check`], [`TIGHT`].
     /// - A023_VCl4: an exact tetrahedron with one electron in the degenerate e orbitals, a

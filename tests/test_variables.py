@@ -65,6 +65,31 @@ def test_muller_brown_minima_and_saddles() -> None:
     assert min(np.linalg.norm(r.x - np.array(s)) for s in MB_SADDLES) < 2e-2, r.x
 
 
+def test_the_dimer_method_finds_the_saddle_point_without_hessians() -> None:
+    asked: list[bool] = []
+
+    def surface(x: np.ndarray) -> tuple[float, np.ndarray]:
+        asked.append(True)
+        value = (x[0] ** 2 - 1.0) ** 2 + 2.0 * (x[1] - 0.2 * x[0]) ** 2
+        slope = -0.8 * (x[1] - 0.2 * x[0])
+        return value, np.array([4.0 * x[0] * (x[0] ** 2 - 1.0) + slope, 4.0 * (x[1] - 0.2 * x[0])])
+
+    result = optimize_variables(
+        surface, [0.35, 0.3], methods=["dimer"], saddle_order=1, max_iterations=100
+    )
+    assert result.termination == "converged"
+    assert np.allclose(result.x, 0.0, atol=1e-3)
+    # The value and the gradient are those of the point, not of the ends of the dimer.
+    value, gradient = surface(result.x)
+    assert abs(result.value - value) < 1e-12
+    assert np.allclose(result.gradient, gradient, atol=1e-12)
+    # One report for an iteration, although more gradients were taken.
+    assert len(result.reports) < len(asked)
+    assert [r["iteration"] for r in result.reports] == sorted(
+        {r["iteration"] for r in result.reports}
+    )
+
+
 def test_python_objective_with_five_variables() -> None:
     calls = 0
 

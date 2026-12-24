@@ -72,6 +72,7 @@ fn role_name(role: PointRole) -> &'static str {
         PointRole::Auxiliary => "auxiliary",
         PointRole::FirstStep => "first_step",
         PointRole::FinalHessian => "final_hessian",
+        PointRole::StartCurvature => "start_curvature",
     }
 }
 
@@ -91,6 +92,19 @@ fn event_dict<'py>(py: Python<'py>, event: &IrcEvent) -> PyResult<Bound<'py, PyD
             d.set_item("rms_gradient", r.rms_gradient)?;
             d.set_item("energy", r.energy)?;
             d.set_item("biased_energy", r.biased_energy)?;
+            let measured = match &r.measured {
+                Some(m) => {
+                    let of = PyDict::new(py);
+                    of.set_item("reason", &m.reason)?;
+                    of.set_item("gradients", m.gradients)?;
+                    of.set_item("lowest", m.lowest)?;
+                    of.set_item("residual", m.residual)?;
+                    of.set_item("converged", m.converged)?;
+                    Some(of)
+                }
+                None => None,
+            };
+            d.set_item("measured", measured)?;
         }
         IrcEvent::FirstStep(r) => {
             d.set_item("event", "first_step")?;

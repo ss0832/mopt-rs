@@ -191,7 +191,8 @@ pub fn evaluate(
                 roots: e.roots.clone(),
             };
             let jobs = workers.job(&job, None)?;
-            jobs.energy(&e.system, e.on, &e.label).context(&e.label)
+            crate::core_infra::batch::apart(|| jobs.energy(&e.system, e.on, &e.label))
+                .context(&e.label)
         };
         let results: Vec<MoptResult<Option<f64>>> = if chunk.len() == 1 {
             vec![one(0, &chunk[0])]
@@ -328,7 +329,7 @@ pub fn evaluate(
         // paths.)
         e.scan = None;
     }
-    // The path peaks are left alone (user decision, 2026-11-19): they are records of the
+    // The path peaks are left alone: they are records of the
     // first run on its surface, with no energy here, and stay in its files.
     net.path_peaks.clear();
 

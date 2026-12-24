@@ -13,6 +13,7 @@
 use super::components;
 use super::compute;
 use super::jobs::JobManager;
+use super::properties;
 use super::protocol::{object, text, RpcError};
 use super::schema::CommandTable;
 use crate::core_infra::json::JsonValue;
@@ -149,6 +150,7 @@ pub fn call(
         }),
         "job_result" => job_id(args).and_then(|id| ctx.jobs.result(id)),
         "job_list" => ctx.jobs.list(),
+        "find_property" => properties::find_property(ctx.jobs.sandbox(), ctx.commands, args),
         "list_commands" => Ok(components::list_commands(ctx.commands)),
         "command_help" => components::command_help(ctx.commands, args),
         "list_calculators" => Ok(components::list_calculators(ctx.registry)),

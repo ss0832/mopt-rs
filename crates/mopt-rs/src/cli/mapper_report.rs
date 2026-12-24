@@ -80,6 +80,8 @@ pub struct MapperReport {
     log: Option<Logger>,
     /// The objective of a network of plain variables, for the surface behind its map.
     objective: Option<Box<dyn crate::pes::objective::Objective>>,
+    /// Whether the page of the end waits for [`Self::write_end`].
+    end_later: bool,
 }
 
 impl MapperReport {
@@ -102,7 +104,47 @@ impl MapperReport {
             notes: Vec::new(),
             log: None,
             objective: None,
+            end_later: false,
         }
+    }
+
+    /// The report whose last page is written by [`Self::write_end`], when every other file of
+    /// the run is, instead of at the end of the exploration.
+    pub fn with_end_later(mut self) -> Self {
+        self.end_later = true;
+        self
+    }
+
+    /// The page of a run that ended as `end` says, or that stopped with an error: written once,
+    /// whenever the page was written last.
+    pub fn write_end(
+        &mut self,
+        network: &Network,
+        end: Result<&ExplorationEnd, &MoptError>,
+    ) -> MoptResult<()> {
+        let (state, ended) = match end {
+            Err(e) => (
+                format!(
+                    "The run stopped with an error: {e}. --restart with its run directory \
+                     continues it. This page shows what it had."
+                ),
+                false,
+            ),
+            Ok(ExplorationEnd {
+                interrupted: true, ..
+            }) => (
+                "The run was interrupted; --restart with its run directory continues it. This \
+                 page shows what it had."
+                    .to_string(),
+                false,
+            ),
+            Ok(ExplorationEnd {
+                reason: Some(reason),
+                ..
+            }) => (format!("The run ended: {reason}"), true),
+            Ok(_) => ("The run ended.".to_string(), true),
+        };
+        self.write_in_run(network, &state, ended)
     }
 
     /// The report that draws the objective `objective` of a network of two plain variables
@@ -158,6 +200,8 @@ impl MapperReport {
                 options.temperature = c.temperature;
             }
         }
+        let whole = network.with_bounds()?;
+        let network: &Network = &whole;
         let mut view = View::new(network, options);
         if let (Some(o), Some(b)) = (&self.objective, view.surface_box()) {
             view.surface = surface_grid(o.as_ref(), &view, b);
@@ -183,6 +227,11 @@ impl MapperReport {
         }
         view.analyse();
         let page = page(self, &view, state, ended, &notes, kinetics.as_ref());
+        // A page is passed on: paths from the run directory, no name of a home directory.
+        let page = match self.path.parent() {
+            Some(dir) => crate::core_infra::paths::relative_to(&page, dir),
+            None => page,
+        };
         write_whole(&self.path, page.as_bytes())?;
         // The species and the lowest transition states between them as tables.
         if let Some([species, states]) = species_tables(&view) {
@@ -592,6 +641,7 @@ fn minima_rows(view: &View<'_>) -> String {
 /// variables) the number its kind says, `order` (`None`: not known).
 fn imaginary_modes(view: &View<'_>, node: &Node, order: Option<usize>) -> String {
     match view.imaginary_wavenumbers(node) {
+        _ if node.path_peak.is_some() => "not searched (upper bound)".to_string(),
         Some(f) => {
             let imaginary: Vec<String> = f
                 .iter()
@@ -922,7 +972,15 @@ const COLOUR_BAR: &str = "<div class=\"toolrow needs-js\" data-colour-bar hidden
                           class=\"seg-label\" data-energy-choice hidden>Energies <select \
                           data-energy-axis aria-label=\"The energies of the figures and \
                           tables\"><option value=\"e\">electronic</option><option \
-                          value=\"g\">free (G)</option></select></span><span class=\"note\" \
+                          value=\"g\">free (G)</option></select> <label \
+                          data-free-temperature hidden>T (K) <input type=\"number\" min=\"1\" \
+                          step=\"10\" size=\"7\" aria-label=\"Temperature of the free energies \
+                          (K)\"></label> <button type=\"button\" class=\"dl\" \
+                          data-free-reset hidden>Temperature of the run</button> <span \
+                          class=\"note\" data-free-conditions></span></span><button \
+                          type=\"button\" class=\"dl\" data-export-zip title=\"Every minimum, \
+                          transition state and IRC path the page holds, with their energies, as \
+                          one ZIP archive\">Save all structures and paths (.zip)</button><span class=\"note\" \
                           data-colour-note></span></div>";
 
 /// The most species drawn in the graph of the species (the lowest first).
@@ -1279,9 +1337,10 @@ fn path_kinetics_section(view: &View<'_>) -> String {
         ""
     };
     format!(
-        "<section class=\"card glass\" id=\"kinetics-paths\"><h2>Kinetics of chosen paths</h2><p \
-         class=\"note\">The rate constant matrix contraction (RCMC) of a part of the network: the \
-         minima and transition states of the lowest paths (\u{201c}Paths to each end\u{201d} of \
+        "<section class=\"card glass\" id=\"kinetics-paths\"><h2>Kinetics of chosen paths \
+         and of the whole network</h2><p class=\"note\">The rate constant matrix contraction \
+         (RCMC) of the network of the starts (\u{201c}Network: whole\u{201d}: every state that a \
+         start reaches, ends optional), or of a part of it: the minima and transition states of the lowest paths (\u{201c}Paths to each end\u{201d} of \
          them) from every start to every end, with every link between two of their minima, or the \
          same of the species (each species its lowest conformer, two species joined by the \
          lowest transition state between them). Rate constants of Eyring from the energies of the \
@@ -1292,7 +1351,10 @@ fn path_kinetics_section(view: &View<'_>) -> String {
          reactions out of them. \u{201c}Into the kinetics\u{201d} of a path or a profile adds its \
          start and end here.</p><div class=\"pathbar profilebar needs-js\"><label>Level <select \
          id=\"kpaths-level\" aria-label=\"Minima or species\"><option value=\"minima\" \
-         selected>minima and transition states</option>{species}</select></label><label>Starts \
+         selected>minima and transition states</option>{species}</select></label><label>Network \
+         <select id=\"kpaths-network\" aria-label=\"Which network\"><option value=\"paths\" \
+         selected>the paths chosen</option><option value=\"whole\">whole</option></select>\
+         </label><label>Starts \
          <input type=\"text\" id=\"kpaths-start\" placeholder=\"EQ0, or EQ0=0.7, EQ3=0.3\" \
          aria-label=\"Starts\"></label><label>Ends <input type=\"text\" id=\"kpaths-end\" \
          placeholder=\"EQ12, EQ30\" aria-label=\"Ends\"></label><label>Paths to each end <select \
@@ -1965,7 +2027,7 @@ fn page(
     };
     let (first, models) = first_details(view);
     let e = network.evaluations;
-    let models = models.replace("</", "<\\/");
+    let models = models.replace('<', super::autots_report::JSON_LESS_THAN);
     let map_tab = if view.map.is_ok() {
         "<button type=\"button\" data-view-choice=\"map\">Map</button>"
     } else {
@@ -2109,12 +2171,29 @@ fn page(
         view.minima.len(),
         view.saddles.len()
     );
-    if !network.path_peaks.is_empty() {
-        // Path peaks are records beside the network: counted here, drawn nowhere.
+    let standing = network
+        .nodes
+        .iter()
+        .filter(|n| n.path_peak.is_some())
+        .count();
+    if standing > 0 {
+        shown_counts.push_str(&format!(
+            "; {standing} of the latter are path peaks PP: the highest energy on a path between \
+             two minima whose transition state was not searched (ts_searches), an upper bound of \
+             its energy, so that the rate constants through it are lower bounds"
+        ));
+    }
+    let beside = network
+        .path_peaks
+        .iter()
+        .filter(|p| p.bound.is_none())
+        .count();
+    if beside > 0 {
+        // The other path peaks are records beside the network: counted here, drawn nowhere.
         shown_counts.push_str(&format!(
             "; {} path peak(s) (the highest points of paths that gave no verified transition \
              state) are saved in path_peaks.csv and are no part of the network",
-            network.path_peaks.len()
+            beside
         ));
     }
     format!(
@@ -2122,6 +2201,7 @@ fn page(
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reaction network {title}</title>
 <style>{style}{network_style}</style>
@@ -2334,14 +2414,10 @@ impl MapperObserver for MapperReport {
     }
 
     fn on_finish(&mut self, network: &Network, end: &ExplorationEnd) -> MoptResult<()> {
-        let state = match (&end.reason, end.interrupted) {
-            (_, true) => "The run was interrupted; --restart with its run directory continues it. \
-                          This page shows what it had."
-                .to_string(),
-            (Some(reason), false) => format!("The run ended: {reason}"),
-            (None, false) => "The run ended.".to_string(),
-        };
-        self.write_in_run(network, &state, !end.interrupted)
+        if self.end_later {
+            return Ok(());
+        }
+        self.write_end(network, Ok(end))
     }
 }
 

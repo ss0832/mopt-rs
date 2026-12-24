@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use mopt_rs::cli::optmain::{config_from_cli, run};
 use mopt_rs::cli::{main_from_argv, run_command, EXIT_ERROR, EXIT_OK, EXIT_USAGE};
 use mopt_rs::domain::Units;
+use mopt_rs::opt::state_machine::{CROSSING_START_MODEL, START_MODEL};
 
 const AR7: &str = "7
 argon cluster
@@ -348,8 +349,10 @@ orca::/opt/orca
     let cfg = config_from_cli(&[&xyz, "-os", "lj", "-ns", "3", "-osp", &conf]).unwrap();
     let res = run(&cfg, &dir, None).unwrap();
     let log = std::fs::read_to_string(res[0].directory.join("mopt.log")).unwrap();
+    // The log writes the home directory as "~".
+    let shown = mopt_rs::core_infra::paths::hide_home(&conf);
     assert!(
-        log.contains(&format!("software_path.conf: read {conf}; entries orca")),
+        log.contains(&format!("software_path.conf: read {shown}; entries orca")),
         "{log}"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -769,6 +772,67 @@ fn every_iteration_says_what_its_hessian_is() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A minimization starts from a model Hessian; `-modelhess identity` from the unit matrix, as
+/// up to 2.5.0. A saddle point search and one with exact Hessians are as they were.
+#[test]
+fn a_minimization_starts_from_a_model_hessian_or_from_the_unit_matrix() {
+    let dir = scratch("start_model");
+    let xyz = dir.join("water.xyz");
+    std::fs::write(
+        &xyz,
+        "3\nwater\nO 0.0 0.0 0.12\nH 0.0 0.80 -0.48\nH 0.0 -0.76 -0.50\n",
+    )
+    .unwrap();
+    let run_of = |arguments: &[&str]| {
+        let mut all = vec![xyz.to_str().unwrap()];
+        if !arguments.contains(&"-os") {
+            all.extend(["-os", "gfnff"]);
+        }
+        all.extend_from_slice(arguments);
+        let out = run(&config_from_cli(&all).unwrap(), &dir, None).unwrap();
+        let log = std::fs::read_to_string(out[0].directory.join("mopt.log")).unwrap();
+        let first: String = log
+            .lines()
+            .skip_while(|l| *l != "# ITR. 0")
+            .take_while(|l| *l != "# ITR. 1")
+            .filter(|l| l.starts_with("Hessian") || l.starts_with("EIGENVALUES"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let s = out[0].summary.as_ref().unwrap();
+        (s.iterations, s.energy.value(), first)
+    };
+    let default = run_of(&[]);
+    assert!(
+        default
+            .2
+            .contains(&format!("model Hessian '{START_MODEL}'")),
+        "{}",
+        default.2
+    );
+    let named = run_of(&["-modelhess", START_MODEL]);
+    assert_eq!((default.0, default.1), (named.0, named.1));
+    let unit = run_of(&["-modelhess", "identity"]);
+    assert!(!unit.2.contains("model Hessian"), "{}", unit.2);
+    assert!(unit.0 > default.0, "{} and {}", unit.0, default.0);
+    assert!((unit.1 - default.1).abs() < 1e-6);
+    for other in [
+        &["-fc", "5"][..],
+        &["-order", "1", "-ns", "2"],
+        &["-opt", "fire", "-ns", "2"],
+    ] {
+        let first = run_of(other).2;
+        assert!(!first.contains("model Hessian"), "{other:?}: {first}");
+    }
+    // A search for a crossing point has a model of its own; other functions of two states none.
+    let of_states = |name: &str| run_of(&["-os", "gfn1xtb", "-mf", name, "0", "3", "-ns", "2"]).2;
+    let crossing = of_states("opt_mesx");
+    let expected = format!("model Hessian '{CROSSING_START_MODEL}'");
+    assert!(crossing.contains(&expected), "{crossing}");
+    let seam = of_states("seam");
+    assert!(!seam.contains("model Hessian"), "{seam}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_run_starts_from_the_hessian_of_a_file() {
     use mopt_rs::domain::{EvalRequest, SpinCharge};
@@ -898,4 +962,54 @@ fn a_search_on_a_gradient_projection_has_a_smaller_largest_trust_radius() {
         Ok(true)
     );
     assert!(merit(&["a.xyz", "-projection_trust", "other"]).is_err());
+}
+
+/// `-modekill` of a search for a crossing point works within the seam: linear N2O is a saddle point
+/// of order 2 on the seam of its singlet and its triplet, which is written, and the search goes on
+/// to a bent crossing point below it.
+#[test]
+fn the_mode_kill_of_a_crossing_search_goes_down_the_seam() {
+    let dir = scratch("seam_kill");
+    let start = dir.join("n2o.xyz");
+    std::fs::write(&start, "3\n\nN 0 0 -1.7433\nN 0 0 0.2978\nO 0 0 1.4455\n").unwrap();
+    let start = start.display().to_string();
+    let base = [
+        start.as_str(),
+        "-os",
+        "gxtb",
+        "-mf",
+        "opt_mesx",
+        "0",
+        "3",
+        "-tcc",
+        "-ns",
+        "300",
+    ];
+    let refused = [&base[..], &["-modekill", "-modekill_method", "hisd"]].concat();
+    assert!(config_from_cli(&refused).is_err());
+    let mut energies = Vec::new();
+    for kill in [false, true] {
+        let mut arguments = base.to_vec();
+        if kill {
+            arguments.push("-modekill");
+        }
+        let out = dir.join(if kill { "kill" } else { "plain" });
+        std::fs::create_dir_all(&out).unwrap();
+        let runs = run(&config_from_cli(&arguments).unwrap(), &out, None).unwrap();
+        assert!(runs[0].converged, "{kill}");
+        let saddle = runs[0].directory.join("seam_saddle_1.xyz");
+        assert_eq!(saddle.is_file(), kill);
+        let summary = runs[0].summary.as_ref().unwrap();
+        energies.push(summary.energy.value());
+        let r = summary.system.coords_flat_bohr();
+        let (a, b): (Vec<f64>, Vec<f64>) = (0..3)
+            .map(|k| (r[k] - r[3 + k], r[6 + k] - r[3 + k]))
+            .unzip();
+        let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(p, q)| p * q).sum::<f64>();
+        let cosine = dot(&a, &b) / (dot(&a, &a) * dot(&b, &b)).sqrt();
+        // Linear at the saddle point, bent by more than 10 degrees below it.
+        assert_eq!(cosine > -0.985, kill, "{cosine}");
+    }
+    assert!(energies[1] < energies[0] - 1e-3, "{energies:?}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

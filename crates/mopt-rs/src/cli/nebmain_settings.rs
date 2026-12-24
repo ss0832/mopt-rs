@@ -29,6 +29,7 @@ use crate::path::band::global::GlobalRfoSettings;
 use crate::path::band::images::{AddedImages, FailedImage};
 use crate::path::band::lup::{check_locally_updated_planes, locally_updated_planes};
 use crate::path::band::machine::{ChainSettings, ChainTangent};
+use crate::path::band::quadratic::QuadraticSettings;
 use crate::path::band::redistribute::Gathering;
 use crate::path::band::rfo::ChainRfoSettings;
 use crate::path::band::springs::EnergyWeightedSprings;
@@ -224,6 +225,13 @@ impl NebmainConfig {
 
     /// The settings of `p` for the inputs `inputs`.
     fn with_inputs(p: &ParsedArgs, inputs: Vec<PathBuf>) -> MoptResult<Self> {
+        if p.get_bool("not_ts_optimization", false) {
+            crate::core_infra::log::notice(
+                crate::core_infra::log::Level::Warn,
+                "-notsopt has no effect in nebmain (it has none in MultiOptPy either); the \
+                 candidates of the chain are optimized only with -neb_opt optimize=on.",
+            );
+        }
         // Where the Hessians come from: -fc before -modelhess, as in MultiOptPy.
         let exact_every = p
             .get_opt_str("calc_exact_hess")
@@ -350,6 +358,7 @@ impl NebmainConfig {
             chain.tangent = ChainTangent::CarriedFromTop;
         }
         let mut tolerance_given = false;
+        let mut quadratic_given = false;
         let springs_given = p
             .get_list("neb_options")
             .iter()
@@ -383,6 +392,11 @@ impl NebmainConfig {
                 }
                 "gather_width" => {
                     let width = number(key, value)?;
+                    if !(width > 0.0 && width.is_finite()) {
+                        return Err(MoptError::parse(
+                            "-neb_opt gather_width: a number above zero",
+                        ));
+                    }
                     if let Some(gathering) = chain.gathering.as_mut() {
                         gathering.width = width;
                     }
@@ -429,7 +443,12 @@ impl NebmainConfig {
                 "gp_points" => model.neighbours = (number(key, value)? as usize).max(2),
                 "gp_between" => model.between = number(key, value)? as usize,
                 "gp_error" => model.error_share = number(key, value)?,
-                "gp_reach" => model.reach = number(key, value)?,
+                "gp_reach" => {
+                    model.reach = number(key, value)?;
+                    if !(model.reach > 0.0 && model.reach.is_finite()) {
+                        return Err(MoptError::parse("-neb_opt gp_reach: a number above zero"));
+                    }
+                }
                 "gp_memory" => model.memory = (number(key, value)? as usize).max(1),
                 "spring_upper" | "spring_lower" => {
                     let constant = number(key, value)?;
@@ -493,6 +512,44 @@ impl NebmainConfig {
                     };
                     if let Some(rfo) = chain.rfo.as_mut() {
                         rfo.sweep = on;
+                    }
+                }
+                "quadratic" => {
+                    let on = match value {
+                        "on" => true,
+                        "off" => false,
+                        other => {
+                            return Err(MoptError::parse(format!(
+                                "-neb_opt quadratic: on or off, not '{other}'"
+                            )))
+                        }
+                    };
+                    quadratic_given = true;
+                    match chain.rfo.as_mut() {
+                        Some(rfo) => {
+                            rfo.quadratic = on.then(|| rfo.quadratic.unwrap_or_default());
+                        }
+                        None if on => {
+                            return Err(MoptError::config(
+                                "-neb_opt quadratic=on needs Hessians of the images (-modelhess \
+                                 or -fc)",
+                            ))
+                        }
+                        None => {}
+                    }
+                }
+                "quadratic_trust" => {
+                    let trust = number(key, value)?;
+                    if trust.is_nan() || trust <= 0.0 {
+                        return Err(MoptError::parse(
+                            "-neb_opt quadratic_trust: a radius above zero (Bohr)",
+                        ));
+                    }
+                    if let Some(rfo) = chain.rfo.as_mut() {
+                        let mut q = rfo.quadratic.unwrap_or_default();
+                        q.trust = trust;
+                        q.longest = q.longest.max(trust);
+                        rfo.quadratic = Some(q);
                     }
                 }
                 "global_memory" => {
@@ -603,7 +660,8 @@ impl NebmainConfig {
                 dmf if dmf.starts_with("dmf_") => {}
                 other => {
                     return Err(MoptError::parse(format!(
-                        "-neb_opt: no setting '{other}' (tolerance, gather, gather_width, pairs, failed, sweep, global, global_memory, diis, diis_start, \
+                        "-neb_opt: no setting '{other}' (tolerance, gather, gather_width, pairs, failed, sweep, quadratic, quadratic_trust, \
+                         global, global_memory, diis, diis_start, \
                          projection, tangent, form, figures, path, optimize, optimize_hessian, \
                          optimize_settings, optimize_check, gp, gp_uncertainty, gp_length, gp_points, \
                          gp_memory, gp_between, gp_error, gp_reach, gp_features, \
@@ -626,6 +684,23 @@ impl NebmainConfig {
         if chain.compatibility == Compatibility::MultiOptPy && first_path.is_none() {
             // MultiOptPy puts the images on the straight line.
             first_path = Some(FirstPath::Linear);
+        }
+        // Exact Hessians (`-fc N`) are worth more than one short step: the chain is relaxed on
+        // them by default, where nothing was given that belongs to the other steps.
+        let by_default = !quadratic_given
+            && exact_every.is_some()
+            && !p.is_present("ratio_of_rfo_step")
+            && !p.get_bool("LUP", false)
+            && why_not_quadratic(&chain, per_atom || qsm).is_none();
+        if let (true, Some(rfo)) = (by_default, chain.rfo.as_mut()) {
+            rfo.quadratic = rfo.quadratic.or(Some(QuadraticSettings::default()));
+        }
+        if chain
+            .rfo
+            .as_ref()
+            .is_some_and(|rfo| rfo.quadratic.is_some())
+        {
+            check_quadratic(&chain)?;
         }
         if qsm {
             if projection_given && !per_atom {
@@ -729,4 +804,44 @@ impl NebmainConfig {
             variable_cell: super::variable_cell::VariableCellSettings::from_args(p)?,
         })
     }
+}
+
+/// Why a chain with exact Hessians is not relaxed on its quadratic models by default (`None`:
+/// nothing stands against it).
+pub(super) fn why_not_quadratic(chain: &ChainSettings, per_atom: bool) -> Option<&'static str> {
+    not_with_quadratic(chain).or_else(|| {
+        // Measured (HCN to HNC, g-xTB, -fc 5): at rest after 39 iterations with the usual steps,
+        // not after 40 on the models.
+        per_atom.then_some("the projection atom by atom (-qsm, projection=atom)")
+    })
+}
+
+/// What the relaxation on quadratic models (`-neb_opt quadratic=on`) does not go with.
+fn check_quadratic(chain: &ChainSettings) -> MoptResult<()> {
+    match not_with_quadratic(chain) {
+        None => Ok(()),
+        Some(with) => Err(MoptError::config(format!(
+            "-neb_opt quadratic=on relaxes the chain on the models of its images: not with {with}"
+        ))),
+    }
+}
+
+fn not_with_quadratic(chain: &ChainSettings) -> Option<&'static str> {
+    Some(if chain.compatibility == Compatibility::MultiOptPy {
+        "form=multioptpy"
+    } else if chain.springs.is_some() {
+        "springs (-ewbneb)"
+    } else if chain.diis.is_some() {
+        "diis"
+    } else if chain.tangent == ChainTangent::CarriedFromTop {
+        "tangent=top (-qsmv2)"
+    } else if chain
+        .rfo
+        .as_ref()
+        .is_some_and(|rfo| rfo.global.is_some() || rfo.sweep)
+    {
+        "global or sweep (other quasi-Newton steps of the chain)"
+    } else {
+        return None;
+    })
 }

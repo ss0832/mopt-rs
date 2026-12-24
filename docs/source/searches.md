@@ -504,7 +504,7 @@ closer than the lower end of the contact range.
 **The same minimum.** Two converged samples are the same minimum when four things hold:
 
 - Their bond graphs (1.2 times the sums of the covalent radii) agree up to a permutation that
-  keeps the elements, compared by Weisfeiler-Lehman colours.
+  keeps the elements, compared by Weisfeiler-Leman colours.
 - After matching, the RMSD is below `rmsd=0.25` Angstrom. Identical molecules are assigned to
   each other and equivalent atoms within them by the Hungarian method. The superposition is
   tried from the 24 rotations between their principal axes, with turns about an axis whose

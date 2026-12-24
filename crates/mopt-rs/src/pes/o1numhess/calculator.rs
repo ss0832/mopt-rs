@@ -64,9 +64,10 @@ pub fn hessian_from_gradients_parallel(
 ) -> MoptResult<O1Hessian> {
     use rayon::prelude::*;
     run_rounds(sys, gradient, invariance, settings, |points| {
+        let batch = crate::core_infra::batch::Batch::new();
         points
             .par_iter()
-            .map(|x| evaluate(&sys.with_flat_coords_bohr(x)?))
+            .map(|x| batch.run(|| evaluate(&sys.with_flat_coords_bohr(x)?)))
             .collect()
     })
 }
@@ -224,6 +225,21 @@ impl Calculator for O1NumHessCalculator {
 
     fn orbitals(&self, sys: &MolecularSystem) -> MoptResult<Option<Orbitals>> {
         self.inner.orbitals(sys)
+    }
+
+    fn interaction_terms(
+        &self,
+        sys: &MolecularSystem,
+        fragments: &[crate::pes::fragments::Fragment],
+    ) -> MoptResult<Option<crate::pes::fragments::InteractionTerms>> {
+        self.inner.interaction_terms(sys, fragments)
+    }
+
+    fn parameter_derivatives(
+        &self,
+        sys: &MolecularSystem,
+    ) -> MoptResult<Vec<crate::pes::calculator::ParameterDerivative>> {
+        self.inner.parameter_derivatives(sys)
     }
 
     fn orbital_basis(&self) -> bool {

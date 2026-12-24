@@ -70,7 +70,7 @@ impl PyResperMap {
             .map(AtomId::new)
             .collect();
         let map = py
-            .allow_threads(|| ResperMap::from_structures(structures, &atoms, mass_weighted))
+            .detach(|| ResperMap::from_structures(structures, &atoms, mass_weighted))
             .map_err(err)?;
         let aligned = aligned_references(&map).map_err(err)?;
         Ok(Self {
@@ -136,9 +136,7 @@ impl PyResperMap {
     /// point of plain variables) and their gradients (one list per coordinate).
     fn project(&self, py: Python<'_>, x: Vec<f64>) -> PyResult<(Vec<f64>, Vec<Vec<f64>>)> {
         let xc = Col::from_fn(x.len(), |i| x[i]);
-        let (values, gradients) = py
-            .allow_threads(|| self.map.project_flat(&xc))
-            .map_err(err)?;
+        let (values, gradients) = py.detach(|| self.map.project_flat(&xc)).map_err(err)?;
         Ok((
             values,
             gradients
@@ -301,9 +299,7 @@ fn run_relaxedscan<'py>(
     let config = relaxedscan::config_from_cli(&refs).map_err(err)?;
     let level = console.then_some(Level::Info);
     let run = py
-        .allow_threads(|| {
-            relaxedscan::run_with(&config, std::path::Path::new("."), level, &registry)
-        })
+        .detach(|| relaxedscan::run_with(&config, std::path::Path::new("."), level, &registry))
         .map_err(err)?;
     let d = PyDict::new(py);
     d.set_item("directory", run.directory.to_string_lossy().into_owned())?;

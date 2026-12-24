@@ -424,7 +424,9 @@ pub struct WavefunctionFile {
 /// Read a Molden or fchk file, and the spinors beside it (`spinors`, else `<stem>_spinors.json`
 /// when it exists).
 pub fn read_wavefunction(path: &Path, spinors: Option<&Path>) -> MoptResult<WavefunctionFile> {
-    let text = std::fs::read_to_string(path)?;
+    let read =
+        |p: &Path| std::fs::read_to_string(p).map_err(|e| MoptError::from(e).context(p.display()));
+    let text = read(path)?;
     let frames =
         wfn::read(&text).map_err(|e| MoptError::parse(format!("{}: {e}", path.display())))?;
     let beside = path
@@ -434,7 +436,7 @@ pub fn read_wavefunction(path: &Path, spinors: Option<&Path>) -> MoptResult<Wave
         .map(Path::to_path_buf)
         .or_else(|| beside.filter(|p| p.is_file()));
     let spinors_text = match spinors_path {
-        Some(p) => Some(std::fs::read_to_string(&p)?),
+        Some(p) => Some(read(&p)?),
         None => None,
     };
     Ok(WavefunctionFile {

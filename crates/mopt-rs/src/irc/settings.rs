@@ -197,6 +197,18 @@ pub struct IrcSettings {
     /// instead of ending the calculation with the error (the default). The jobs of
     /// `run_mapper` do, so that such a point costs a side and not the job.
     pub end_side_on_failure: bool,
+    /// Find the transition vector from gradients alone ([`super::start_curvature`]) instead of
+    /// asking for the Hessian of the start (`-irc_opt start=gradients`; the default is off: the
+    /// exact Hessian). The integrator then updates the corrected model Hessian along the path.
+    pub start_from_gradients: bool,
+    /// Why the Hessian that the surface gives at the start is not the exact one there (an
+    /// estimate, one handed in); its lowest curvature is then measured from gradients. `None`:
+    /// it is exact.
+    pub approximate_start: Option<String>,
+    /// The start is given as a transition state: where it is none (no or several imaginary
+    /// modes, or a gradient above the thresholds), end with an error that says so instead of
+    /// running a meta-IRC (the default is off). Step 4 of `run_autots` sets it.
+    pub transition_state_only: bool,
     /// Mass-weighted length of the displacement from the transition state to the first
     /// point; `None`: [`DEFAULT_INITIAL_SHARE`] of the step size.
     pub initial_displacement: Option<f64>,
@@ -244,6 +256,9 @@ impl Default for IrcSettings {
             retry_on_overshoot: true,
             bend_share: None,
             end_side_on_failure: false,
+            start_from_gradients: false,
+            approximate_start: None,
+            transition_state_only: false,
             initial_displacement: None,
             imaginary_threshold: DEFAULT_IMAGINARY_THRESHOLD,
             sides: Sides::Both,
@@ -364,6 +379,7 @@ impl IrcSettings {
 
     /// Apply `KEY=VALUE` options (`-irc_opt`). Keys: `first_step` (`check` / `off`), `angle`
     /// (degrees), `rho_min`, `rho_max`, `initial` (length of the first displacement),
+    /// `start` (`hessian`, or `gradients`: the transition vector without a Hessian),
     /// `sides` (`both`, `forward`, `backward`), `masses` (`standard`, `isotope`), `max_force`, `rms_force`, `min_points`,
     /// `oscillations`, `energy_rise` (`retry` / `stop` / `off`), `overshoot` (`retry` /
     /// `keep`), `bend` (a share or `off`), `approach` and its thresholds, `sphere_iterations`, `sphere_gradient`, `sphere_step` (the last three
@@ -379,6 +395,17 @@ impl IrcSettings {
                 "rho_min" => self.first_step.rho_min = number(key, value)?,
                 "rho_max" => self.first_step.rho_max = number(key, value)?,
                 "initial" => self.initial_displacement = Some(number(key, value)?),
+                "start" => {
+                    self.start_from_gradients = match value.to_ascii_lowercase().as_str() {
+                        "hessian" => false,
+                        "gradients" => true,
+                        other => {
+                            return Err(MoptError::parse(format!(
+                                "IRC option start is hessian or gradients, got '{other}'"
+                            )))
+                        }
+                    }
+                }
                 "sides" => self.sides = Sides::parse(value)?,
                 "masses" => {
                     self.masses = match value.to_ascii_lowercase().as_str() {
@@ -447,7 +474,7 @@ impl IrcSettings {
                 _ => {
                     return Err(MoptError::parse(format!(
                         "-irc_opt: unknown key '{key}' (first_step, angle, rho_min, rho_max, \
-                         initial, sides, masses, max_force, rms_force, min_points, oscillations, \
+                         initial, start, sides, masses, max_force, rms_force, min_points, oscillations, \
                          energy_rise, overshoot, bend, approach, approach_max_force, \
                          approach_rms_force, \
                          approach_steps, sphere_iterations, \

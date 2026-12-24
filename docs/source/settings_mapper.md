@@ -253,7 +253,8 @@ Every key of mopt-rs (those not marked MultiOptPy) may also be given with `-map_
 |---|---|---|---|---|---|---|---|
 | `mapper_settings` | `method` | text | none | the way a job explores a minimum ([mapper.md](mapper.md#what-a-job-does)) | from one minimum: `afir_ts`, `se_gsm`, `gnt`, `addf`, `nanoreactor`, `upward`; between minima (two or more inputs): `ds_afir`, `gsm`, `fsm`, `ieip`, `idpp`, `geodesic`; towards a goal: `connect`; `python:MODULE:CLASS`; a registered name | every job | yes, for a run that explores |
 | `mapper_settings` | `method_KEY` | text or number | the method's | a setting of the method, `method_` and its key ([the table of the methods](#method_key-the-settings-of-the-methods)); a key the method does not have is refused before the run starts | the keys of the method | the method | no |
-| `mapper_settings` | `priority` | text | `boltzmann`; `rrt` with `goal` (but with `method=connect`); `kinetics` with `use_rcmc` | the choice of the next minimum | `boltzmann`, `tabu`, `water_filling`, `water_filling_adaptive`, `boltzmann_heated`, `tabu_heated`, `kinetics`, `rrt`, a registered name | the queue | no |
+| `mapper_settings` | `priority` | text | `boltzmann`; `rrt` with `goal` (but with `method=connect`); `kinetics` with `use_rcmc` | the choice of the next minimum | `boltzmann`, `tabu`, `water_filling`, `water_filling_adaptive`, `boltzmann_heated`, `tabu_heated`, `kinetics`, `rrt`, `pareto`, `python:MODULE:CLASS`, a registered name | the queue | no |
+| `mapper_settings` | `priority_KEY` | text or number | the rule's | a setting of `priority=pareto` (`priority_objectives`: `energy`, `visits`, `untried`, `links`, `,` between them; the first three by default) or of a rule of one's own ([mapper.md](mapper.md#a-rule-of-ones-own-for-the-next-minimum-prioritypythonmoduleclass)) | the keys of the rule | the queue; refused with another priority | no |
 | `mapper_settings` | `queue_energy` | text | `electronic` | the energies of the search: `electronic`, the queue (`boltzmann`, `tabu`, ...) ranks the minima by their electronic energies and `priority=kinetics` takes Eyring's rates of them unless `kinetics_rate_theory` names a theory (as up to 2.3.0); `free`, their free energies where their vibrations are known and the electronic energies of the others, and `priority=kinetics` with the rate theory `auto`. The kinetics at the end and the report take the free energies either way | `electronic`, `free` | the queue, `priority=kinetics` | no |
 | `mapper_settings` | `max_iterations` | whole number | 50 | (MultiOptPy) the jobs of the run; 0: no limit; with `-remap` and no limit given, every item of the first network (`--max_iter` goes over it) | 0 or more | the run | no |
 | `mapper_settings` | `stop` | text | none | further stop rules, `;` between them | `nothing_new:N` (no new minimum in N jobs in a row), `rank_unchanged:R,N`, `max_jobs:N`, a registered rule | the run | no |
@@ -317,6 +318,7 @@ Every key of mopt-rs (those not marked MultiOptPy) may also be given with `-map_
 | `mapper_settings` | `schedule` | text | `batch` | `batch`: the jobs of a batch are kept in the order of their numbers when all have ended; `rolling`: a job starts when a worker is free and is kept when it ends ([mapper.md](mapper.md#several-jobs-at-the-same-time)) | `batch`, `rolling` | the jobs | no |
 | `mapper_settings` | `worker_timeout_s` | number | no limit | (MultiOptPy) a job that runs longer (seconds) is stopped and recorded as failed | above 0 | the jobs | no |
 | `mapper_settings` | `save_job_steps` | true or false | true | the trajectories of the stages, the logs and live pages of the jobs, and the bands of every NEB iteration are saved; false: the network, the decisions, the checkpoint and the paths without them | | the files | no |
+| `mapper_settings` | `job_files` | text | `remove` | the directory of a job (`jobs/job_NNNNNN/`: trajectories, bands, files of the searches) when its results are in the network. `remove`: it goes; its page (`jobs/job_NNNNNN.html`), its log and the imaginary modes (`structures/TS*_mode.molden`) stay; `keep_failed`: only the directories of failed jobs stay; `keep`: every one | `remove`, `keep_failed`, `keep` | the files | no |
 | `mapper_settings` | `journal` | text | `remove` | the journal of the evaluations of a job (`jobs/job_NNNNNN/evaluations.journal`) is removed when the job is kept in the network file, or stays | `remove`, `keep` | the files | no |
 
 #### Minima, IRC, and saddle points of higher order
@@ -335,6 +337,9 @@ Every key of mopt-rs (those not marked MultiOptPy) may also be given with `-map_
 | `mapper_settings` | `upward_modes` | whole number | 2 | the softest stable modes of a transition state pushed along | 1 or more (0: the default) | `upward` | no |
 | `mapper_settings` | `ts_conformers` | true or false | false | the conformers of every transition state are searched with its saddle direction held (`confsearch -tsconf` with `ts_conformer_settings`) | refused with several states, plain variables, `-remap`, `-single_points` | step 3 | no |
 | `mapper_settings` | `path_peaks` | text or true or false | `failed` | which highest points of the paths are saved beside the network | `failed` (also `on`, `true`): of a path that gave no transition state; `all`; `off` (also `false`) | the files | no |
+| `mapper_settings` | `ts_searches` | text | `all` | for which paths transition states are searched ([mapper.md](mapper.md#fewer-searches-of-transition-states-ts_searches)); the maxima that are left out stand for them as path peaks | `all`; `none`: the run explores by its paths alone; `unless_fast`: not for steps shown to be fast | steps 3 and 4 | no |
+| `mapper_settings` | `fast_rate` | number | 1e6 | the rate constant (1/s, at `temperature_K`) from which a step is fast enough in both directions | above 0; only with `ts_searches=unless_fast` | `ts_searches` | no |
+| `mapper_settings` | `fast_margin_kJmol` | number | 10 | how far (kJ/mol) the barriers of the path must lie below the barrier of `fast_rate` | 0 or more; only with `ts_searches=unless_fast` | `ts_searches` | no |
 | `mapper_settings` | `channels` | true or false | true | dissociation channels: an end of an IRC whose molecules are apart is a channel, its fragments optimized on their own once; false: every end is minimized | off, with a note, when the run has constraints or bias potentials (refused when given on) | step 4 | no |
 | `mapper_settings` | `channel_margin` | number | 1.0 | Angstrom over the sums of the van der Waals radii within which two molecules are in contact | 0 or more | `channels` | no |
 | `mapper_settings` | `confirm_dissociations` | true or false | false | a relaxed scan from every complex of two molecules towards its dissociation channel | | the jobs | no |
@@ -410,7 +415,9 @@ Every key of this table but `states` and `crossings` needs `states`; `crossing_p
 | `mapper_settings` | `crossing_parallel_stop` | true or false | false | a crossing search is ended where its two states run parallel | | crossing searches | no |
 | `mapper_settings` | `crossing_parallel_gradient` | number | 0.01 | the difference of the two gradients below which the states count as parallel (Hartree/Bohr) | above 0 | `crossing_parallel_stop` | no |
 | `mapper_settings` | `crossing_parallel_steps` | whole number | 10 | the iterations in a row that end such a search | 1 or more | `crossing_parallel_stop` | no |
+| `mapper_settings` | `crossing_null_space` | true or false | true | a crossing search steps within the seam, in the null space of the branching plane, and closes the gap by a Newton step; false: down the projected gradient in all coordinates | | crossing searches | no |
 | `mapper_settings` | `crossing_seam_check` | true or false | true | every accepted crossing point is analysed within the seam with the Hessians of both states | | crossing searches | no |
+| `mapper_settings` | `crossing_mode_kill` | true or false | as `mode_kill` of `step3_settings` (false) | from a crossing point that is a saddle point on the seam (`SSP`, `2SSP`, ...) the search goes on, displaced along its imaginary modes within the seam; the saddle point is kept | needs `crossing_seam_check` | crossing searches | no |
 | `mapper_settings` | `crossing_free_energy` | true or false | true | every crossing point the check analysed keeps its vibrations within the seam and gets the free energy of them (2.4.1; that of a conical intersection is an estimate) | | the free energies, the kinetics, the report | no |
 | `mapper_settings` | `crossing_descend` | true or false | true | the meta-IRC on each of the two states from every crossing point and the minimization of its end | | step 4 | no |
 
@@ -482,6 +489,7 @@ any key of the named two-point method ([reaction_paths.md](reaction_paths.md#the
 | `connect` | `attempts` | whole number | 2 | attempts of one pair before its weight is infinite | 1 or more |
 | `remap` | `path` | text | `neb` | the two-point method that relaxes the first chain of a transition state | a two-point method, `none` (no chain) |
 | `remap` | `path_KEY` | text or number | that method's | a setting of that method | its keys |
+| `remap` | `peaks` | text | `standing` | the path peaks that become items: those that stand for a transition state, or every one | `standing`, `all` |
 
 ### `shared_settings`
 
@@ -529,6 +537,8 @@ block that sets a key itself wins over it ([above](#the-command-line-and-the-fil
 | `shared_settings` | `linear_mechano_force_pot_v2` | list | none | `-lmefpv2` | as `optmain` | every step | no |
 | `shared_settings` | `asymmetric_ellipsoidal_repulsive_potential` | list | none | `-aerp` | as `optmain` | every step | no |
 | `shared_settings` | `asymmetric_ellipsoidal_repulsive_potential_v2` | list | none | `-aerpv2` | as `optmain` | every step | no |
+| `shared_settings` | `soft_body` | list | none | `-softbody` | as `optmain` | every step | no |
+| `shared_settings` | `model_ligand` | list | none | `-mlig` | as `optmain` | every step | no |
 | `shared_settings` | `nano_reactor_potential` | list | none | `-nrp` | as `optmain` | every step | no |
 | `shared_settings` | `update_projection` | text | `on` | `-update_proj`: the projection of the constraints out of the Hessian updates | as `optmain` | every step | no |
 | `shared_settings` | `constraint_method` | text | `nullspace` | `-constraint_method`: how the optimizations, IRCs and vibrational analyses keep the constraints: `projection` (a stiff curvature across them) or `nullspace` (the steps and modes within their null space; 2.5.0) | `projection`, `nullspace` | every step | no |

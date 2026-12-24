@@ -19,10 +19,10 @@ use faer::Col;
 use super::entrance::Entrance;
 use super::network::{Level, Network};
 use super::network_json::{
-    as_map, count, f64_of, f64s, field, ids, num, numbers, object, opt, opt_f64, opt_usize, str_of,
-    text, usize_of, usizes,
+    as_map, count, f64_of, f64s, field, ids, num, numbers, object, opt, opt_f64, opt_usize,
+    side_json, side_of, str_of, text, usize_of, usizes,
 };
-use super::peak::{PathPeak, PeakBasis};
+use super::peak::{Bound, PathPeak, PeakBasis, StandsFor};
 use super::scan::DissociationScan;
 use super::steer::{AppliedLine, Steering};
 use super::Configuration;
@@ -33,7 +33,7 @@ use crate::error::{MoptError, MoptResult};
 type Map = BTreeMap<String, JsonValue>;
 
 fn peak_json(p: &PathPeak) -> JsonValue {
-    object(vec![
+    let mut entries = vec![
         ("id", count(p.id)),
         ("label", text(&p.label())),
         ("level", count(p.level.number() as usize)),
@@ -71,7 +71,40 @@ fn peak_json(p: &PathPeak) -> JsonValue {
             ),
             Configuration::Variables(_) => ("state", JsonValue::Null),
         },
-    ])
+    ];
+    if let Some(b) = &p.bound {
+        entries.push((
+            "stands_for_ts",
+            object(vec![
+                ("reason", text(b.reason.name())),
+                ("upper_energy_hartree", num(b.energy)),
+                (
+                    "sides",
+                    JsonValue::Array(b.sides.iter().map(side_json).collect()),
+                ),
+            ]),
+        ));
+    }
+    object(entries)
+}
+
+/// The bound of the path peak `m`, where it stands for a transition state.
+fn bound_of(m: &Map, what: &str) -> MoptResult<Option<Bound>> {
+    let Some(b) = m.get("stands_for_ts").filter(|b| **b != JsonValue::Null) else {
+        return Ok(None);
+    };
+    let b = as_map(b, what)?;
+    let reason = str_of(b, "reason", what)?;
+    let sides = field(b, "sides", what)?.as_array().unwrap_or_default();
+    let [back, forth] = sides else {
+        return Err(MoptError::parse(format!("{what}: two sides are expected")));
+    };
+    Ok(Some(Bound {
+        reason: StandsFor::of(&reason)
+            .ok_or_else(|| MoptError::parse(format!("{what}: the reason '{reason}'")))?,
+        energy: f64_of(b, "upper_energy_hartree", what)?,
+        sides: [side_of(back, what)?, side_of(forth, what)?],
+    }))
 }
 
 fn peak_of(
@@ -126,6 +159,7 @@ fn peak_of(
             searches: opt_usize(m, "searches").unwrap_or(0),
         },
         job: opt_usize(m, "job"),
+        bound: bound_of(m, &what)?,
     })
 }
 

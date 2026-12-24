@@ -194,6 +194,29 @@ fn rust_paths_of_the_table_exist() {
     }
 }
 
+/// Every command that the Python package installs is one of `mopt`, and the other way round:
+/// both start the same code with the same options (`python/mopt_rs/cli.py`).
+#[test]
+fn the_commands_of_the_package_are_those_of_the_program() {
+    let text = std::fs::read_to_string(root().join("pyproject.toml")).unwrap();
+    let scripts = text.split("[project.scripts]").nth(1).unwrap();
+    let mut installed: Vec<String> = scripts
+        .lines()
+        .take_while(|l| !l.starts_with('['))
+        .filter_map(|l| l.split_once("mopt_rs.cli:"))
+        .map(|(_, f)| f.trim().trim_matches('"').to_string())
+        .filter(|f| f != "main")
+        .collect();
+    installed.sort();
+    installed.dedup();
+    let mut commands: Vec<String> = mopt_rs::cli::command_names()
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    commands.sort();
+    assert_eq!(installed, commands);
+}
+
 #[test]
 fn the_check_itself_notices_missing_items() {
     assert!(exists("opt::vector::VectorOptimizer"));

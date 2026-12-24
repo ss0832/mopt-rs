@@ -9,6 +9,9 @@
 //!   (Nocedal and Wright, eq. 7.20) instead of the constant `1 / alpha`, which is used only until
 //!   the first pair is accepted.
 //!
+//! References: J. Nocedal, Math. Comput. 1980, 35, 773; D. C. Liu, J. Nocedal, Math. Program.
+//! 1989, 45, 503.
+//!
 //! MultiOptPy: `Optimizer/lbfgs.py:LBFGS`.
 //!
 //! This file is part of mopt-rs.

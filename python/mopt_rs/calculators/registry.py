@@ -74,7 +74,8 @@ class CalculatorOptions:
     memory: str | None = None
     """``2GB``, ``500MB``."""
     solvation: tuple[str, Any] | None = None
-    """``("alpb", "water")`` or ``("cpcm", "water")`` for xTB."""
+    """``("alpb", "water")`` or ``("cpcm", "water")`` for tblite and gxtb_rs, ``("cpcm", ...)`` for
+    PySCF too; others refuse it."""
     software_paths: Mapping[str, str] = field(default_factory=dict)
     hessian_step_bohr: float = 1e-3
     """Step of the differences that make Hessians where the engine has none
@@ -168,7 +169,44 @@ def _pyscf(_arg: str, o: CalculatorOptions) -> Engine:
     kw["scf_options"] = {**plain.pop("scf_options", {}), **prefixed["scf"]}
     kw["mol_options"] = {**plain.pop("mol_options", {}), **prefixed["mol"]}
     kw.update(plain)
+    if o.solvation is not None:
+        kw["dielectric"] = _pyscf_dielectric(o, kw["apply"])
     return PySCFEngine(**kw, setup=setup)
+
+
+def _pyscf_dielectric(o: CalculatorOptions, apply: tuple[str, ...]) -> float:
+    """The dielectric constant of ``-cpcm`` for the C-PCM of PySCF: a number, or a name of the table
+    of solvents that PySCF has for its SMD."""
+    assert o.solvation is not None
+    kind, solvent = o.solvation
+    if kind != "cpcm":
+        raise ValueError(
+            f"pyscf: -{kind} {solvent}: PySCF has no such model; -cpcm {solvent} is its C-PCM"
+        )
+    if any(name.lower() in ("pcm", "smd", "ddcosmo", "ddpcm") for name in apply):
+        raise ValueError(
+            f"pyscf: -cpcm {solvent} and a solvent of -calc_opt apply=: give one of them"
+        )
+    try:
+        value = float(solvent)
+    except ValueError:
+        from difflib import get_close_matches
+
+        from pyscf.solvent.smd import solvent_db
+
+        known = {name.lower(): row[5] for name, row in solvent_db.items()}
+        name = str(solvent).strip().lower()
+        if name not in known:
+            near = get_close_matches(name, known, 4)
+            raise ValueError(
+                f"pyscf: -cpcm {solvent}: no solvent of this name in the table of PySCF"
+                + (f" (near it: {', '.join(near)})" if near else "")
+                + "; a dielectric constant can be given instead"
+            ) from None
+        value = float(known[name])
+    if not 1.0 <= value < float("inf"):
+        raise ValueError(f"pyscf: -cpcm {solvent}: a dielectric constant is at least 1")
+    return value
 
 
 def _psi4(_arg: str, o: CalculatorOptions) -> Engine:
@@ -444,8 +482,10 @@ def create_engine(spec: Any = "pyscf", options: CalculatorOptions | None = None)
     o = replace(o, extra=extra)
     if isinstance(spec, str):
         head, _, arg = spec.partition(":")
+        _refuse_solvent(spec, head.lower(), o)
         engine = _named_engine(spec, head.lower(), arg, o)
     else:
+        _refuse_solvent(spec, "", o)
         plain, _, setup = split_program_options(o.extra)
         engine = AseEngine(spec, kwargs=plain, setup=setup)
     if notes:
@@ -453,6 +493,34 @@ def create_engine(spec: Any = "pyscf", options: CalculatorOptions | None = None)
     if choice is not None:
         engine.use_hessian(**choice)
     return engine
+
+
+def _gxtb_rs_solvent(o: CalculatorOptions) -> dict[str, Any]:
+    """The keywords of ``gxtb_rs`` with the solvent of ``-cpcm`` (the electrostatics of its CPCM, in
+    the self-consistent field: a name it knows or a dielectric constant) or ``-alpb`` (a name)."""
+    extra = dict(o.extra)
+    if o.solvation is None:
+        return extra
+    kind, solvent = o.solvation
+    if "solvent" in extra or "cpcmx" in extra:
+        raise ValueError(f"gxtb_rs: -{kind} {solvent} and a solvent of -calc_opt: give one of them")
+    if kind == "alpb":
+        return {**extra, "solvent": str(solvent)}
+    try:
+        return {**extra, "cpcmx": f"eps:{float(solvent)}"}
+    except ValueError:
+        return {"cpcmx_mode": "electrostatic", **extra, "cpcmx": str(solvent)}
+
+
+def _refuse_solvent(spec: Any, key: str, o: CalculatorOptions) -> None:
+    """An engine that does not take ``-cpcm`` or ``-alpb`` would run in the gas phase in silence."""
+    if o.solvation is None or key in ("tblite", "gxtb_rs", "pyscf"):
+        return
+    kind, solvent = o.solvation
+    raise ValueError(
+        f"{spec}: -{kind} {solvent} is for tblite (-xtb GFN2-xTB), gxtb_rs and, with -cpcm, "
+        "pyscf; a program with solvent models of its own takes them with -calc_opt (calculators.md)"
+    )
 
 
 def _named_engine(spec: str, key: str, arg: str, o: CalculatorOptions) -> Engine:
@@ -466,7 +534,17 @@ def _named_engine(spec: str, key: str, arg: str, o: CalculatorOptions) -> Engine
     if key in _core.native_calculators() or key == "mb":
         return NativeEngine("muller_brown" if key == "mb" else key)
     if key in PROFILES:
-        return profile_engine(key, options=o.extra, software_paths=o.software_paths)
+        extra = _gxtb_rs_solvent(o) if key == "gxtb_rs" else o.extra
+        engine = profile_engine(key, options=extra, software_paths=o.software_paths)
+        solvent = extra.get("cpcmx") or extra.get("solvent")
+        if key == "gxtb_rs" and solvent:
+            model = "CPCM-X" if extra.get("cpcmx") else "ALPB"
+            if model == "CPCM-X" and (
+                extra.get("cpcmx_mode") == "electrostatic" or str(solvent).startswith("eps:")
+            ):
+                model = "electrostatics of CPCM-X"
+            engine.notes = (*engine.notes, f"solvent: {solvent} ({model})")
+        return engine
     if key in PROGRAMS or key in ALIASES:
         return program_engine(key, o)
     plugins = _plugins()

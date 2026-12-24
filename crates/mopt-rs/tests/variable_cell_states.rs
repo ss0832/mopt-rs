@@ -442,6 +442,7 @@ fn the_mapper_finds_the_crossing_of_two_spin_states_with_the_cell() {
     let kind = NodeKind::Crossing {
         kind: CrossingKind::Mecp,
         states: [pes1, pes2],
+        order: 0,
     };
     let crossings: Vec<_> = net.of_kind(&kind).collect();
     assert!(!crossings.is_empty(), "no crossing point\n{summary}");
@@ -586,6 +587,7 @@ fn the_mapper_finds_conical_intersections_of_two_roots_with_the_cell() {
     let kind = NodeKind::Crossing {
         kind: CrossingKind::Meci,
         states: [s0, s1],
+        order: 0,
     };
     let crossings: Vec<_> = net.of_kind(&kind).collect();
     assert!(!crossings.is_empty(), "no conical intersection\n{summary}");
@@ -696,6 +698,7 @@ fn the_mapper_finds_the_conical_intersection_of_two_roots_in_a_fixed_cell() {
     let kind = NodeKind::Crossing {
         kind: CrossingKind::Meci,
         states: [s0, s1],
+        order: 0,
     };
     let crossings: Vec<_> = net.of_kind(&kind).collect();
     assert_eq!(crossings.len(), 1, "{summary}");

@@ -42,7 +42,7 @@ decides whether a surface may have its rigid-body motions removed; terms that do
 |---|---|---|
 | `-ma`, `-rp`, `-rpv2`, `-rpg`, `-cp`, `-kp`, `-kpv2`, `-akp`, `-ka`, `-kav2`, `-up`, `-kda`, `-kdav2`, `-kdac`, `-kopa`, `-kopav2`, `-brp`, `-wp`, `-awp`, `-lmefp`, `-lmefpv2` | invariant | static; iteration ramp where a constant is given as `start,end` |
 | `-af`, `-pull` | invariant | static; iteration ramp with `sched=` over the iterations or a `target=` that moves |
-| `-orient` | invariant | static |
+| `-orient`, `-softbody` | invariant | static |
 | `-vpp`, `-fp`, `-wwp`, `-vpwp` | absolute (a fixed point or a Cartesian axis) | static |
 | `-nrp` | absolute (the origin, see below) | time-dependent |
 | `-metad` | invariant | stateful (deposited Gaussians) |
@@ -96,8 +96,9 @@ iterations as in MultiOptPy.
 | `-cp` | well (kJ/mol), distance (A), cone angle (deg), center, 3 atoms, targets | cone repulsion |
 | `-wp` / `-wwp` / `-vpwp` / `-awp` | wall (kJ/mol), geometry, a,b,c,d (A), targets | flat-bottomed wells |
 | `-smp` | well (kJ/mol), distance (A), cavity scale, particles, targets | spacer-model solvent (microiterations) |
-| `-metad` | `bond`/`angle`/`dihedral`/`outofplain`, height (kJ/mol), width (A or deg), atoms | metadynamics |
+| `-metad` | `bond`/`angle`/`dihedral`/`outofplain`, height (kJ/mol), width (A or deg), atoms | metadynamics (Laio, Parrinello, Proc. Natl. Acad. Sci. U.S.A. 2002, 99, 12562) |
 | `-aerp` / `-aerpv2` | eps (kJ/mol), six semi-axes (A), distance (A), root,axis atoms, off-targets | asymmetric ellipsoids (microiterations) |
+| `-softbody` | attraction (carbon atoms), repulsion, attraction to a vacant site (kJ/mol), crowding ((kJ/mol)^(1/2)), distance (A), ratio of the axes, flatness (1 and 1: a sphere), root,axis atoms, atoms left out, metals | the bulk of a substituent of a model ligand (experimental, see [model_ligands](model_ligands.md)) |
 | `-nrp` | inner, outer wall (A), two times (ps), two force constants (kcal/mol/A^2) | nanoreactor (Wang et al. 2014) |
 | `-ubias` | expression | user-defined, see below |
 | `-af` | kind, groups, `key=value` | artificial forces and walls on coordinates (experimental), see below |
@@ -700,12 +701,13 @@ and left out of the tables; it is never replaced by a difference:
 | Constant | Why |
 |---|---|
 | the two exponents of `-rpv2`, the multiplicity of `-kdac` | exponents and multiplicities are not differentiated |
-| the constants of `-smp`, `-aerp`, `-aerpv2` | the bias is relaxed inside (auxiliary variables) |
+| the constants of `-smp` | the bias is relaxed inside, and the constants are not taken through it |
 | the constants of `-metad`, `-nrp` | the bias keeps a history or follows the time |
 
 The well depth, the distance, and the cone angle of `-cp`, the well depths and distances of
 the Lennard-Jones potentials (`-rp`, `-rpv2`, `-rpg`, with the combination rules of the atoms
-inside the energy), the limits of the wells, and the coordinates of the fixed points of
+inside the energy), the well depths, semi-axes and distances of `-aerp` and `-aerpv2` (with the
+response of the rotation that is relaxed inside), the limits of the wells, and the coordinates of the fixed points of
 `-vpp`, `-fp`, and `-vpwp` all have exact derivatives.
 
 The Hessian *of the optimized structure* changes by `sum_i dH/dx_i dx_i*/dp` in addition to

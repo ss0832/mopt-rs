@@ -1,8 +1,8 @@
 # Intrinsic reaction coordinate (IRC)
 
 The intrinsic reaction coordinate is the steepest-descent path in mass-weighted coordinates
-`q = M^(1/2) x` from a transition state to the two minima it connects. mopt-rs follows it
-with the integrators of MultiOptPy (LQA, HPC, DVV, Euler, RK4, and ModeKill for removing
+`q = M^(1/2) x` from a transition state to the two minima it connects (K. Fukui, J. Phys. Chem.
+1970, 74, 4161; Acc. Chem. Res. 1981, 14, 363). mopt-rs follows it with the integrators of MultiOptPy (LQA, HPC, DVV, Euler, RK4, and ModeKill for removing
 imaginary modes) and with GS2, on any calculator and on objectives of plain variables.
 
 Differences from MultiOptPy are listed in [migration_paths.md](migration_paths.md) ("IRC").
@@ -26,9 +26,9 @@ optmain guess.xyz -os gfn0xtb -opt rsirfo_bofill -order 1 -fc 1 -irc 0.1 300 lqa
   `-spin`, `-es`, the bias potentials (`-ma`, `-kp`, ...), `--config`, `--dump-config`, and
   `--restart` are those of `optmain`. Calculators come from the registry of the command, so
   Python engines (`ase:...`, PySCF, profiles) work with the pip commands.
-- The Hessian of the starting structure is always computed (by the calculator, by
-  differences of its gradients where it has none, or by O1NumHess with `-modelhess
-  o1numhess`). `-fc N` asks for the exact Hessian at every N-th point of the path as well;
+- The Hessian of the starting structure is computed (by the calculator, by differences of its
+  gradients where it has none, or by O1NumHess with `-modelhess o1numhess`), unless
+  `-irc_opt start=gradients` is given ([below](#without-the-exact-hessian-of-the-start)). `-fc N` asks for the exact Hessian at every N-th point of the path as well;
   without it the Hessian is updated along the path.
 - The constraints (`-fix`, `-pc`, `-gfix`, `-uc`) are kept along the path ([below](#constraints-and-combined-surfaces));
   From 2.5.0 the steps are taken within their null space by default (`-constraint_method`).
@@ -104,7 +104,7 @@ tangent plane of the last point, the corrected point is put back onto the constr
 gradient is the one on the surface. With the stiffness in the interpolant (up to 2.4.1) a held
 distance gave the corrector a gradient across the curved surface ten times the one along the
 path, and both sides of HCN ended by an oscillation of the energy. HPC updates its Hessian with
-Bofill's formula (2.5.0; MultiOptPy: BFGS): the BFGS update presumes a positive definite
+Bofill's formula (J. Comput. Chem. 1994, 15, 1; 2.5.0; MultiOptPy: BFGS): the BFGS update presumes a positive definite
 Hessian, which a path from a saddle point does not have, and with it HCN (g-xTB) with a fixed
 atom "arrived" halfway down.
 The minimizations on hyperspheres of GS2 and of the correction of the first step take their
@@ -173,7 +173,7 @@ MultiOptPy's IRC does. Plain variables have unit masses.
 | `lqa` | the steepest-descent path of the quadratic model at the point, followed for the step size (Page and McIver 1988, 1990) | 1 gradient | `MAX_STEP - 1` points |
 | `hpc` | an LQA step predicts the next point; the step is taken again on the distance-weighted interpolant of the surface between the two points (Hratchian and Schlegel 2004, 2005) | 1 gradient | point 0 and `MAX_STEP - 1` points |
 | `gs2` | the energy minimum on the hypersphere of radius `s/2` around the pivot `q - (s/2) g/|g|` (Gonzalez and Schlegel 1989, 1990) | a few gradients (1.6 to 3.3 on average in the measurements below) | `MAX_STEP` points |
-| `rk4` | fourth-order Runge-Kutta for `dq/ds = -g/|g|` | 4 gradients | `MAX_STEP - 1` points |
+| `rk4` | fourth-order Runge-Kutta for `dq/ds = -g/|g|` (compared with other integrators by Baldridge et al. 1989) | 4 gradients | `MAX_STEP - 1` points |
 | `euler` | the step size straight down the gradient | 1 gradient | `MAX_STEP` points |
 | `dvv` | damped velocity Verlet with an adapted time step (Hratchian and Schlegel 2002); `STEP_SIZE` is not used | 1 gradient | `MAX_STEP - 1` points |
 | `modekill` | the step size along the eigenvectors of the imaginary modes to remove | 1 gradient per cycle | `MAX_STEP` cycles |
@@ -217,6 +217,7 @@ until `MAX_STEP` unless `-irc_opt energy_rise=stop` is given.
 | `angle` | 10 | largest accepted angle (degrees) of the first-step test |
 | `rho_min`, `rho_max` | 0.75, 1.25 | accepted range of the trust ratio of the first step |
 | `initial` | 0.1 x step size | length `L` of the displacement from the transition state |
+| `start` | `hessian` | `gradients`: the transition vector from a few gradients, no Hessian ([below](#without-the-exact-hessian-of-the-start)) |
 | `sides` | `both` | `forward` or `backward`: one side only |
 | `masses` | `standard` | `isotope`: the most abundant isotopes (MultiOptPy) |
 | `energy_rise` | `retry` | a step that raised the energy is taken again, shorter (LQA, Euler); `stop`: end a side where the energy rises; `off`: keep such points (MultiOptPy) |
@@ -231,6 +232,32 @@ until `MAX_STEP` unless `-irc_opt energy_rise=stop` is given.
 | `sphere_iterations` | 30 | evaluations at most in a minimization on a hypersphere |
 | `sphere_gradient` | 1e-4 | RMS gradient within the sphere at which it ends |
 | `sphere_step` | 1e-3 | ... or a next step below this share of the radius |
+
+### Without the exact Hessian of the start
+
+Both sides of an IRC begin along the mode of negative curvature of the transition state. An
+approximate Hessian can have the wrong lowest mode. Where the Hessian of the start is not the
+exact one, that mode is therefore measured from gradients before the path begins (from 2.6.0):
+
+- with `-irc_opt start=gradients` (no Hessian is computed; a model Hessian directs the search),
+- with `-modelhess o1numhess` (an estimate) and with `-ih FILE` (a Hessian that is handed in),
+- where the Hessian of the start did not converge.
+
+The products of the Hessian with a few directions come from central differences of the gradient
+(two gradients each, displacements of 0.005 Bohr), and an iterative diagonalization with a
+preconditioner ([Davidson 1975](https://doi.org/10.1016/0021-9991(75)90065-0); for saddle points
+from gradients [Hermes et al. 2019](https://doi.org/10.1021/acs.jctc.9b00869)) ends when the residual of the
+lowest mode is below 5 % of its curvature. A handed-in Hessian whose lowest mode agrees is confirmed
+by two gradients and taken as it is; otherwise the measured curvatures replace its own. Every
+negative curvature that remains is measured as well, so the number of imaginary modes in the
+log counts measured ones. The log gives the number of gradients, the curvature and its residual,
+and warns where it did not converge. The positive curvatures are not measured: use `freqmain`
+for frequencies and free energies.
+
+Step 4 of `run_autots` starts from a structure that step 3 reports as a transition state. If its
+Hessian, or the measured curvature, says that it is none, that IRC ends with an error that gives
+the reason, and the other transition states go on. (Before 2.6.0 one path down the gradient was
+followed there and shown as an IRC.) `--skip_to_step4` still follows any given structure.
 
 ## The first step and its correction
 
@@ -648,3 +675,18 @@ the step control above was written for; with it no point of these paths rises.
   interpolant and its corrector (energies 1e-12, gradients 1e-11, end points 1e-10), and an
   RK4 run of 13 points on a Morse potential of three atoms (energies and RMS gradients
   within 1e-11 Hartree, structures within 5e-10 Bohr, the precision of MultiOptPy's file).
+
+## References
+
+- The path: K. Fukui, J. Phys. Chem. 1970, 74, 4161, doi:10.1021/j100717a029; K. Fukui, Acc.
+  Chem. Res. 1981, 14, 363, doi:10.1021/ar00072a001.
+- LQA: M. Page, J. W. McIver, J. Chem. Phys. 1988, 88, 922, doi:10.1063/1.454172; M. Page,
+  C. Doubleday, J. W. McIver, J. Chem. Phys. 1990, 93, 5634, doi:10.1063/1.459634.
+- HPC: H. P. Hratchian, H. B. Schlegel, J. Chem. Phys. 2004, 120, 9918,
+  doi:10.1063/1.1724823; J. Chem. Theory Comput. 2005, 1, 61, doi:10.1021/ct0499783.
+- GS2: C. Gonzalez, H. B. Schlegel, J. Chem. Phys. 1989, 90, 2154, doi:10.1063/1.456010;
+  J. Phys. Chem. 1990, 94, 5523, doi:10.1021/j100377a021.
+- DVV: H. P. Hratchian, H. B. Schlegel, J. Phys. Chem. A 2002, 106, 165,
+  doi:10.1021/jp012125b.
+- RK4 and Euler: K. K. Baldridge, M. S. Gordon, R. Steckler, D. G. Truhlar, J. Phys. Chem.
+  1989, 93, 5107, doi:10.1021/j100350a018.

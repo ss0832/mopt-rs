@@ -34,6 +34,7 @@
     "the constants of bias potentials as parameters (run_biasopt)": {
       "rust": [
         "workflow::bias_opt",
+        "workflow::model_ligand",
         "cli::biasopt"
       ],
       "python": [
@@ -682,6 +683,19 @@
         "mopt_rs._core.transverse_profile"
       ]
     },
+    "energy decomposition of fragments (edamain, -eda): distortion, interaction and its parts": {
+      "rust": [
+        "cli::edamain::run_with",
+        "workflow::fragment_analysis::analyze",
+        "pes::fragments::fragments_of",
+        "pes::native::gxtb::eda::GxtbEda"
+      ],
+      "python": [
+        "mopt_rs.eda.run_edamain",
+        "mopt_rs.eda.decompose",
+        "mopt_rs._core.run_edamain"
+      ]
+    },
     "electron-transfer rates (etmain: EDEEL, SAES, Scher-Holstein, Zhu-Nakamura, Mulliken-Hush)": {
       "rust": [
         "kinetics::rate::electron_transfer::edeel_rate",
@@ -697,6 +711,9 @@
         "kinetics::rate::solvent_activation::SolventActivation",
         "workflow::electron_transfer",
         "workflow::electron_transfer::run_transfer",
+        "workflow::electron_transfer_pair",
+        "workflow::electron_transfer_pair::run_pair_transfer",
+        "kinetics::rate::outer_sphere",
         "workflow::electron_transfer::apparent_barrier",
         "cli::etmain::run_with"
       ],

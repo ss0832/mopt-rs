@@ -1,0 +1,21 @@
+{
+  "mapper_settings": {
+    "method": "afir_ts",
+    "active_atoms": [19, 20, 21, 22, 23],
+    "afir_gamma_kJmol": 300.0,
+    "dist_lower_ang": 1.5,
+    "dist_upper_ang": 5.0,
+    "max_iterations": 30,
+    "n_parallel": 2,
+    "rmsd_threshold": 0.3,
+    "temperature_K": 500.0,
+    "ts_searches": "unless_fast",
+    "rng_seed": 42
+  },
+  "top_n_candidates": 1,
+  "shared_settings": {"fix_atoms": ["1-9"]},
+  "step1_settings": {"othersoft": "gxtb", "NSTEP": 300},
+  "step2_settings": {"NSTEP": 15},
+  "step3_settings": {"calc_exact_hess": 5, "NSTEP": 200},
+  "step4_settings": {"intrinsic_reaction_coordinates": ["0.5", "200", "lqa"]}
+}

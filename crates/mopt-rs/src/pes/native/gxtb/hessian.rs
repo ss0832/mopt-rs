@@ -286,6 +286,16 @@ impl<'a> Derivatives<'a> {
         &self.layer
     }
 
+    /// The functional at the structure of the solution.
+    pub fn functional(&self) -> &Functional<'a> {
+        &self.functional
+    }
+
+    /// The solution.
+    pub fn solution(&self) -> &'a ScfSolution {
+        self.solution
+    }
+
     /// The coupled-perturbed equations.
     pub fn response(&self) -> &Response<'a> {
         &self.response
@@ -441,6 +451,17 @@ impl<'a> Derivatives<'a> {
     /// response `first` (the geometry part of the one-electron and revD4 weights left out: it
     /// is in the explicit Hessian).
     fn weights_change(&self, t: &GeometryTangent, first: &FirstOrder) -> MoptResult<LayerWeights> {
+        self.weights_change_with(t, first, None)
+    }
+
+    /// [`Self::weights_change`] with the change `own` of the potentials at fixed populations and
+    /// geometry (that of a parameter of the terms).
+    pub(super) fn weights_change_with(
+        &self,
+        t: &GeometryTangent,
+        first: &FirstOrder,
+        own: Option<&Potentials<f64>>,
+    ) -> MoptResult<LayerWeights> {
         let layout = self.layout();
         let n = layout.n_ao();
         let dpop = self.population_change(t, Some(&first.density))?;
@@ -452,6 +473,13 @@ impl<'a> Derivatives<'a> {
         )?;
         let mut dv = terms.potentials;
         for (v, w) in dv.shell.iter_mut().zip(&dvx) {
+            *v += w;
+        }
+        for (v, w) in dv
+            .shell
+            .iter_mut()
+            .zip(own.into_iter().flat_map(|o| &o.shell))
+        {
             *v += w;
         }
         let pot = &self.solution.evaluation.potentials;

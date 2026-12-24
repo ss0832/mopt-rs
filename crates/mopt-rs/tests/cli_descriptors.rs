@@ -423,6 +423,75 @@ fn molecular_electronic_descriptors() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A descriptor that is asked for by its name never goes missing without a word: the log says
+/// in which file it is, or that the structure has nothing to compute it on.
+#[test]
+fn a_named_descriptor_is_written_or_explained() {
+    let base = scratch("named");
+    let input = base.join("water.xyz");
+    std::fs::write(
+        &input,
+        "3\n0 1\nO 0.0 0.0 0.12\nH 0.0 0.76 -0.48\nH 0.0 -0.76 -0.48\n",
+    )
+    .unwrap();
+    let input = input.to_string_lossy().into_owned();
+    let registry = CalculatorRegistry::native();
+    let run = |desc: &[&str]| {
+        let args = [&[input.as_str(), "-os", "gfn2xtb", "-desc"][..], desc].concat();
+        let config = config_from_cli(&args).unwrap();
+        run_with(&config, &base, None, &registry).unwrap().remove(0)
+    };
+    let out = run(&[
+        "mulliken_charge",
+        "loewdin_charge",
+        "dual_descriptor",
+        "mayer_bond_order",
+    ]);
+    assert!(out.extended.is_none());
+    let log = std::fs::read_to_string(out.directory.join("mopt.log")).unwrap();
+    let read = |name: &str| std::fs::read_to_string(out.directory.join(name)).unwrap();
+    for (name, file) in [
+        ("mulliken_charge", "descriptors_atoms.csv"),
+        ("loewdin_charge", "descriptors_atoms.csv"),
+        ("dual_descriptor", "descriptors_atoms.csv"),
+        ("mayer_bond_order", "descriptors_bonds.csv"),
+    ] {
+        assert!(log.contains(&format!("-desc {name}: in {file}")), "{log}");
+    }
+    // The charges of water add up to nothing, and its bonds are single ones.
+    let atoms = read("descriptors_atoms.csv");
+    let head: Vec<&str> = atoms.lines().next().unwrap().split(',').collect();
+    let at = head.iter().position(|h| h.contains("mulliken")).unwrap();
+    let charges: Vec<f64> = atoms
+        .lines()
+        .skip(1)
+        .map(|l| l.split(',').nth(at).unwrap().parse().unwrap())
+        .collect();
+    assert!(
+        charges.iter().sum::<f64>().abs() < 1e-6 && charges[0] < -0.3,
+        "{charges:?}"
+    );
+    let bonds = read("descriptors_bonds.csv");
+    assert_eq!(bonds.lines().count(), 3);
+    for line in bonds.lines().skip(1) {
+        for order in line.split(',').skip(4) {
+            // Mayer, then Wiberg in the Loewdin basis (`wiberg_bond_order`).
+            assert!((order.parse::<f64>().unwrap() - 1.0).abs() < 0.15, "{line}");
+        }
+    }
+    // Water has no ring.
+    let out = run(&["face_area_down", "homa"]);
+    let e = out.extended.unwrap();
+    assert!(e.rows.is_empty());
+    assert!(
+        e.missing[0].starts_with("homa, face_area_down:")
+            || e.missing[0].starts_with("face_area_down, homa:"),
+        "{:?}",
+        e.missing
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The time of `run_descriptors -desc all` (every descriptor) on testosterone (49 atoms) with
 /// g-xTB, for the documentation:
 /// `cargo test --test cli_descriptors cost_of_desc_all -- --ignored --nocapture`.
@@ -457,6 +526,81 @@ fn cost_of_desc_all() {
         );
         for note in out[0].extended.iter().flat_map(|e| &e.missing) {
             println!("  note: {note}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The dipole moments of GFN1-xTB and GFN2-xTB from the density in their basis, d functions
+/// included, against tblite 0.4 (`Result.get("dipole")`), for a cation and a radical.
+#[test]
+fn dipole_moments_of_the_gfn_methods_are_those_of_the_density() {
+    let base = scratch("gfn_dipole");
+    let bohr = [
+        [0.1, -0.2, 0.3],
+        [2.6, 1.1, 0.4],
+        [-2.3, 1.6, -0.5],
+        [0.4, -1.9, -1.8],
+    ];
+    // Valence electrons, the weights of the centre that the moment of an ion refers to.
+    let cores = [6.0, 6.0, 6.0, 1.0];
+    let mut xyz = String::from("4\nHSO2\n");
+    for (s, x) in ["S", "O", "O", "H"].iter().zip(&bohr) {
+        let x = x.map(|v| v * mopt_rs::domain::Units::BOHR_TO_ANGSTROM);
+        xyz.push_str(&format!("{s} {:.12} {:.12} {:.12}\n", x[0], x[1], x[2]));
+    }
+    let input = base.join("hso2.xyz");
+    std::fs::write(&input, xyz).unwrap();
+    let input = input.to_string_lossy().into_owned();
+    let registry = CalculatorRegistry::native();
+    for (method, charge, spin, reference) in [
+        (
+            "gfn1xtb",
+            1.0,
+            "1",
+            [0.292054138849724, -1.7527712910994804, -0.6599972917721428],
+        ),
+        (
+            "gfn1xtb",
+            0.0,
+            "2",
+            [
+                0.19335261334597484,
+                -1.8573784463561436,
+                -0.2855349753139235,
+            ],
+        ),
+        (
+            "gfn2xtb",
+            1.0,
+            "1",
+            [0.1508724864999413, -1.827219463898847, -0.07050034162560051],
+        ),
+        (
+            "gfn2xtb",
+            0.0,
+            "2",
+            [0.13020017843369333, -1.60955863850554, -0.0861338863773809],
+        ),
+    ] {
+        let q = format!("{charge}");
+        let config = config_from_cli(&[
+            &input, "-os", method, "-elec", &q, "-spin", spin, "-desc", "dipole",
+        ])
+        .unwrap();
+        let out = run_with(&config, &base, None, &registry).unwrap().remove(0);
+        let e = out.extended.unwrap();
+        for (k, name) in ["x", "y", "z"].iter().enumerate() {
+            let row = e.rows.iter().find(|r| r.component == *name).unwrap();
+            assert_eq!(row.method, "density", "{method}: {:?}", e.missing);
+            let centre = cores.iter().zip(&bohr).map(|(w, x)| w * x[k]).sum::<f64>()
+                / cores.iter().sum::<f64>();
+            let found = row.value + charge * centre;
+            assert!(
+                (found - reference[k]).abs() < 2e-5,
+                "{method} {charge} {name}: {found} for {}",
+                reference[k]
+            );
         }
     }
     let _ = std::fs::remove_dir_all(&base);

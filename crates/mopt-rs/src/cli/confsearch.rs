@@ -484,6 +484,7 @@ fn run_inner(
             r.tally.failed,
             r.tally.off_constraints
         ));
+        files.report_unfinished();
         let order = r.ensemble.by_energy();
         out.count = order.len();
         out.energies = order

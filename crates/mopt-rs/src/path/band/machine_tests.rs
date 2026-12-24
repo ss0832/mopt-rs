@@ -286,6 +286,51 @@ fn the_way_of_the_articles_converges_with_steps_across_the_chain() {
     assert!(last.chain[top][0].abs() < 1e-4 && last.chain[top][1].abs() < 1e-4);
 }
 
+/// The quadratic string: the chain relaxed on the models of its images needs fewer
+/// calculations than one step per calculation, the more so the better the Hessians are.
+#[test]
+fn a_chain_relaxed_on_its_models_needs_fewer_calculations() {
+    let one_step = ChainSettings {
+        kind: ChainKind::Variables,
+        max_iterations: 150,
+        ends: FixedEnds::from_code(3),
+        force_tolerance: Some(1e-5),
+        ..ChainSettings::of_the_articles()
+    };
+    let models = |hessian_every: Option<usize>| ChainSettings {
+        rfo: Some(ChainRfoSettings {
+            quadratic: Some(super::super::quadratic::QuadraticSettings::default()),
+            ..ChainRfoSettings::default()
+        }),
+        hessian_every,
+        ..one_step.clone()
+    };
+    let mut counts = Vec::new();
+    for (name, settings) in [
+        ("one step", one_step.clone()),
+        ("models, updated", models(None)),
+        ("models, exact", models(Some(1))),
+    ] {
+        let (machine, reports) = relax_with_hessians(settings, straight(9));
+        let last = &reports[reports.len() - 1];
+        println!(
+            "{name}: {} iterations, highest image {:.2e} from the saddle",
+            reports.len(),
+            last.energies.iter().copied().fold(f64::MIN, f64::max) - 0.3 * SCALE
+        );
+        assert_eq!(machine.end(), Some(ChainEnd::Converged), "{name}");
+        let last = &reports[reports.len() - 1];
+        assert_eq!(last.maxima.len(), 1, "{name}");
+        let top = last.maxima[0];
+        assert!((last.energies[top] - 0.3 * SCALE).abs() < 1e-4, "{name}");
+        counts.push(reports.len());
+    }
+    assert!(
+        counts[1] < counts[0] && counts[2] <= counts[1],
+        "{counts:?}"
+    );
+}
+
 /// Two wells at `(-1, 0)` and `(1, 0)` with a saddle between them:
 /// `E = SCALE ((x^2 - 1)^2 + 2 y^2)`.
 fn wells(p: &Col<f64>, hessian: bool) -> ImageValue {

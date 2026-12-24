@@ -24,7 +24,10 @@ pub mod diabatic_crossings;
 pub mod dmf;
 pub mod driver;
 pub mod electron_transfer;
+pub mod electron_transfer_pair;
 pub mod explore;
+// Distortion and interaction of the fragments of a structure or path (edamain, -eda).
+pub mod fragment_analysis;
 // The hop of a charge between two molecules (etmain -et_method hopping).
 pub mod hopping;
 pub mod irc;
@@ -52,6 +55,7 @@ pub mod md_flux;
 // Figures and tables of surface hopping.
 pub mod md_hopping_output;
 pub mod md_log;
+pub mod model_ligand;
 pub mod narrated;
 pub mod observers;
 pub mod orbital_analysis;
@@ -65,6 +69,6 @@ pub mod trajectories;
 pub mod umbrella;
 
 pub use driver::{
-    run_optimization, run_optimization_with, run_vector_optimization,
+    run_optimization, run_optimization_sent_on, run_optimization_with, run_vector_optimization,
     run_vector_optimization_until, CalculatorSet, Observer, Outcome, VectorOutcome,
 };

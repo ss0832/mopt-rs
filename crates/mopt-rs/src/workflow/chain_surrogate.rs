@@ -299,6 +299,7 @@ mod tests {
                 energy: found.value,
                 gradient: found.gradient,
                 hessian: found.hessian,
+                held: None,
             })
         }
     }

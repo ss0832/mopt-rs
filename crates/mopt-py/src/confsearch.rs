@@ -346,7 +346,7 @@ impl ConformerMove for PyMove {
         let seed = rng.next_u64() >> 1;
         let fail =
             |e: PyErr| MoptError::calc(format!("Python conformer move '{}': {e}", self.name));
-        let found = Python::with_gil(|py| -> MoptResult<(Vec<f64>, Option<String>)> {
+        let found = Python::attach(|py| -> MoptResult<(Vec<f64>, Option<String>)> {
             let r = self
                 .callback
                 .call1(
@@ -422,7 +422,7 @@ fn run_confsearch(
                         options.only(&label, &[])?;
                         Ok(Box::new(PyMove {
                             name: label.clone(),
-                            callback: Python::with_gil(|py| callback.clone_ref(py)),
+                            callback: Python::attach(|py| callback.clone_ref(py)),
                         }) as Box<dyn ConformerMove>)
                     }),
                 )

@@ -16,6 +16,10 @@
 //! The singular value decomposition is taken from the `m x m` matrix `X^T X`, since there
 //! are few iterations and many observables.
 //!
+//! References: P. J. Schmid, J. Fluid Mech. 2010, 656, 5; J. H. Tu, C. W. Rowley, D. M.
+//! Luchtenburg, S. L. Brunton, J. N. Kutz, J. Comput. Dyn. 2014, 1, 391 (the form of the modes);
+//! M. O. Williams, I. G. Kevrekidis, C. W. Rowley, J. Nonlinear Sci. 2015, 25, 1307.
+//!
 //! MultiOptPy: `PESAnalyzer/koopman_analysis.py:KoopmanAnalyzer`.
 //!
 //! This file is part of mopt-rs.

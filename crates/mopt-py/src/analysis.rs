@@ -64,7 +64,7 @@ fn structure_distances(
 ) -> PyResult<Vec<Vec<f64>>> {
     let frames = series(&symbols, &frames_bohr, cell_bohr)?;
     let d = py
-        .allow_threads(|| path_map::distance_matrix(&frames))
+        .detach(|| path_map::distance_matrix(&frames))
         .map_err(err)?;
     Ok(rows(&d))
 }
@@ -348,7 +348,7 @@ fn images_between(
     let column = |x: &[f64]| faer::Col::from_fn(x.len(), |k| x[k]);
     let (first, last) = (column(&first_bohr), column(&last_bohr));
     let made = py
-        .allow_threads(|| interp::images_between(method, &first, &last, count, &frame, &settings))
+        .detach(|| interp::images_between(method, &first, &last, count, &frame, &settings))
         .map_err(err)?;
     Ok((
         made.images

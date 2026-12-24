@@ -275,3 +275,18 @@ fn images_on_the_bezier_curve_of_a_chain() {
         3
     );
 }
+
+#[test]
+fn a_chain_that_would_have_no_end_is_refused() {
+    // Two atoms, the second of them 8e9 Bohr away in the last structure; each structure is taken at
+    // its own centroid.
+    let chain = [col(&[0.0; 6]), col(&[0.0, 0.0, 0.0, 0.0, 8.0e9, 0.0])];
+    let length = chain_length(&chain, ChainKind::Atoms);
+    assert!((length / 8.0e9 - 0.5_f64.sqrt()).abs() < 1e-9, "{length}");
+    let why = refuse_endless(length, 1.0).unwrap_err().to_string();
+    assert!(why.contains("order of the atoms"), "{why}");
+    assert!(refuse_endless(f64::NAN, 1.0).is_err());
+    assert!(refuse_endless(9_999.0, 1.0).is_ok());
+    // No distance was asked for.
+    assert!(refuse_endless(length, 0.0).is_ok());
+}

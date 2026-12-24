@@ -3,7 +3,8 @@
 //!
 //! - `wolfe_quapp` (two variables): `x^4 + y^4 - 2x^2 - 4y^2 + xy + 0.3x + 0.1y`, the surface on
 //!   which Quapp and co-workers study valley-ridge inflections, Newton trajectories, and the
-//!   gentlest ascent dynamics (Bofill, Quapp, Caballero, Chem. Phys. Lett. 2013, a minimum at
+//!   gentlest ascent dynamics (Bofill, Quapp, Caballero, Chem. Phys. Lett. 2013, 583, 203,
+//!   doi:10.1016/j.cplett.2013.07.074; a minimum at
 //!   (1.124, -1.486)): three minima, three first-order saddle points, one maximum.
 //! - `three_hole` (two variables): the three-hole potential of Park, Sener, Lu, Schulten (J. Chem.
 //!   Phys. 2003, 119, 1313) and of Metzner, Schuette, Vanden-Eijnden (J. Chem. Phys. 2006, 125,

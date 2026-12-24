@@ -5,9 +5,8 @@
 //! (0.05 of the step size), and the Hessian is only kept for the curvature that is reported
 //! (BFGS updates with `s.y > 1e-10`).
 //!
-//! References: K. K. Baldridge, M. S. Gordon, R. Steckler, and D. G. Truhlar, J. Phys. Chem.
-//! 1989, 93, 5107; the references MultiOptPy gives are J. Chem. Phys. 1991, 95, 6758 and
-//! Chem. Phys. Lett. 2007, 437, 120.
+//! Reference: K. K. Baldridge, M. S. Gordon, R. Steckler, D. G. Truhlar, J. Phys. Chem. 1989,
+//! 93, 5107.
 //!
 //! MultiOptPy: `IRC/rk4.py:RK4` (`get_k`, `step`, `run`).
 //!

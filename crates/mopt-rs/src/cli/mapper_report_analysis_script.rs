@@ -834,7 +834,8 @@ pub const ANALYSIS_SCRIPT: &str = r##"<script>
     var occupied = '';
     if (P.occupation) occupied = bars(P.occupation.map(function (o, j) { return ['set ' + (j + 1), o, pct(o), PALETTE[j % PALETTE.length]]; }), false, 'the metastable sets of PCCA+ and their share of the population at equilibrium (the colours of “Colour: metastable sets”)');
     var box = document.createElement('div');
-    box.innerHTML = '<p><b>In short.</b> The network relaxes in steps: the ' + (P.proposed - 1) + ' slowest process(es) are far slower than the rest (×' + num(P.gap, 3) + '), so the minima fall into ' + P.proposed + ' metastable set(s) that interconvert slowly, each at equilibrium inside within its own time.</p>' + svg + occupied;
+    var doubts = P.doubts || [];
+    box.innerHTML = doubts.length ? '<p><b>In short.</b> The network does not fall into metastable sets: ' + esc(doubts.join('; ')) + '. The ' + P.proposed + ' sets below are the grouping with the largest gap there is (×' + num(P.gap, 3) + ').</p>' + svg + occupied : '<p><b>In short.</b> The network relaxes in steps: the ' + (P.proposed - 1) + ' slowest process(es) are far slower than the rest (×' + num(P.gap, 3) + '), so the minima fall into ' + P.proposed + ' metastable set(s) that interconvert slowly, each at equilibrium inside within its own time.</p>' + svg + occupied;
     slot.insertBefore(box, slot.firstChild);
   }
   // The data of mopt-rs as a result.
@@ -888,6 +889,7 @@ pub const ANALYSIS_SCRIPT: &str = r##"<script>
     var a = minimaOf(tStart.value), b = minimaOf(tEnd.value), T = +(tTemp.value || A && A.temperature || D.temperature);
     if (a.bad.length || b.bad.length) { slot.innerHTML = '<p class="warn">Not a minimum or species shown: ' + esc(a.bad.concat(b.bad).join(', ')) + '</p>'; return; }
     if (!a.minima.length || !b.minima.length || !(T > 0)) { slot.innerHTML = '<p class="warn">Give a start, an end and a temperature.</p>'; return; }
+    if (C.axis() === 'g' && T !== C.freeTemperature() && !C.setFreeTemperature(T)) { slot.innerHTML = '<p class="warn">The free energies of this page are those of ' + C.freeTemperature() + ' K.</p>'; return; }
     try { render(analyse(C.axis(), T, a.minima, b.minima, +(tCount ? tCount.value : 10) || 10), false); }
     catch (e) { slot.innerHTML = '<p class="warn">' + esc(e.message) + '</p>'; }
   }
@@ -969,6 +971,13 @@ pub const ANALYSIS_SCRIPT: &str = r##"<script>
       g.legend = legend(items);
       C.colour(g);
       if (note) note.textContent = 'Each minimum in the set of its largest membership (PCCA+, ' + m + ' sets); grey: not in the part of the network analysed.';
+    } else if (how === 'superstates' && C.superstates()) {
+      var sp1 = C.superstates(), order1 = sp1.names.map(function (n, q) { return q; }).filter(function (q) { return sp1.sizes[q] > 1; }), colour1 = {};
+      order1.forEach(function (q, k) { colour1[q] = PALETTE[k % PALETTE.length]; });
+      var g1 = withSaddles(function (i) { return colour1[sp1.of[i]] || '#c4c4c4'; });
+      g1.legend = legend(order1.slice(0, 12).map(function (q) { return [colour1[q], sp1.names[q] + ' ×' + sp1.sizes[q]]; }));
+      C.colour(g1);
+      if (note) note.textContent = sp1.names.length + ' superstates of RCMC at ' + sp1.time.toExponential(2) + ' s (“Kinetics of chosen paths and the whole network”); grey: alone, or not in the network used.';
     } else if (how === 'committor' && shownResult) {
       var r = shownResult, q = {};
       r.states.forEach(function (i, s) { q[i] = r.t.forward[s]; });
@@ -997,6 +1006,11 @@ pub const ANALYSIS_SCRIPT: &str = r##"<script>
       axisSelect.value = C.axis();
       axisSelect.addEventListener('change', function () { C.setAxis(axisSelect.value); C.store('mopt-mapper-energy', axisSelect.value); colourAgain(); });
     }
+    // The superstates of the last contraction of the page.
+    document.addEventListener('mopt-superstates', function () {
+      if (!select.querySelector('option[value="superstates"]')) select.insertAdjacentHTML('beforeend', '<option value="superstates">superstates (RCMC)</option>');
+      if (select.value === 'superstates') colourAgain();
+    });
     bar.hidden = false;
   }
 

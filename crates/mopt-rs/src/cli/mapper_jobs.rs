@@ -54,8 +54,8 @@ use crate::workflow::mapper::configuration::VariablePoint;
 use crate::workflow::mapper::network::{EvaluationTotals, IrcSide, PossibleBifurcation};
 use crate::workflow::mapper::observers::job_log_file;
 use crate::workflow::mapper::{
-    Configuration, DynamicsOutcome, DynamicsRequest, FollowedRoots, FrameSink, IrcBranch,
-    IrcOutcome, Job, MapperJobs, MapperWorkers, Network, OptimizeRequest, Optimized,
+    Configuration, Curvatures, DynamicsOutcome, DynamicsRequest, FollowedRoots, FrameSink,
+    IrcBranch, IrcOutcome, Job, MapperJobs, MapperWorkers, Network, OptimizeRequest, Optimized,
     PairSearchOutcome, PairSearchRequest, PathPoint, Stage, TsConformerSearch,
 };
 use crate::workflow::observers::STOP_FILE;
@@ -771,7 +771,7 @@ impl<'a> CommandJobs<'a> {
         let c = self.channel_settings().filter(|c| c.enabled)?;
         let contacts =
             crate::workflow::mapper::channels::cell_contacts(sys, c.bond_scale, c.margin)?;
-        contacts.apart().then(|| contacts.describe())
+        contacts.apart(c.span).then(|| contacts.describe())
     }
 
     fn irc_settings(steps: &StepConfigs) -> IrcSettings {
@@ -785,6 +785,11 @@ impl<'a> CommandJobs<'a> {
         }
         // A point that cannot be computed ends its side, not the job.
         irc.end_side_on_failure = true;
+        irc.approximate_start = super::irc::approximate_start(
+            steps.saddle.settings.model_hessian.as_deref(),
+            steps.saddle.settings.exact_hessian_interval.is_some(),
+            None,
+        );
         irc
     }
 }
@@ -792,6 +797,14 @@ impl<'a> CommandJobs<'a> {
 /// The method of the optimizations of saddle points that follow given modes (the descents from a
 /// saddle point of higher order): RS-I-RFO with mode following and the Bofill update.
 const FOLLOWING_METHOD: &str = "mf_rsirfo_block_bofill";
+
+/// Whether a transition-state search with `methods` starts along the direction of the path its
+/// start lies on: the dimer method. The others take their direction from a Hessian.
+fn starts_along(methods: &[String]) -> bool {
+    methods
+        .iter()
+        .any(|m| m.to_ascii_lowercase().contains("dimer"))
+}
 
 impl MapperJobs for CommandJobs<'_> {
     fn optimize(
@@ -854,7 +867,7 @@ impl MapperJobs for CommandJobs<'_> {
         self.with_calc(|calc| self.dynamics_with(calc, sys, request, frames))
     }
 
-    fn negative_curvatures(&self, point: &Configuration) -> MoptResult<Option<usize>> {
+    fn negative_curvatures(&self, point: &Configuration) -> MoptResult<Option<Curvatures>> {
         let system = match point {
             Configuration::Structure(sys) => sys,
             Configuration::Variables(p) => {
@@ -866,26 +879,32 @@ impl MapperJobs for CommandJobs<'_> {
                 let mode_kill = super::mapper_minima::mapper_mode_kill(
                     self.config(Stage::Minimum).settings.mode_kill,
                 );
-                return Ok(Some(
-                    match crate::opt::mode_kill::examine(
-                        &hessian,
-                        &v.gradient,
-                        0,
-                        &mode_kill,
-                        None,
-                        None,
-                    )? {
-                        crate::opt::mode_kill::ModeKillVerdict::Accept { negative }
-                        | crate::opt::mode_kill::ModeKillVerdict::Displace { negative, .. } => {
-                            negative
-                        }
-                    },
-                ));
+                let negative = match crate::opt::mode_kill::examine(
+                    &hessian,
+                    &v.gradient,
+                    0,
+                    &mode_kill,
+                    None,
+                    None,
+                )? {
+                    crate::opt::mode_kill::ModeKillVerdict::Accept { negative }
+                    | crate::opt::mode_kill::ModeKillVerdict::Displace { negative, .. } => negative,
+                };
+                return Ok(Some(Curvatures {
+                    negative,
+                    lowest_cm1: None,
+                }));
             }
         };
         if let Some(cell) = cell::variable_cell(self.steps) {
-            return self
-                .with_calc(|calc| Ok(Some(self.cell_modes(calc, system, false, cell)?.negative)));
+            return self.with_calc(|calc| {
+                let modes = self.cell_modes(calc, system, false, cell)?;
+                let lowest = modes.unstable.iter().filter_map(|m| m.wavenumber);
+                Ok(Some(Curvatures {
+                    negative: modes.negative,
+                    lowest_cm1: lowest.min_by(f64::total_cmp),
+                }))
+            });
         }
         self.with_calc(|calc| {
             // On the surface of the minimizations, with their projection and the threshold of
@@ -902,8 +921,16 @@ impl MapperJobs for CommandJobs<'_> {
             // A count that cannot be judged (no converged Hessian) is unknown.
             Ok(
                 match super::mapper_minima::check_minimum(&mut opt, calc, system, &mode_kill)? {
-                    super::mapper_minima::MinimumCheck::Minimum(_) => Some(0),
-                    super::mapper_minima::MinimumCheck::Saddle { negative, .. } => Some(negative),
+                    super::mapper_minima::MinimumCheck::Minimum(_) => Some(Curvatures {
+                        negative: 0,
+                        lowest_cm1: None,
+                    }),
+                    super::mapper_minima::MinimumCheck::Saddle {
+                        negative, lowest, ..
+                    } => Some(Curvatures {
+                        negative,
+                        lowest_cm1: Some(lowest),
+                    }),
                     super::mapper_minima::MinimumCheck::Unjudged => None,
                 },
             )
@@ -1122,6 +1149,7 @@ impl MapperJobs for CommandJobs<'_> {
         &self,
         start: &Configuration,
         other: usize,
+        leaving: bool,
         label: &str,
         frames: &mut dyn FrameSink,
     ) -> MoptResult<crate::workflow::mapper::CrossingSearch> {
@@ -1139,10 +1167,12 @@ impl MapperJobs for CommandJobs<'_> {
                 seam_check_failed: false,
                 seam: None,
                 vibrations: None,
+                leave: None,
+                mode_kill_refused: None,
             });
         }
         let sys = start.require_structure(label)?;
-        self.with_calc(|calc| self.crossing_with(calc, sys, other, label, frames))
+        self.with_calc(|calc| self.crossing_with(calc, sys, (other, leaving), label, frames))
     }
 
     fn descends_from_crossings(&self) -> bool {
@@ -1284,6 +1314,10 @@ impl MapperJobs for CommandJobs<'_> {
         Ok(Some(energy))
     }
 
+    fn saddle_searches(&self) -> crate::workflow::mapper::SaddleSearches {
+        self.steps.saddle_searches
+    }
+
     fn path_peaks(&self) -> crate::workflow::mapper::PeakMode {
         self.steps.path_peaks
     }
@@ -1311,6 +1345,7 @@ impl MapperJobs for CommandJobs<'_> {
             label: label.to_string(),
             stage: Stage::Biased,
             terms: Vec::new(),
+            along: None,
         };
         self.with_calc(|calc| {
             self.optimize_held(calc, sys, &request, frames, self.steps, constraints)
@@ -1681,12 +1716,16 @@ impl CommandJobs<'_> {
             .mode_kill
             .map(|m| super::mapper_minima::mapper_mode_kill(Some(m)));
         let mode_kill = super::mapper_minima::mapper_mode_kill(settings.mode_kill);
+        let starts_along = starts_along(&settings.methods);
         let mut opt = GeometryOptimizer::new(settings, start.clone())?;
         if let Some(surface) = state_surface(&o.model_function, o.excited_state)? {
             opt.set_surface(surface)?;
         }
         for (label, term) in &request.terms {
             opt.add_term(label, Arc::clone(term))?;
+        }
+        if let Some(direction) = request.along.as_ref().filter(|_| starts_along) {
+            opt.follow_directions(std::slice::from_ref(direction))?;
         }
         let (outcome, path) = self.run_recorded(&mut opt, calc, &request.label, frames)?;
         let mut converged = outcome.termination == Some(Termination::Converged);
@@ -1824,7 +1863,12 @@ impl CommandJobs<'_> {
             &self.log,
             &mut [&mut collector, &mut watch],
         )?;
-        say_not_stationary(&collector, &settings, &self.log);
+        say_not_stationary(
+            &collector,
+            &settings,
+            &self.log,
+            calc.relaxed_environment(ts).is_some(),
+        );
         Ok(irc_outcome(collector, end.is_none()))
     }
 
@@ -1852,7 +1896,11 @@ impl CommandJobs<'_> {
             .mode_kill
             .map(|m| super::mapper_minima::mapper_mode_kill(Some(m)));
         let mode_kill = super::mapper_minima::mapper_mode_kill(settings.mode_kill);
+        let starts_along = starts_along(&settings.methods);
         let mut opt = VectorOptimizer::new(settings, start.values.clone())?;
+        if let Some(direction) = request.along.as_ref().filter(|_| starts_along) {
+            opt.follow_directions(std::slice::from_ref(direction))?;
+        }
         let template = Configuration::Variables(start.clone());
         let mut path = Vec::new();
         let stop = self.stop.clone();
@@ -2108,14 +2156,20 @@ impl CommandJobs<'_> {
             &ObjectiveSurface(objective),
             &mut [&mut collector, &mut watch],
         )?;
-        say_not_stationary(&collector, &settings, &self.log);
+        say_not_stationary(&collector, &settings, &self.log, false);
         Ok(irc_outcome(collector, end.is_none()))
     }
 }
 
 /// Say in `log` that the start of an IRC had one imaginary mode but a gradient above the
 /// thresholds of `settings` (so it was not taken as a transition state), with the numbers.
-fn say_not_stationary(collector: &IrcCollector<'_>, settings: &IrcSettings, log: &Logger) {
+/// `relaxed`: the calculator relaxes an environment, whose tolerance is in that gradient.
+fn say_not_stationary(
+    collector: &IrcCollector<'_>,
+    settings: &IrcSettings,
+    log: &Logger,
+    relaxed: bool,
+) {
     if collector.meta
         || collector.imaginary != 1
         || collector.kind == Some(StartKind::TransitionState)
@@ -2131,7 +2185,14 @@ fn say_not_stationary(collector: &IrcCollector<'_>, settings: &IrcSettings, log:
     log.warn(&format!(
         "IRC: the start has one imaginary mode, but its gradient (largest component {max:.3e}, \
          RMS {rms:.3e} Hartree/Bohr) is above the thresholds of a transition state \
-         ({max_allowed:.3e}, {rms_allowed:.3e})"
+         ({max_allowed:.3e}, {rms_allowed:.3e}){}",
+        if relaxed {
+            ". The environment of the ONIOM microiterations is relaxed to a tolerance that makes \
+             this gradient noisy: \"oniom_opt\": [\"micro_tolerance_factor=0.1\"] in the settings \
+             of the steps relaxes it further"
+        } else {
+            ""
+        }
     ));
 }
 

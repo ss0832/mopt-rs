@@ -46,7 +46,9 @@ use crate::pes::Calculator;
 #[path = "chain_constraints.rs"]
 mod chain_constraints;
 pub(crate) use chain_constraints::follow_resolved;
-pub use chain_constraints::{project_image, ChainConstraints, SharedChainConstraints};
+pub use chain_constraints::{
+    held_directions, project_image, ChainConstraints, SharedChainConstraints,
+};
 
 /// Labelled terms of a surface.
 pub type Terms = Vec<(String, Arc<dyn PesTerm>)>;
@@ -189,6 +191,7 @@ impl ChainSurface for ObjectiveSurface<'_> {
             energy: found.value,
             gradient: found.gradient,
             hessian: found.hessian,
+            held: None,
         })
     }
 }
@@ -209,6 +212,8 @@ pub struct CalculatorSurface<'a> {
     /// The constraints of the images (shared with the observer that restores them, which
     /// keeps them in step with the images).
     constraints: Option<SharedChainConstraints>,
+    /// The fixed components of an image that can still turn about its fixed atoms.
+    turning_about: Vec<usize>,
     /// The energies without the bias potentials since they were taken last.
     bare: Mutex<Vec<(usize, f64)>>,
     excited_state: usize,
@@ -244,6 +249,7 @@ impl<'a> CalculatorSurface<'a> {
             image_terms: Mutex::new(Vec::new()),
             model: None,
             constraints: None,
+            turning_about: Vec::new(),
             bare: Mutex::new(Vec::new()),
             excited_state: 0,
             state_factory: None,
@@ -316,6 +322,15 @@ impl<'a> CalculatorSurface<'a> {
     /// which keeps them in step with the images.
     pub fn with_constraints(mut self, constraints: SharedChainConstraints) -> Self {
         self.constraints = Some(constraints);
+        self
+    }
+
+    /// The images are isolated molecules on a surface that no rotation changes, with the
+    /// components `fixed` (those of the fixed atoms) held. Such a chain is not aligned, and with
+    /// one or two fixed atoms its images can turn about them without any force: these rotations
+    /// are given as held directions ([`ImageValue::held`]), as they are no part of the path.
+    pub fn turning_about(mut self, fixed: &[usize]) -> Self {
+        self.turning_about = fixed.to_vec();
         self
     }
 
@@ -490,7 +505,11 @@ impl ChainSurface for CalculatorSurface<'_> {
             self.value_of(point, *index, need_hessian)
         };
         let found: Vec<MoptResult<Found>> = if images.len() > 1 && self.images_are_independent() {
-            images.par_iter().map(one).collect()
+            let batch = crate::core_infra::batch::Batch::new();
+            images
+                .par_iter()
+                .map(|image| batch.run(|| one(image)))
+                .collect()
         } else {
             images.iter().map(one).collect()
         };
@@ -595,6 +614,7 @@ impl CalculatorSurface<'_> {
                 }
             }
         }
+        let mut held = None;
         if let Some(shared) = &self.constraints {
             // The set of the image out of the lock: the projection evaluates the constraints.
             let set = shared
@@ -605,6 +625,22 @@ impl CalculatorSurface<'_> {
             if let Some(set) = set {
                 (gradient, hessian) = project_image(&set, &sys, &gradient, hessian)
                     .context(format!("the constraints of image {index}"))?;
+                held = held_directions(&set, &sys, &gradient)?;
+            }
+        }
+        if !self.turning_about.is_empty() {
+            let n = point.nrows();
+            let rows: Vec<Col<f64>> = self
+                .turning_about
+                .iter()
+                .map(|&k| Col::from_fn(n, |i| f64::from(u8::from(i == k))))
+                .collect();
+            let mut all = crate::math::projection::rigid_motions_keeping(&sys, &rows);
+            if !all.is_empty() {
+                if let Some(q) = &held {
+                    all.extend((0..q.ncols()).map(|c| q.col(c).to_owned()));
+                }
+                held = Some(crate::math::linalg::orthonormalize_columns(n, &all, 1e-8));
             }
         }
         Ok((
@@ -612,6 +648,7 @@ impl CalculatorSurface<'_> {
                 energy,
                 gradient,
                 hessian,
+                held,
             },
             said,
             (!terms.is_empty()).then_some(bare_energy),
@@ -876,7 +913,7 @@ pub fn relax_chain(
             report.bare_energies = bare;
         }
         report.failures = failures;
-        report.notes = surface.take_notes();
+        report.notes.extend(surface.take_notes());
         surface.told(report.largest_force);
         if machine.end() == Some(ChainEnd::Converged) && !surface.values_are_calculated() {
             // Relaxed on values that were not calculated: the same chain once more, all

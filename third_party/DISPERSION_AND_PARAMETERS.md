@@ -286,6 +286,13 @@ the same change that introduces the parameters.
 - Method: T. Froitzheim, M. Mueller, A. Hansen, S. Grimme, ChemRxiv 2025,
   doi:10.26434/chemrxiv-2025-bjxvt (g-xTB, GPL-3.0).
 
+## Non-bonded parameters of the bias potentials (`parameters/forcefield.rs`)
+
+- DREIDING: S. L. Mayo, B. D. Olafson, W. A. Goddard III, J. Phys. Chem. 1990, 94, 8897.
+- GNB: W. Luo, W. A. Goddard III, J. Chem. Theory Comput. 2025, 21, 499,
+  doi:10.1021/acs.jctc.4c01435.
+- DFT-D2 (`parameters/dispersion.rs`): S. Grimme, J. Comput. Chem. 2006, 27, 1787.
+
 ## Van der Waals radii (`parameters/vdw.rs`)
 
 - S. Alvarez, "A cartography of the van der Waals territories", Dalton Trans. 2013, 42,

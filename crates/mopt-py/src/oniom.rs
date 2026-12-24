@@ -61,7 +61,7 @@ fn settings_text(settings: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<String>> {
     let Some(settings) = settings else {
         return Ok(Vec::new());
     };
-    let pairs: Vec<(String, Bound<'_, PyAny>)> = match settings.downcast::<PyDict>() {
+    let pairs: Vec<(String, Bound<'_, PyAny>)> = match settings.cast::<PyDict>() {
         Ok(d) => d
             .iter()
             .map(|(k, v)| Ok((k.str()?.to_string(), v)))

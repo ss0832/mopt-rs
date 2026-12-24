@@ -1,5 +1,6 @@
 """An exploration method of the mapper written in Python, with nothing of mopt-rs changed
-(``run_mapper -map_opt method=python:MODULE:CLASS``, :mod:`mopt_rs.mapper_plugins`).
+(``run_mapper -map_opt method=python:MODULE:CLASS``, :mod:`mopt_rs.mapper_plugins`), and a
+rule for the next minimum (``priority=python:MODULE:CLASS``).
 
 On the Muller-Brown surface (``-os mb2d``) the class proposes, from the first minimum, a guess
 beside the saddle point next to it and a straight first path towards the middle minimum; the
@@ -61,7 +62,7 @@ class Broken:
 '''
 
 
-def _run(tmp_path: Path, method: str, name: str) -> tuple[int, Path]:
+def _run(tmp_path: Path, method: str, name: str, *options: str) -> tuple[int, Path]:
     (tmp_path / "start.txt").write_text("x -0.55\ny 1.44\n")
     settings = {
         "mapper_settings": {"max_iterations": 3, "rng_seed": 1},
@@ -85,7 +86,7 @@ def _run(tmp_path: Path, method: str, name: str) -> tuple[int, Path]:
             str(out),
             "-map_opt",
             f"method={method}",
-            "method_offset=0.03",
+            *(options or ("method_offset=0.03",)),
         ],
     )
     return code, out
@@ -136,3 +137,67 @@ def test_what_a_python_method_does_wrong_is_said(
     assert code != 0
     code, _ = _run(tmp_path, "python:my_methods", "no_class")
     assert code != 0
+
+
+PRIORITY = """
+class Last:
+    def __init__(self, settings, temperature):
+        assert settings == {"count": "2"} and temperature == 300.0
+        self.left = int(settings["count"])
+
+    def select(self, candidates, state):
+        assert 0 <= state["random"] < 1 and state["job"] >= 0
+        assert all(c["untried"] > 0 and c["variables"] for c in candidates)
+        for edge in state["edges"]:
+            assert len(edge["ends"]) == 2 and min(edge["barriers"]) > 0
+        if not self.left:
+            return None
+        self.left -= 1
+        return {"node": candidates[-1]["id"], "scores": [c["id"] for c in candidates],
+                "reason": "the newest"}
+
+
+class Lost:
+    def __init__(self, settings, temperature):
+        pass
+
+    def select(self, candidates, state):
+        return 99
+"""
+
+
+def test_a_python_class_chooses_the_next_minimum(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "my_rules.py").write_text(PRIORITY)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    code, out = _run(tmp_path, "addf", "last", "priority=python:my_rules:Last", "priority_count=2")
+    assert code == 0
+    network = json.loads((out / "reaction_network.json").read_text())
+    assert len(network["jobs"]) == 2
+    assert network["jobs"][1]["node"] != 0
+    assert "the newest" in (out / "mopt.log").read_text()
+    # The answer is a candidate, the class is there, and settings go to a rule that takes them.
+    for options in (
+        ["priority=python:my_rules:Lost"],
+        ["priority=python:my_rules:Nowhere"],
+        ["priority=tabu", "priority_count=2"],
+        ["priority=pareto", "priority_count=2"],
+    ):
+        code, _ = _run(tmp_path, "addf", options[0].rpartition(":")[2], *options)
+        assert code != 0, options
+
+
+def test_the_pareto_rule_is_the_same_in_python_and_built_in(tmp_path: Path) -> None:
+    networks = []
+    for name, rule in (("rust", "pareto"), ("python", "python:mopt_rs.mapper_plugins:Pareto")):
+        code, out = _run(tmp_path, "addf", name, f"priority={rule}")
+        assert code == 0
+        networks.append(json.loads((out / "reaction_network.json").read_text()))
+        log = (out / "queue_priority.log").read_text()
+        assert "minima that no other beats" in log
+    first, second = networks
+    assert [j["node"] for j in first["jobs"]] == [j["node"] for j in second["jobs"]]
+    assert [n["energy_hartree"] for n in first["nodes"]] == [
+        n["energy_hartree"] for n in second["nodes"]
+    ]

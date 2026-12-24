@@ -3,6 +3,8 @@
 //! in `O(n log n)` instead of `O(n^2)` (Wiener-Khinchin: the inverse transform of the power
 //! spectrum of the series padded with zeros to at least twice its length).
 //!
+//! Reference: J. W. Cooley, J. W. Tukey, Math. Comput. 1965, 19, 297.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.

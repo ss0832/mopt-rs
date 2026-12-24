@@ -1,5 +1,5 @@
 """Console entry points: the ten MultiOptPy commands, ``freqmain``, ``ircmain``, and
-``mopt-py <command>``.
+``mopt-py <command>`` (also ``python -m mopt_rs <command>``).
 
 MultiOptPy: `Entrypoints/core.py` and the scripts of `pyproject.toml`.
 
@@ -147,6 +147,11 @@ def freqmain() -> None:
     _run("freqmain")
 
 
+def edamain() -> None:
+    """Entry point ``edamain``: energy decomposition of the fragments of a structure or path."""
+    _run("edamain")
+
+
 def etmain() -> None:
     """Rate constant of an electron transfer: EDEEL within a molecule, or the hop of a charge."""
     _run("etmain")
@@ -155,3 +160,7 @@ def etmain() -> None:
 def ircmain() -> None:
     """Intrinsic reaction coordinate from a given structure."""
     _run("ircmain")
+
+
+if __name__ == "__main__":
+    main()

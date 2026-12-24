@@ -3,13 +3,14 @@
 //! (`w_ij = exp(-(d_ij - rho_i) / sigma_i)` with `rho_i` the distance to the nearest neighbour
 //! and `sigma_i` from `sum_j w_ij = log2 k` by bisection), made symmetric by the fuzzy union
 //! `w_ij + w_ji - w_ij w_ji`; the map minimizes the fuzzy cross entropy against the curve
-//! `1 / (1 + a d^2b)`, whose `a` and `b` are fitted (Levenberg-Marquardt) to `1` below
-//! `min_dist` and `exp(-(d - min_dist))` above it, by stochastic gradient descent: every edge
-//! is drawn in proportion to its weight over the epochs, both its ends move (gradients cut off at
-//! 4), five other points drawn at random push the first end away, and the step falls linearly
-//! from 1 to 0. The start is the classical scaling of the same distances scaled to 10, and the
-//! random draws come from a seeded generator in a fixed order (one thread), so that the map is
-//! the same every time.
+//! `1 / (1 + a d^2b)`, whose `a` and `b` are fitted (K. Levenberg,
+//! Q. Appl. Math. 1944, 2, 164; D. W. Marquardt, J. Soc. Ind. Appl. Math. 1963, 11, 431) to `1`
+//! below `min_dist` and `exp(-(d - min_dist))` above it, by stochastic gradient descent: every
+//! edge is drawn in proportion to its weight over the epochs, both its ends move (gradients cut
+//! off at 4), five other points drawn at random push the first end away, and the step falls
+//! linearly from 1 to 0. The start is the classical scaling of the same distances scaled to 10,
+//! and the random draws come from a seeded generator in a fixed order (one thread), so that the
+//! map is the same every time.
 //!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!

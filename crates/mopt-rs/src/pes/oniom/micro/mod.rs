@@ -14,8 +14,7 @@
 //! environment held. Every relaxation runs to
 //! convergence. The mode kill of [`crate::pes::microiter`] (the check of the lowest curvature
 //! of the environment and the removal of its negative-curvature modes) is off by default: the
-//! low layer is not mode-killed, the core is, by the mode kill of its optimizer (user,
-//! 2026-11-20; on 5696 atoms with OpenMM the check took 40 Hessian-vector products per
+//! low layer is not mode-killed, the core is, by the mode kill of its optimizer (on 5696 atoms with OpenMM the check took 40 Hessian-vector products per
 //! relaxation). `micro_mode_kill=N` turns it on for the first relaxation and every Nth.
 //!
 //! Options of the relaxations:
@@ -261,7 +260,7 @@ impl Default for MicroOniomSettings {
                 gradient_tolerance: 3.0e-4,
                 rms_tolerance: 2.0e-4,
                 max_step: 0.3,
-                // The low layer is not mode-killed by default (user, 2026-11-20): the core
+                // The low layer is not mode-killed by default: the core
                 // is, by its optimizer; `micro_mode_kill=N` turns this one on.
                 mode_kill: crate::pes::microiter::ModeKill {
                     enabled: false,

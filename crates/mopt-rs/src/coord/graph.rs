@@ -5,7 +5,7 @@
 //! The bonds are those of [`BondConnectivity`] (minimum-image distances within a scale of the
 //! sum of the covalent radii). The classes start from the elements and are refined by the
 //! classes of the neighbours until the partition is stable (the colour refinement of
-//! Weisfeiler and Lehman); a class is named by the rank of its signature among the sorted
+//! Weisfeiler and Leman); a class is named by the rank of its signature among the sorted
 //! signatures, so two isomorphic graphs give their atoms the same class names. Isomorphism is
 //! decided by a backtracking search that maps atoms only to atoms of the same class and keeps
 //! the bonds among the atoms mapped so far.

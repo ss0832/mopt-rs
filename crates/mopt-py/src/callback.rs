@@ -53,7 +53,7 @@ fn attribute(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<Option<String>> {
 impl PyCallbackTerm {
     /// Term `label` calling `callback`, with the frame and history its attributes declare.
     pub fn new(label: &str, callback: Py<PyAny>) -> PyResult<Self> {
-        let (frame, history) = Python::with_gil(|py| -> PyResult<(Frame, History)> {
+        let (frame, history) = Python::attach(|py| -> PyResult<(Frame, History)> {
             let obj = callback.bind(py);
             let bad = |what: &str, value: &str, allowed: &str| {
                 PyValueError::new_err(format!(
@@ -109,7 +109,7 @@ impl PyCallbackTerm {
             let context = format!("Python term '{}'", self.label);
             super::interrupt::from_python(&context, &e, MoptError::calc)
         };
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let r = self
                 .callback
                 .call1(py, (positions, cell, iteration, need_hessian))

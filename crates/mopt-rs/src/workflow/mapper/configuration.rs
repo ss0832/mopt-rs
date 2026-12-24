@@ -180,6 +180,21 @@ impl Configuration {
         }
     }
 
+    /// The mass-weighted distance to `other` as the arc lengths of an IRC count it
+    /// (amu^(1/2) Bohr, after superposition); the Euclidean distance of points of plain
+    /// variables.
+    pub fn mass_weighted_distance(&self, other: &Self) -> MoptResult<f64> {
+        match (self, other) {
+            (Self::Structure(a), Self::Structure(b)) => {
+                Ok(crate::analysis::path_map::mass_weighted_distance(a, b)?
+                    * crate::domain::Units::ANGSTROM_TO_BOHR)
+            }
+            _ => self
+                .variable_distance(other)
+                .ok_or_else(|| MoptError::config("two points of different kinds have no distance")),
+        }
+    }
+
     /// The point as one frame with `comment`: an xyz frame (Angstrom) for a structure; the
     /// number of variables, the comment, and `name value` lines for plain variables.
     pub fn frame(&self, comment: &str) -> String {

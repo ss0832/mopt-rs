@@ -108,6 +108,9 @@
 //!   Hessian contraction ([`EeqbcDerivatives::second`]) has `M U` from the tangents `z_U` and
 //!   `M^T U` as one more right-hand side of that adjoint.
 //!
+//! Reference: EEQ-BC, Froitzheim, Müller, Hansen, Grimme, J. Chem. Phys. 2025, 162, 214109,
+//! doi:10.1063/5.0268978.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs 2.2.0).
 //!
 //! This file is part of mopt-rs.

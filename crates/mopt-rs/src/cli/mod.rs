@@ -31,6 +31,8 @@ pub mod confsearch_files;
 pub mod confsearch_jobs;
 pub mod confsearch_settings;
 pub mod constraints;
+// `edamain`: distortion, interaction and its parts of the fragments of a structure or path.
+pub mod edamain;
 pub mod etmain;
 pub mod follow;
 pub mod freqmain;
@@ -47,6 +49,8 @@ pub mod irc;
 pub mod ircmain;
 // `run_mapper`: the reaction-network mapper.
 pub mod mapper;
+pub mod mapper_export;
+pub mod mapper_job_files;
 mod mapper_job_report;
 pub mod mapper_jobs;
 pub mod mapper_journals;
@@ -105,14 +109,19 @@ pub mod relaxedscan_resper;
 pub mod relaxedscan_scan;
 pub mod relaxedscan_settings;
 pub mod relaxedscan_targets;
+/// Mode kill within the seam of two states.
+pub mod seam_kill;
 // `run_automecp`: crossing points of two states from one structure (a run of the mapper).
 pub mod automecp;
 // Its page: the steps of the search, made like that of `run_autots`.
 pub mod automecp_report;
 // `run_biasopt`: the constants of bias potentials as parameters of a model.
 pub mod biasopt;
+mod biasopt_ligand;
+mod biasopt_ranking;
 // `run_bde`: bond dissociation energies of a molecule.
 pub mod bde;
+pub mod model_ligand;
 pub mod moledit;
 pub mod moledit_ops;
 // `run_descriptors`: the electronic descriptors from the orbitals and energies of a calculator.
@@ -183,6 +192,7 @@ pub fn run_command_with_parts(
 ) -> i32 {
     crate::core_infra::parallelism::deterministic_linear_algebra();
     let console = Logger::console(Level::Info);
+    let started = std::time::Instant::now();
     let evaluations_before = registry.counts();
     let wanted = canonical_command(command);
     let Some(&(name, implemented, feature, options)) =
@@ -315,6 +325,15 @@ pub fn run_command_with_parts(
             }
             Ok(false)
         }),
+        "edamain" => edamain::EdamainConfig::from_args(&parsed)
+            .and_then(|mut c| {
+                if restart.is_some() && c.inputs.len() != 1 {
+                    return Err(MoptError::parse("--restart continues one run (one input)"));
+                }
+                c.restart_dir = restart.clone();
+                edamain::run_with(&c, Path::new("."), Some(Level::Info), registry)
+            })
+            .map(|_| false),
         "etmain" => etmain::EtmainConfig::from_args(&parsed)
             .and_then(|mut c| {
                 if restart.is_some() && c.base.inputs.len() != 1 {
@@ -383,6 +402,21 @@ pub fn run_command_with_parts(
                 autots::run_with(&c, Path::new("."), Some(Level::Info), registry)
             })
             .map(|_| false),
+        "run_mapper" if parsed.get_opt_str("export").is_some() => {
+            // The structures and paths of a run as an archive: nothing is computed.
+            mapper_export::export(Path::new(parsed.get_str("export", ""))).map(|x| {
+                for note in &x.notes {
+                    console.warn(&format!("run_mapper --export: {note}"));
+                }
+                let [eq, ts, other, paths] = x.counts;
+                console.info(&format!(
+                    "run_mapper: {eq} minima, {ts} transition states, {other} other node(s) and \
+                     {paths} path(s) are in {}",
+                    x.file.display()
+                ));
+                false
+            })
+        }
         "run_mapper" => match parsed.get_opt_str("report") {
             // The report of a run again from its files: nothing is computed.
             Some(dir) => mapper_report::rewrite(Path::new(dir), parsed.get_list("report_options"))
@@ -527,6 +561,8 @@ pub fn run_command_with_parts(
             exit_code(&e)
         }
     };
+    // The last lines of every command, however it ended (each `mopt.log` ends with its own).
+    console.info(&crate::core_infra::clock::end_lines(started));
     console.flush();
     // The next command of the process (Python, MCP) writes its log as usual.
     crate::core_infra::log::console_to_stderr(false);
@@ -593,7 +629,13 @@ fn parse_with_settings(
         (None, None) => None,
     };
     let parsed = match &config {
-        Some(f) => settings::merge(settings::read_settings(f, options)?, cli),
+        Some(f) => {
+            let mut kept = settings::read_settings(f, options)?;
+            if let ("run_autots", Some(dir)) = (name, &restart) {
+                autots::settings_of_restart(&mut kept, dir);
+            }
+            settings::merge(kept, cli)
+        }
         None => cli,
     };
     if let Some(path) = flags.dump {

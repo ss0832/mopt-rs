@@ -161,6 +161,51 @@ pub fn node_gibbs(network: &Network, node: &Node, at: &FreeEnergyConditions) -> 
     }
 }
 
+/// The entropy (Hartree/K) of `node` in the free energy that [`node_gibbs`] gives it, at the
+/// conditions `at`: with it the free energy at another temperature follows from
+/// `G(T) = G(T0) - (T - T0) S`, the enthalpy `H = G(T0) + T0 S` and the entropy taken as they are
+/// at `T0` (their heat capacity is left out). `None` where the free energy kept in the node is not
+/// the one of these conditions.
+pub fn node_entropy(network: &Network, node: &Node, at: &FreeEnergyConditions) -> Option<f64> {
+    let tst = Tst::new(QrrhoSettings::default());
+    let one = |system: &MolecularSystem, w: &[f64], energy: f64, multiplicity: u32| {
+        let t = tst
+            .thermochemistry(system, w, energy, multiplicity, None, &at.conditions())
+            .ok()?;
+        Some((t.gibbs.total, t.entropy.total))
+    };
+    let (gibbs, entropy) = match &node.kind {
+        NodeKind::Minimum | NodeKind::TransitionState => {
+            let sys = node.system.structure()?;
+            let w = wavenumbers(sys, &node.frequencies)?;
+            one(sys, w, node.energy, node.state.multiplicity)?
+        }
+        NodeKind::Crossing { states, .. } => {
+            let w = node.frequencies.as_deref()?;
+            one(
+                node.system.structure()?,
+                w,
+                node.energy,
+                crossing_degeneracy(states),
+            )?
+        }
+        NodeKind::Dissociated if !node.parts.is_empty() => {
+            let mut sum = (0.0, 0.0);
+            for part in &node.parts {
+                let f = network.fragments.get(part.fragment)?;
+                let w = wavenumbers(&f.system, &f.frequencies)?;
+                let (g, s) = one(&f.system, w, f.energy, f.multiplicity)?;
+                sum = (sum.0 + g, sum.1 + s);
+            }
+            sum
+        }
+        _ => return None,
+    };
+    // The conditions of an older run may not be known: its free energies say whether they are
+    // these.
+    ((node.free_energy? - gibbs).abs() < 1e-7).then_some(entropy)
+}
+
 /// Fill the free energy of every node of `network` that has none and whose vibrations are
 /// known; the number of nodes filled.
 pub fn fill(network: &mut Network, at: &FreeEnergyConditions) -> usize {
@@ -260,6 +305,40 @@ mod tests {
     }
 
     #[test]
+    fn the_entropy_carries_a_free_energy_to_another_temperature() {
+        use super::super::network::{ElectronicState, Level, Origin};
+        let w = vec![1600.0, 3650.0, 3750.0];
+        let sys = water();
+        let room = FreeEnergyConditions::at(298.15);
+        let state = ElectronicState::of(&sys, 0);
+        let mut node = Node::new(
+            NodeKind::Minimum,
+            Level::Exploration,
+            sys.clone().into(),
+            -76.0,
+            state,
+            Origin::default(),
+        );
+        node.frequencies = Some(w.clone());
+        node.free_energy = gibbs(&sys, &w, -76.0, 1, &room).ok();
+        let network = Network::new(sys.elements.to_vec());
+        let s = node_entropy(&network, &node, &room).unwrap();
+        // The entropy of steam at 298.15 K is 45.1 cal/(mol K).
+        let cal = s * crate::domain::Units::HARTREE_TO_KCAL_MOL * 1000.0;
+        assert!((cal - 45.1).abs() < 0.5, "{cal}");
+        // Against the free energy computed at the other temperature: what is left out is
+        // Cp (T - T0)^2 / 2 T0, about 0.03 kcal/mol for 50 K.
+        let line = node.free_energy.unwrap() - 50.0 * s;
+        let exact = gibbs(&sys, &w, -76.0, 1, &FreeEnergyConditions::at(348.15)).unwrap();
+        let off = (line - exact) * crate::domain::Units::HARTREE_TO_KCAL_MOL;
+        assert!(off > 0.0 && off < 0.05, "{off}");
+        // A free energy of other conditions has no entropy here.
+        assert!(node_entropy(&network, &node, &FreeEnergyConditions::at(300.0)).is_none());
+        node.free_energy = None;
+        assert!(node_entropy(&network, &node, &room).is_none());
+    }
+
+    #[test]
     fn the_free_energy_depends_on_temperature_and_pressure() {
         let w = [1600.0, 3650.0, 3750.0];
         let room = FreeEnergyConditions::at(298.15);
@@ -306,7 +385,11 @@ mod tests {
             super::super::network::CrossingKind::Mecp
         };
         let mut node = Node::new(
-            NodeKind::Crossing { kind, states },
+            NodeKind::Crossing {
+                kind,
+                states,
+                order: 0,
+            },
             super::super::network::Level::Exploration,
             sys.into(),
             -76.0,

@@ -16,7 +16,7 @@
 //! `omega = sqrt(2a)` in the mass-weighted coordinate. Exact for two displaced harmonic states
 //! of one frequency along one coordinate.
 //!
-//! **Scher-Holstein (eqn (4.12)-(4.16)).** With `y = h nu / 2 k_B T` and `r = dE_in0 /
+//! **Scher-Holstein (eqn (4.12)-(4.16); H. Scher, T. Holstein, Philos. Mag. B 1981, 44, 343).** With `y = h nu / 2 k_B T` and `r = dE_in0 /
 //! lambda_in`:
 //!
 //! ```text

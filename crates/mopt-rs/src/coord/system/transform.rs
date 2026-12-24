@@ -9,6 +9,9 @@
 //! Finite internal steps are back-transformed iteratively until the displacement measured by the
 //! coordinate system matches the requested one.
 //!
+//! References: P. Pulay, G. Fogarasi, J. Chem. Phys. 1992, 96, 2856; C. Peng, P. Y. Ayala, H. B.
+//! Schlegel, M. J. Frisch, J. Comput. Chem. 1996, 17, 49.
+//!
 //! MultiOptPy: `Coordinate/redundant_coordinate.py` (`calc_G_mat`, `calc_inv_G_mat`,
 //!  `calc_inv_B_mat`, `calc_int_grad_from_pBmat`, `calc_cart_grad_from_pBmat`,
 //!  `calc_cart_hess_from_pBmat_for_non_stationary_point`).

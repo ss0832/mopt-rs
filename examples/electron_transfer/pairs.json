@@ -1,0 +1,412 @@
+{
+ "about": "Electron self-exchange pairs. charges and multiplicities of one molecule without the moving electron, and multiplicity with it; distance (Angstrom) of the centres. The complexes: experiment and EDEEL at the UwB97X-D/def2-TZVP//def2-SV(P) level with C-PCM water from Tables 1 and 2 of A. Mutsuji, K. Saita, S. Maeda, RSC Adv. 2023, 13, 32097, doi:10.1039/D3RA05784D.",
+ "pairs": [
+  {
+   "name": "V_aq",
+   "build": [
+    "hexaaqua",
+    "V",
+    2.05
+   ],
+   "charges": 3,
+   "multiplicities": [
+    3,
+    4
+   ],
+   "distance": 5.76,
+   "medium": "water",
+   "log10_k_experiment": -2.0,
+   "edeel_dft": {
+    "log10_k": 1.1,
+    "lambda_eV": 4.02,
+    "coupling_eV": 0.23
+   }
+  },
+  {
+   "name": "Cr_aq",
+   "build": [
+    "hexaaqua",
+    "Cr",
+    2.05
+   ],
+   "charges": 3,
+   "multiplicities": [
+    4,
+    5
+   ],
+   "distance": 5.74,
+   "medium": "water",
+   "log10_k_experiment": -4.7,
+   "edeel_dft": {
+    "log10_k": -4.3,
+    "lambda_eV": 5.45,
+    "coupling_eV": 0.27
+   }
+  },
+  {
+   "name": "Fe_aq",
+   "build": [
+    "hexaaqua",
+    "Fe",
+    2.06
+   ],
+   "charges": 3,
+   "multiplicities": [
+    6,
+    5
+   ],
+   "distance": 5.72,
+   "medium": "water",
+   "log10_k_experiment": 0.0,
+   "edeel_dft": {
+    "log10_k": 0.2,
+    "lambda_eV": 4.29,
+    "coupling_eV": 0.24
+   }
+  },
+  {
+   "name": "Co_aq",
+   "build": [
+    "hexaaqua",
+    "Co",
+    2.02
+   ],
+   "charges": 3,
+   "multiplicities": [
+    5,
+    4
+   ],
+   "distance": 5.53,
+   "medium": "water",
+   "log10_k_experiment": 0.7,
+   "edeel_dft": {
+    "log10_k": 1.0,
+    "lambda_eV": 4.1,
+    "coupling_eV": 0.24
+   }
+  },
+  {
+   "name": "Ru_aq",
+   "build": [
+    "hexaaqua",
+    "Ru",
+    2.08
+   ],
+   "charges": 3,
+   "multiplicities": [
+    2,
+    1
+   ],
+   "distance": 5.78,
+   "medium": "water",
+   "log10_k_experiment": 1.8,
+   "edeel_dft": {
+    "log10_k": 1.1,
+    "lambda_eV": 4.01,
+    "coupling_eV": 0.23
+   }
+  },
+  {
+   "name": "Co_NH3",
+   "build": [
+    "hexaammine",
+    "Co",
+    2.05
+   ],
+   "charges": 3,
+   "multiplicities": [
+    1,
+    4
+   ],
+   "distance": 7.68,
+   "medium": "water",
+   "log10_k_experiment": -7.0,
+   "edeel_dft": {
+    "log10_k": -6.9,
+    "lambda_eV": 5.26,
+    "coupling_eV": 0.07
+   }
+  },
+  {
+   "name": "Ru_NH3",
+   "build": [
+    "hexaammine",
+    "Ru",
+    2.13
+   ],
+   "charges": 3,
+   "multiplicities": [
+    2,
+    1
+   ],
+   "distance": 7.39,
+   "medium": "water",
+   "log10_k_experiment": 3.6,
+   "edeel_dft": {
+    "log10_k": 6.9,
+    "lambda_eV": 2.01,
+    "coupling_eV": 0.07
+   }
+  },
+  {
+   "name": "Ru_NH3_py",
+   "build": [
+    "pentaammine_pyridine",
+    "Ru",
+    2.13
+   ],
+   "charges": 3,
+   "multiplicities": [
+    2,
+    1
+   ],
+   "distance": 9.51,
+   "medium": "water",
+   "log10_k_experiment": 5.7,
+   "edeel_dft": {
+    "log10_k": 8.6,
+    "lambda_eV": 1.65,
+    "coupling_eV": 0.08
+   }
+  },
+  {
+   "name": "Co_en",
+   "build": [
+    "tris_ethylenediamine",
+    "Co",
+    2.05
+   ],
+   "charges": 3,
+   "gxtb_options": [
+    "scf=second_order"
+   ],
+   "multiplicities": [
+    1,
+    4
+   ],
+   "distance": 7.96,
+   "medium": "water",
+   "log10_k_experiment": -4.1,
+   "edeel_dft": {
+    "log10_k": -5.5,
+    "lambda_eV": 4.86,
+    "coupling_eV": 0.05
+   }
+  },
+  {
+   "name": "Ru_en",
+   "build": [
+    "tris_ethylenediamine",
+    "Ru",
+    2.13
+   ],
+   "charges": 3,
+   "multiplicities": [
+    2,
+    1
+   ],
+   "distance": 8.02,
+   "medium": "water",
+   "log10_k_experiment": 4.4,
+   "edeel_dft": {
+    "log10_k": 7.1,
+    "lambda_eV": 1.9,
+    "coupling_eV": 0.06
+   }
+  },
+  {
+   "name": "Fe_bpy",
+   "build": [
+    "tris_bipyridine",
+    "Fe",
+    1.98
+   ],
+   "charges": 3,
+   "multiplicities": [
+    2,
+    1
+   ],
+   "distance": 9.08,
+   "medium": "water",
+   "log10_k_experiment": 8.5,
+   "edeel_dft": {
+    "log10_k": 11.9,
+    "lambda_eV": 0.87,
+    "coupling_eV": 0.13
+   }
+  },
+  {
+   "name": "Co_bpy",
+   "build": [
+    "tris_bipyridine",
+    "Co",
+    2.03
+   ],
+   "charges": 3,
+   "gxtb_options": [
+    "scf=second_order"
+   ],
+   "multiplicities": [
+    1,
+    4
+   ],
+   "multiplicities_crossing": [
+    1,
+    2
+   ],
+   "distance": 8.75,
+   "medium": "water",
+   "log10_k_experiment": 1.3,
+   "edeel_dft": {
+    "log10_k": 2.2,
+    "lambda_eV": 3.24,
+    "coupling_eV": 0.1
+   }
+  },
+  {
+   "name": "Ru_bpy",
+   "build": [
+    "tris_bipyridine",
+    "Ru",
+    2.07
+   ],
+   "charges": 3,
+   "multiplicities": [
+    2,
+    1
+   ],
+   "distance": 8.91,
+   "medium": "water",
+   "log10_k_experiment": 9.1,
+   "edeel_dft": {
+    "log10_k": 11.8,
+    "lambda_eV": 0.97,
+    "coupling_eV": 0.1
+   }
+  },
+  {
+   "name": "ferrocene",
+   "build": [
+    "metallocene",
+    "Fe",
+    1.66
+   ],
+   "charges": 1,
+   "multiplicities": [
+    2,
+    1
+   ],
+   "distance": 7.0,
+   "medium": "35.94,1.806,0.34",
+   "distances": [
+    7.0,
+    7.3,
+    7.6,
+    7.9,
+    8.2
+   ]
+  },
+  {
+   "name": "cobaltocene",
+   "build": [
+    "metallocene",
+    "Co",
+    1.72
+   ],
+   "charges": 1,
+   "multiplicities": [
+    1,
+    2
+   ],
+   "distance": 7.0,
+   "medium": "35.94,1.806,0.34",
+   "distances": [
+    7.0,
+    7.3,
+    7.6,
+    7.9,
+    8.2
+   ]
+  },
+  {
+   "name": "TCNE",
+   "build": [
+    "tcne"
+   ],
+   "charges": 0,
+   "multiplicities": [
+    1,
+    2
+   ],
+   "distance": 3.4,
+   "medium": "35.94,1.806,0.34",
+   "distances": [
+    3.4,
+    3.7,
+    4.0,
+    4.3,
+    4.6
+   ]
+  },
+  {
+   "name": "benzoquinone",
+   "build": [
+    "benzoquinone"
+   ],
+   "charges": 0,
+   "multiplicities": [
+    1,
+    2
+   ],
+   "distance": 3.4,
+   "medium": "35.94,1.806,0.34",
+   "distances": [
+    3.4,
+    3.7,
+    4.0,
+    4.3,
+    4.6
+   ]
+  },
+  {
+   "name": "TTF",
+   "build": [
+    "tetrathiafulvalene"
+   ],
+   "charges": 1,
+   "multiplicities": [
+    2,
+    1
+   ],
+   "distance": 3.5,
+   "medium": "35.94,1.806,0.34",
+   "distances": [
+    3.5,
+    3.8,
+    4.1,
+    4.4,
+    4.7
+   ]
+  },
+  {
+   "name": "TMPD",
+   "build": [
+    "tmpd"
+   ],
+   "charges": 1,
+   "multiplicities": [
+    2,
+    1
+   ],
+   "distance": 4.2,
+   "medium": "35.94,1.806,0.34",
+   "distances": [
+    4.2,
+    4.5,
+    4.8,
+    5.1,
+    5.4
+   ]
+  }
+ ]
+}

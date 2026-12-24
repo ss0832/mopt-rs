@@ -36,6 +36,8 @@
 //! Copyright (C) 2023-2026 ss0832
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
+use faer::Col;
+
 use super::configuration::Configuration;
 use super::dissociation::dissociation_of;
 use super::method::{
@@ -71,6 +73,43 @@ fn channel_end(
             dissociation: Some(d),
         }),
     )
+}
+
+/// How far (Bohr, the root mean square over the atoms after superposition; 0.2 Angstrom) a
+/// transition state may lie from the point of the path that led to it and still be the end of
+/// the path. A search at order 1 can go far from its start, to a transition state the path does
+/// not come near.
+const LINK_DISTANCE_BOHR: f64 = 0.378;
+
+/// The same for a point of plain variables: a part of the way from the first transition state.
+const LINK_DISTANCE_PART: f64 = 0.1;
+
+/// How far (Hartree; 1 kJ/mol) the point of the path may lie below the transition state it is
+/// said to end at. An IRC only runs down, so it reaches a transition state from above; what it
+/// may have lost is the little of the first steps off the ridge.
+const LINK_BELOW_HARTREE: f64 = 3.8e-4;
+
+/// Whether the transition state `ts`, found by a search from the point `at` (of energy `energy`)
+/// of a side of the IRC that starts at `first`, is where that side ends: close to the point, and
+/// not above it.
+fn ends_at(
+    ts: &Stationary,
+    at: &Configuration,
+    energy: f64,
+    first: Option<&Configuration>,
+) -> MoptResult<bool> {
+    if ts.energy - energy > LINK_BELOW_HARTREE {
+        return Ok(false);
+    }
+    if let (Some(a), Some(b)) = (ts.system.structure(), at.structure()) {
+        let (_, rmsd) = crate::coord::alignment::kabsch_align_bohr(a, b, false)?;
+        return Ok(rmsd <= LINK_DISTANCE_BOHR);
+    }
+    let way = first.and_then(|f| f.variable_distance(at));
+    Ok(match (ts.system.variable_distance(at), way) {
+        (Some(d), Some(way)) => d <= LINK_DISTANCE_PART * way,
+        _ => false,
+    })
 }
 
 /// How many transition states a chain of TS–TS links may have beyond the first one
@@ -119,6 +158,76 @@ pub fn follow_guesses(
     guesses: &[Guess],
     outcome: &mut JobOutcome,
 ) -> MoptResult<bool> {
+    follow_guesses_on(job, ctx, guesses, &[], outcome)
+}
+
+/// The direction of `path` at its point closest to `at`: from the point before to the one after,
+/// each superposed on `at` (a structure). `None` where the path has no two points there.
+pub fn direction_on(path: &[PathPoint], at: &Configuration) -> MoptResult<Option<Col<f64>>> {
+    let Some((points, k)) = seen_from(path, at)? else {
+        return Ok(None);
+    };
+    let (before, after) = (k.saturating_sub(1), (k + 1).min(points.len() - 1));
+    let d = &points[after].0 - &points[before].0;
+    Ok((d.norm_l2() > 1e-8).then_some(d))
+}
+
+/// The point of `path` closest to `at` (structures superposed; `None`: an empty path).
+pub fn nearest_point(path: &[PathPoint], at: &Configuration) -> MoptResult<Option<usize>> {
+    Ok(seen_from(path, at)?.map(|(_, k)| k))
+}
+
+/// The points of a path in the frame of a structure, with their distances from it.
+type SeenFrom = Vec<(Col<f64>, f64)>;
+
+/// The points of `path` in the frame of `at` with their distances from it, and the number of
+/// the closest.
+fn seen_from(path: &[PathPoint], at: &Configuration) -> MoptResult<Option<(SeenFrom, usize)>> {
+    let mut points = Vec::with_capacity(path.len());
+    for p in path {
+        points.push(match (p.system.structure(), at.structure()) {
+            (Some(s), Some(a)) => {
+                let (aligned, d) = crate::coord::alignment::kabsch_align_bohr(s, a, false)?;
+                (aligned.coords_flat_bohr(), d)
+            }
+            _ => match p.system.variable_distance(at) {
+                Some(d) => (p.system.flat(), d),
+                None => return Ok(None),
+            },
+        });
+    }
+    let nearest = (0..points.len()).min_by(|&a, &b| points[a].1.total_cmp(&points[b].1));
+    Ok(nearest.map(|k| (points, k)))
+}
+
+/// [`follow_guesses`] of guesses that lie on `path`: its direction at each goes with the
+/// transition-state search.
+pub fn follow_guesses_on(
+    job: &Job,
+    ctx: &mut JobContext<'_>,
+    guesses: &[Guess],
+    path: &[PathPoint],
+    outcome: &mut JobOutcome,
+) -> MoptResult<bool> {
+    if matches!(
+        ctx.jobs.saddle_searches(),
+        super::peak::SaddleSearches::None
+    ) {
+        // Guesses without a path: there is nothing to keep in the place of what is not searched.
+        if !guesses.is_empty() {
+            ctx.jobs.note(&format!(
+                "Job {}: {} without a path are left out; transition states are not searched \
+                 (ts_searches=none).",
+                job.id,
+                if guesses.len() == 1 {
+                    "1 guess".to_string()
+                } else {
+                    format!("{} guesses", guesses.len())
+                }
+            ));
+        }
+        return Ok(true);
+    }
     let mut tried: Vec<Tried> = Vec::new();
     for (k, guess) in guesses.iter().enumerate() {
         if ctx.jobs.stop_requested() {
@@ -130,6 +239,7 @@ pub fn follow_guesses(
                 label: format!("TS guess {}", k + 1),
                 stage: Stage::Saddle,
                 terms: Vec::new(),
+                along: direction_on(path, &guess.system)?,
             },
             ctx.frames,
         )?;
@@ -184,7 +294,8 @@ pub fn follow_guesses(
 /// the slope of the energy along the path has a local minimum below a hundredth of its
 /// largest value on the side: a near stop of the path, where it passed close to a stationary
 /// point (another transition state that it ran off along the unstable direction of the ridge,
-/// or a shallow minimum that lies off the path).
+/// or a shallow minimum that lies off the path). The small slopes next to the start are no
+/// stop: the path has to have left it, with a slope of a tenth of the largest one.
 fn shoulder(arc_lengths: &[f64], energies: &[f64], before: usize) -> Option<usize> {
     let n = arc_lengths.len().min(energies.len()).min(before);
     if n < 5 {
@@ -205,8 +316,9 @@ fn shoulder(arc_lengths: &[f64], energies: &[f64], before: usize) -> Option<usiz
         .copied()
         .filter(|s| s.is_finite())
         .fold(0.0_f64, f64::max);
+    let away = slope.iter().position(|&s| s >= 0.1 * top)?;
     // slope[k] is between points k and k + 1; the last two slopes lead into the end.
-    (1..slope.len().saturating_sub(2))
+    (away + 1..slope.len().saturating_sub(2))
         .find(|&k| {
             slope[k].is_finite()
                 && slope[k] < 0.01 * top
@@ -229,17 +341,76 @@ enum LinkEnd {
     Unsettled,
 }
 
+/// The transition state that the point `at` (of energy `energy`), the converged end of a side,
+/// already is: a node of the network, or one of this job that gave a reaction.
+fn known_saddle(
+    ctx: &JobContext<'_>,
+    at: &Configuration,
+    energy: f64,
+    tried: &[Tried],
+) -> MoptResult<Option<(Stationary, SaddleEnd)>> {
+    let point = Stationary {
+        index_wavenumbers: None,
+        system: at.clone(),
+        energy,
+        wavenumbers: None,
+        dissociation: None,
+    };
+    if let Some(known) = ctx.network.find_same_in(
+        &NodeKind::TransitionState,
+        Level::Exploration,
+        at,
+        energy,
+        ctx.matcher,
+        ctx.state.as_ref(),
+    )? {
+        return Ok(Some((point, SaddleEnd::Known(known))));
+    }
+    Ok(tried_before(tried, &point, ctx.matcher)?
+        .and_then(|t| Some((t.ts.clone(), SaddleEnd::Reaction(t.reaction?)))))
+}
+
+/// Follow `found`, a transition state met while looking for the end of an IRC but not that end,
+/// as a reaction of its own when neither the network nor this job has it. `false` when the run
+/// was stopped.
+fn follow_apart(
+    job: &Job,
+    ctx: &mut JobContext<'_>,
+    found: Stationary,
+    label: &str,
+    depth: usize,
+    tried: &mut Vec<Tried>,
+    outcome: &mut JobOutcome,
+) -> MoptResult<bool> {
+    let known = ctx.network.find_same_in(
+        &NodeKind::TransitionState,
+        Level::Exploration,
+        &found.system,
+        found.energy,
+        ctx.matcher,
+        ctx.state.as_ref(),
+    )?;
+    if known.is_some() || tried_before(tried, &found, ctx.matcher)?.is_some() {
+        return Ok(true);
+    }
+    let followed = follow_ts(job, ctx, found, label, depth + 1, tried, outcome)?;
+    Ok(!matches!(followed, Followed::Stopped))
+}
+
 /// The end of `branch`, a side of the IRC of the transition state from `label` that reached
 /// a point `at` (its point `index`: the end, or a near stop on the way) with one negative
 /// curvature: another transition state (a TS–TS link), optimized at order 1 from there and
 /// followed in its turn, or a known one; or, where the side has a shoulder before it that is a
-/// shallow minimum, that minimum.
+/// shallow minimum, that minimum. A transition state that the search finds away from the point
+/// or above it ([`ends_at`]) is not where the side ends: it is followed as a reaction of its own
+/// and the end of the side is minimized as usual. `energy` is the energy at `at`.
 #[allow(clippy::too_many_arguments)]
 fn link_end(
     job: &Job,
     ctx: &mut JobContext<'_>,
     branch: &IrcBranch,
     at: &Configuration,
+    energy: f64,
     index: usize,
     label: &str,
     depth: usize,
@@ -253,6 +424,7 @@ fn link_end(
             label: format!("TS at the {side} end of the IRC of the TS from {label}"),
             stage: Stage::Saddle,
             terms: Vec::new(),
+            along: None,
         },
         ctx.frames,
     )?;
@@ -273,6 +445,23 @@ fn link_end(
         wavenumbers: None,
         dissociation: None,
     };
+    if !ends_at(&found, at, energy, branch.frames.first())? {
+        ctx.jobs.note(&format!(
+            "Job {}: the search at the {side} side of the IRC of the TS from {label} went to a \
+             transition state that the path does not reach ({:.1} kJ/mol above its point); it is \
+             a reaction of its own, and the end of the side is minimized.",
+            job.id,
+            (found.energy - energy) * crate::domain::Units::HARTREE_TO_KJ_MOL
+        ));
+        let apart = format!("the TS near the {side} side of the IRC of {label}");
+        return Ok(
+            if follow_apart(job, ctx, found, &apart, depth, tried, outcome)? {
+                LinkEnd::Unsettled
+            } else {
+                LinkEnd::Stopped
+            },
+        );
+    }
     // A shoulder before the end: a tight minimization from it; a minimum above the
     // transition state at the end is a shallow minimum the path went past.
     if let Some(k) = shoulder(&branch.side.arc_lengths, &branch.side.energies, index) {
@@ -286,6 +475,7 @@ fn link_end(
                     label: format!("shoulder of the {side} side of the IRC of the TS from {label}"),
                     stage: Stage::Minimum,
                     terms: Vec::new(),
+                    along: None,
                 },
                 ctx.frames,
             )?;
@@ -306,25 +496,9 @@ fn link_end(
                     wavenumbers: m.wavenumbers,
                     dissociation: None,
                 };
-                if ctx
-                    .network
-                    .find_same_in(
-                        &NodeKind::TransitionState,
-                        Level::Exploration,
-                        &found.system,
-                        found.energy,
-                        ctx.matcher,
-                        ctx.state.as_ref(),
-                    )?
-                    .is_none()
-                    && tried_before(tried, &found, ctx.matcher)?.is_none()
-                {
-                    let beyond = format!("the TS beyond the shoulder of {label}");
-                    if let Followed::Stopped =
-                        follow_ts(job, ctx, found, &beyond, depth + 1, tried, outcome)?
-                    {
-                        return Ok(LinkEnd::Stopped);
-                    }
+                let beyond = format!("the TS beyond the shoulder of {label}");
+                if !follow_apart(job, ctx, found, &beyond, depth, tried, outcome)? {
+                    return Ok(LinkEnd::Stopped);
                 }
                 return Ok(LinkEnd::Minimum(minimum));
             }
@@ -378,7 +552,7 @@ fn follow_higher(
     ctx: &mut JobContext<'_>,
     start: &Configuration,
     order: usize,
-    follow: &[faer::Col<f64>],
+    follow: &[Col<f64>],
     label: &str,
     depth: usize,
     tried: &mut Vec<Tried>,
@@ -472,7 +646,7 @@ fn follow_higher(
     ));
     let unstable: Vec<_> = modes.unstable.iter().take(order).cloned().collect();
     for (i, mode) in unstable.iter().enumerate() {
-        let others: Vec<faer::Col<f64>> = unstable
+        let others: Vec<Col<f64>> = unstable
             .iter()
             .enumerate()
             .filter(|(j, _)| *j != i)
@@ -525,7 +699,7 @@ pub fn follow_saddle_point(
     ctx: &mut JobContext<'_>,
     start: &Configuration,
     order: usize,
-    follow: &[faer::Col<f64>],
+    follow: &[Col<f64>],
     label: &str,
     outcome: &mut JobOutcome,
 ) -> MoptResult<bool> {
@@ -545,7 +719,7 @@ fn descend(
     ctx: &mut JobContext<'_>,
     start: &Configuration,
     order: usize,
-    follow: &[faer::Col<f64>],
+    follow: &[Col<f64>],
     label: &str,
     depth: usize,
     tried: &mut Vec<Tried>,
@@ -559,6 +733,7 @@ fn descend(
                     label: label.to_string(),
                     stage: Stage::Minimum,
                     terms: Vec::new(),
+                    along: None,
                 },
                 ctx.frames,
             )?;
@@ -697,6 +872,7 @@ fn confirm_bifurcations(
                     ),
                     stage: Stage::Minimum,
                     terms: Vec::new(),
+                    along: None,
                 },
                 ctx.frames,
             )?;
@@ -962,7 +1138,8 @@ fn follow_ts(
             if ctx.jobs.stop_requested() {
                 return Ok(Followed::Stopped);
             }
-            let negative = ctx.jobs.negative_curvatures(at)?;
+            let curvatures = ctx.jobs.negative_curvatures(at)?;
+            let negative = curvatures.map(|c| c.negative);
             let higher = ctx.jobs.higher_saddles().is_some();
             if let Some(order) = negative.filter(|&k| k >= 2 && !higher) {
                 // Without higher_saddles the saddle point is kept as a node (optimized at its
@@ -1019,8 +1196,31 @@ fn follow_ts(
                 }
                 break;
             }
-            if negative == Some(1) && index < branch.side.arc_lengths.len() {
-                match link_end(job, ctx, branch, at, index, label, depth, tried, outcome)? {
+            if negative == Some(1) {
+                let converged_end = index == branch.side.arc_lengths.len();
+                let energies = &branch.side.energies;
+                let Some(&energy) = energies.get(index).or(energies.last()) else {
+                    break;
+                };
+                // A side that converged at a transition state already known ends there, however
+                // weak its mode is; a minimization would leave it along that mode.
+                let known = if converged_end {
+                    known_saddle(ctx, at, energy, tried)?
+                } else {
+                    None
+                };
+                let weak = curvatures
+                    .and_then(|c| c.lowest_cm1)
+                    .is_some_and(|w| w > -ctx.jobs.irc_end_threshold_cm1());
+                let link = match known {
+                    Some((ts, which)) => LinkEnd::Saddle(ts, which),
+                    // The minimization decides about an end with a weak mode.
+                    None if converged_end && weak => break,
+                    None => link_end(
+                        job, ctx, branch, at, energy, index, label, depth, tried, outcome,
+                    )?,
+                };
+                match link {
                     LinkEnd::Stopped => return Ok(Followed::Stopped),
                     LinkEnd::Saddle(ts, which) => {
                         ctx.jobs.note(&format!(
@@ -1051,6 +1251,7 @@ fn follow_ts(
                 label: format!("IRC end ({})", branch.side.name),
                 stage: Stage::IrcEnd,
                 terms: Vec::new(),
+                along: None,
             },
             ctx.frames,
         )?;
@@ -1132,6 +1333,7 @@ fn follow_ts(
                         ctx,
                         branch,
                         &end.system,
+                        end.energy,
                         0,
                         label,
                         depth,
@@ -1246,4 +1448,28 @@ fn follow_ts(
     let index = outcome.reactions.len() - 1;
     tried[me].reaction = Some(index);
     Ok(Followed::Reaction(index))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shoulder;
+
+    /// Energies whose slopes over equal steps are `slopes`.
+    fn side(slopes: &[f64]) -> (Vec<f64>, Vec<f64>) {
+        let mut energies = vec![0.0];
+        for s in slopes {
+            energies.push(energies[energies.len() - 1] - 0.1 * s);
+        }
+        let arcs = (0..energies.len()).map(|k| 0.1 * k as f64).collect();
+        (arcs, energies)
+    }
+
+    #[test]
+    fn a_near_stop_lies_after_the_path_has_left_its_start() {
+        // The slopes next to the start are small and uneven; the stop is the second dip.
+        let (s, e) = side(&[1e-3, 5e-4, 2e-3, 0.3, 1.0, 0.4, 5e-3, 0.2, 0.6, 0.1]);
+        assert_eq!(shoulder(&s, &e, s.len()), Some(7));
+        let (s, e) = side(&[1e-3, 5e-4, 2e-3, 0.3, 1.0, 0.4, 0.2, 0.1, 0.05, 0.01]);
+        assert_eq!(shoulder(&s, &e, s.len()), None);
+    }
 }

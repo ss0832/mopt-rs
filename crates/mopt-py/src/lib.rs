@@ -21,6 +21,7 @@ mod network;
 // The parts of the conformation search.
 mod confsearch;
 mod dmf;
+mod eda;
 mod electron_transfer;
 mod ieip;
 // Ctrl-C while a run goes on.
@@ -685,7 +686,11 @@ impl PyOptimizer {
                 .map_err(err)?
                 .unwrap_or_default(),
             constraint_method_given: constraint_method.is_some(),
+            // Set by the crossing searches of the workflows; the class has no seams.
+            null_space_seam: false,
             model_hessian,
+            // As optmain: a model unless `model_hessian="identity"`.
+            start_from_model: true,
             model_hessian_interval,
             mode_kill: mode_kill.then(mopt_rs::opt::mode_kill::ModeKillSettings::default),
             crossing_check: crossing_check
@@ -872,7 +877,7 @@ impl PyOptimizer {
         }
         let inner = &self.inner;
         let r = py
-            .allow_threads(|| {
+            .detach(|| {
                 inner
                     .lock()
                     .map_err(|_| MoptError::config("optimizer state is poisoned"))
@@ -913,6 +918,8 @@ impl PyOptimizer {
                 .collect::<Vec<_>>(),
         )?;
         d.set_item("notes", r.notes)?;
+        // The gradient turned the axis of a dimer: the iteration is still to come.
+        d.set_item("turning_axis", self.lock()?.turning_axis())?;
         Ok(d)
     }
 
@@ -1005,7 +1012,7 @@ fn evaluate_flat(
     need_hessian: bool,
     excited_state: usize,
 ) -> PyResult<NativeResult> {
-    py.allow_threads(|| evaluate_native_flat(calc, sys, need_hessian, excited_state))
+    py.detach(|| evaluate_native_flat(calc, sys, need_hessian, excited_state))
         .map_err(err)
 }
 
@@ -1105,7 +1112,7 @@ fn native_orbitals(
         &settings.unwrap_or_default(),
     )
     .map_err(err)?;
-    let Some(found) = py.allow_threads(|| calc.orbitals(&sys)).map_err(err)? else {
+    let Some(found) = py.detach(|| calc.orbitals(&sys)).map_err(err)? else {
         return Ok(None);
     };
     let flat = |m: &Mat<f64>| -> Vec<f64> {
@@ -1155,7 +1162,7 @@ fn native_stress(
     )
     .map_err(err)?;
     let stress = py
-        .allow_threads(|| mopt_rs::pes::stress::stress_of(calc.as_ref(), &sys))
+        .detach(|| mopt_rs::pes::stress::stress_of(calc.as_ref(), &sys))
         .map_err(err)?;
     Ok(stress.iter().map(|row| row.to_vec()).collect())
 }
@@ -1244,7 +1251,7 @@ impl PyNativeEvaluator {
             multiplicity,
             cell_with_axes(cell_bohr, pbc)?,
         )?;
-        py.allow_threads(|| {
+        py.detach(|| {
             let mut guard = self
                 .calc
                 .lock()
@@ -1313,7 +1320,7 @@ fn evaluate_bias(
         .map_err(err)?;
     let n = sys.dof();
     let (mut e, mut g, mut h) = (0.0, vec![0.0; n], need_hessian.then(|| vec![0.0; n * n]));
-    py.allow_threads(|| -> Result<(), MoptError> {
+    py.detach(|| -> Result<(), MoptError> {
         let mut ctx = mopt_rs::pes::TermContext::at_iteration(iteration, &sys);
         ctx.time_au = time_au;
         for t in &terms {
@@ -1340,9 +1347,7 @@ fn check_dict<'py>(
     sys: &MolecularSystem,
     step: f64,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let c = py
-        .allow_threads(|| check_pes_term(term, sys, step))
-        .map_err(err)?;
+    let c = py.detach(|| check_pes_term(term, sys, step)).map_err(err)?;
     let d = PyDict::new(py);
     d.set_item("gradient_error", c.gradient_error)?;
     d.set_item("hessian_error", c.hessian_error)?;
@@ -1462,7 +1467,7 @@ fn bias_constant_derivatives<'py>(
     };
     let options = vec![(option.to_string(), args)];
     let all = py
-        .allow_threads(|| {
+        .detach(|| {
             let ctx = mopt_rs::pes::TermContext::at_iteration(iteration, &sys);
             let data = match (&h, &g0) {
                 (Some(h), Some(g0)) => Some(StationaryData {
@@ -1595,7 +1600,7 @@ fn version() -> &'static str {
 /// computes.
 #[pyfunction]
 fn chem_call(py: Python<'_>, request: String) -> String {
-    py.allow_threads(|| mopt_wasm::api::call(&request))
+    py.detach(|| mopt_wasm::api::call(&request))
 }
 
 /// Run one of the commands with `args` (without the program name); returns the exit code.
@@ -1724,6 +1729,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     strings::register(m)?;
     scan::register(m)?;
     kinetics::register(m)?;
+    eda::register(m)?;
     electron_transfer::register(m)?;
     xyz::register(m)?;
     oniom::register(m)?;

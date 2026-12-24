@@ -123,6 +123,18 @@ impl ParsedArgs {
         }
     }
 
+    /// As [`Self::get_f64`], for a value that must be above zero; `flag` names it in the message.
+    pub fn get_positive(&self, key: &str, flag: &str, default: f64) -> MoptResult<f64> {
+        let v = self.get_f64(key, default)?;
+        if v > 0.0 && v.is_finite() {
+            Ok(v)
+        } else {
+            Err(MoptError::config(format!(
+                "{flag}: a number above zero is needed, not {v}"
+            )))
+        }
+    }
+
     /// Return optional `f64` if explicitly provided.
     pub fn get_opt_f64(&self, key: &str) -> MoptResult<Option<f64>> {
         match self.values.get(key).and_then(|v| v.first()) {
@@ -551,7 +563,7 @@ mod tests {
         assert_eq!(parsed.positionals, vec!["SN2.xyz"]);
         assert_eq!(parsed.get_i64("elec", 0).unwrap(), -1);
         assert_eq!(parsed.get_list("manual_afir"), &["-150.0", "1-3", "6"]);
-        assert_eq!(parsed.get_str("model_hess", ""), "fischerd3old");
+        assert_eq!(parsed.get_str("model_hess", ""), "fischerd3old"); // (the name in this table)
         assert!(parsed.get_bool("freq", false));
         // A list of numbers that starts with a negative one is a value (the range of a scan).
         let parsed = p

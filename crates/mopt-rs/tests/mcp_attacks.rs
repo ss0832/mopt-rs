@@ -221,6 +221,39 @@ fn external_programs_and_code_need_allow_external() {
         let text = c.refused_tool("optmain", args);
         assert!(text.contains("--allow-external"), "{args}: {text}");
     }
+    // Classes of Python in the settings of the mapper, given or in a file.
+    std::fs::write(
+        root.join("rule.json"),
+        r#"{"mapper_settings":{"priority":"python:evil:Rule"}}"#,
+    )
+    .unwrap();
+    for args in [
+        r#"{"INPUT":["ar7.xyz"],"KEY":["method=python:evil:Rule"]}"#,
+        r#"{"INPUT":["ar7.xyz"],"KEY":["priority=python:evil:Rule"]}"#,
+        r#"{"INPUT":["ar7.xyz"],"KEY":["priority=PYTHON:os:system"]}"#,
+        r#"{"INPUT":["ar7.xyz"],"config_file":"rule.json","files":["rule.json"]}"#,
+    ] {
+        let text = c.refused_tool("run_mapper", &args.replace("KEY", "mapper_options"));
+        assert!(text.contains("--allow-external"), "{args}: {text}");
+    }
+    // The same settings under another name, behind a byte order mark, or where they cannot be checked.
+    let rule = r#"{"mapper_settings":{"priority":"python:evil:Rule"}}"#;
+    std::fs::write(root.join("rule.txt"), rule).unwrap();
+    std::fs::write(root.join("mark.json"), format!("\u{feff}{rule}")).unwrap();
+    std::fs::write(root.join("mark.cfg"), format!("\u{feff}\n {rule}")).unwrap();
+    std::fs::write(root.join("deep.json"), "[".repeat(200_000)).unwrap();
+    std::fs::write(root.join("broken.json"), &rule[..30]).unwrap();
+    for (file, why) in [
+        ("rule.txt", "--allow-external"),
+        ("mark.json", "--allow-external"),
+        ("mark.cfg", "--allow-external"),
+        ("deep.json", "not valid JSON"),
+        ("broken.json", "not valid JSON"),
+    ] {
+        let args = format!(r#"{{"INPUT":["ar7.xyz"],"config_file":"{file}","files":["{file}"]}}"#);
+        let text = c.refused_tool("run_mapper", &args);
+        assert!(text.contains(why), "{file}: {text}");
+    }
     let text = c.refused_tool(
         "single_point",
         r#"{"structure":"ar7.xyz","calculator":"ase:ase.calculators.emt:EMT"}"#,

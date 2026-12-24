@@ -598,9 +598,14 @@ impl SearchJobs for CommandJobs<'_> {
             constraints,
             iteration: 0,
         };
-        let settings = self.irc.clone().accepting_converged(
+        let mut settings = self.irc.clone().accepting_converged(
             o.settings.criteria.max_force.value(),
             o.settings.criteria.rms_force.value(),
+        );
+        settings.approximate_start = super::irc::approximate_start(
+            o.settings.model_hessian.as_deref(),
+            o.settings.exact_hessian_interval.is_some(),
+            None,
         );
         let points: Vec<MolecularSystem> = if self.save_irc_files {
             let run = run_structure(&settings, self.calc, parts, ts, "ts", &dir, &log, &mut [])?;

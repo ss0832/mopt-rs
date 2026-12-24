@@ -7,6 +7,8 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
 pub mod arg_parser;
+// Evaluations that run at the same time.
+pub mod batch;
 pub mod clock;
 pub mod glob;
 // The stop of the process by its user: Ctrl-C and stop files.
@@ -17,6 +19,8 @@ pub mod log;
 pub mod memory;
 // The process-wide parallelism of the linear algebra.
 pub mod parallelism;
+// Paths as logs and reports show them.
+pub mod paths;
 pub mod rng;
 // SQLite database files without a library.
 pub mod sqlite;

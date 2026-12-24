@@ -21,6 +21,7 @@
 
 use crate::domain::Units;
 
+mod infrared;
 mod local;
 mod masses;
 mod normal_modes;
@@ -39,6 +40,10 @@ mod vpt2;
 mod vscf;
 mod vtst;
 
+pub use infrared::{
+    check_dipole, dipole_derivatives, infrared_intensities, DipoleDerivatives, DIPOLE_STEP,
+    KM_PER_MOL,
+};
 pub use local::{local_modes, LocalMode, LocalModes};
 pub use masses::MassChoice;
 pub use normal_modes::{
@@ -54,8 +59,8 @@ pub use path::{
 };
 pub use qff::{ForceField, Qff, QffSettings, DEFAULT_STEP};
 pub use report::{
-    analyze, analyze_keeping, analyze_without, normal_modes_text, thermochemistry_text,
-    FrequencySettings, VibrationalAnalysis,
+    analyze, analyze_keeping, analyze_without, normal_modes_table, normal_modes_text,
+    thermochemistry_text, FrequencySettings, VibrationalAnalysis,
 };
 pub use seam::{seam_analysis, SeamAnalysis, SecondDirection};
 pub use symmetry::{point_group, PointGroup};

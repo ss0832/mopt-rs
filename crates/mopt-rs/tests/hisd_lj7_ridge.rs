@@ -214,6 +214,7 @@ fn ridge_bands_and_hisd_between_lj7_transition_states() {
                                 energy,
                                 gradient,
                                 hessian,
+                                held: None,
                             }
                         })
                         .collect();

@@ -55,7 +55,7 @@ pub fn compact(text: &str) -> Option<Vec<u8>> {
             continue;
         }
         let n: usize = lines[at].trim().parse().ok()?;
-        if n == 0 || at + 2 + n > lines.len() {
+        if n == 0 || n > lines.len().saturating_sub(at + 2) {
             return None;
         }
         let mut coordinates = Vec::with_capacity(3 * n);

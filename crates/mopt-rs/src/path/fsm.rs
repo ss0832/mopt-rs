@@ -15,8 +15,8 @@
 //! (the method; the linear synchronous transit as the interpolation of choice); the number
 //! of gradients per node (3) and of nodes (12) as the Q-Chem manual gives them for its
 //! implementation (`FSM_NGRAD`, `FSM_NNODE`), and the bound of 0.3 Angstrom per component of
-//! a step as arXiv:2407.09763 (the freezing string with interpolation in internal
-//! coordinates) describes it. The L-BFGS pairs are kept from node to node of a side (the
+//! a step as J. Marks, J. Gomes, arXiv:2407.09763 (the freezing string with interpolation in
+//! internal coordinates) describes it. The L-BFGS pairs are kept from node to node of a side (the
 //! nodes of a side are neighbours on the path).
 //!
 //! Hard constraints `c(x) = t` ([`super::string_nodes::PointGeometry::manifold`]; new in

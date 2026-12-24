@@ -260,6 +260,8 @@ key itself wins over it.
 | `shared_settings` | `linear_mechano_force_pot_v2` | list | none | `-lmefpv2` | as `optmain` | every step | no |
 | `shared_settings` | `asymmetric_ellipsoidal_repulsive_potential` | list | none | `-aerp` | as `optmain` | every step | no |
 | `shared_settings` | `asymmetric_ellipsoidal_repulsive_potential_v2` | list | none | `-aerpv2` | as `optmain` | every step | no |
+| `shared_settings` | `soft_body` | list | none | `-softbody` | as `optmain` | every step | no |
+| `shared_settings` | `model_ligand` | list | none | `-mlig` | as `optmain` | every step | no |
 | `shared_settings` | `nano_reactor_potential` | list | none | `-nrp` | as `optmain` | every step | no |
 | `shared_settings` | `update_projection` | text | `on` | `-update_proj`: the projection of the constraints out of the Hessian updates | as `optmain` | every step | no |
 | `shared_settings` | `constraint_method` | text | `nullspace` | `-constraint_method`: how the optimizations, IRCs and vibrational analyses keep the constraints: `projection` (a stiff curvature across them) or `nullspace` (the steps and modes within their null space; 2.5.0) | `projection`, `nullspace` | every step | no |

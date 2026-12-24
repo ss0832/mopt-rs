@@ -22,6 +22,7 @@ use super::bias::{parse_biases, BiasSpec};
 use super::calculator::{calculator_name, calculator_options};
 use super::charge_spin::{state_spec, StateSpec};
 use super::constraints::parse_constraints;
+use super::edamain::{EdamainConfig, EdamainResult};
 use super::freqmain::FreqmainConfig;
 use super::irc::{
     irc_states, run_structure, run_variables, settings_from_args, with_common_options, IrcRun,
@@ -87,6 +88,8 @@ pub struct IrcmainConfig {
     pub threads: usize,
     /// `-path_analysis`: the settings of the analysis of the combined path.
     pub path_analysis: Option<Box<FreqmainConfig>>,
+    /// `-eda`: the settings of the energy decomposition of the path.
+    pub eda: Option<Box<EdamainConfig>>,
 }
 
 impl IrcmainConfig {
@@ -141,6 +144,13 @@ impl IrcmainConfig {
         } else {
             None
         };
+        let eda = if p.is_present("eda") {
+            let mut eda = EdamainConfig::of_run(p)?;
+            eda.from_highest = true;
+            Some(Box::new(eda))
+        } else {
+            None
+        };
         Ok(Self {
             inputs,
             settings_document: settings_json(p, IRCMAIN).to_string_pretty(),
@@ -158,6 +168,7 @@ impl IrcmainConfig {
             model_hessian: p.get_opt_str("use_model_hessian").map(str::to_string),
             threads: p.get_usize("N_THREAD", 8)?.max(1),
             path_analysis,
+            eda,
         })
     }
 }
@@ -169,12 +180,14 @@ pub struct IrcmainResult {
     pub irc: IrcRun,
     /// The directory of the analysis of the path (`-path_analysis`).
     pub path_analysis: Option<PathBuf>,
+    /// The energy decomposition of the path (`-eda`).
+    pub eda: Option<EdamainResult>,
 }
 
 /// MultiOptPy-style run directory `<date>/<stem>_IRC_<timestamp>/` under `base`.
 pub fn run_directory(base: &Path, input: &Path, now: &DateTime) -> PathBuf {
-    let stem = input.with_extension("");
-    base.join(now.date_dir()).join(format!(
+    let stem = crate::core_infra::paths::run_stem(base, &now.date_dir(), input);
+    PathBuf::from(format!(
         "{}_IRC_{}",
         stem.to_string_lossy(),
         now.timestamp()
@@ -363,6 +376,7 @@ fn run_one(
         return Ok(IrcmainResult {
             irc,
             path_analysis: None,
+            eda: None,
         });
     }
     let states = irc_states(&config.model_function, config.excited_state)?;
@@ -383,9 +397,15 @@ fn run_one(
         // A given structure: the bias potentials as at the start of a ramp.
         iteration: 0,
     };
+    let mut irc_settings = config.irc.clone();
+    irc_settings.approximate_start = super::irc::approximate_start(
+        config.model_hessian.as_deref(),
+        config.irc.exact_hessian_interval.is_some(),
+        config.initial_hessian.as_deref(),
+    );
     let irc = super::oniom_micro::with_whole_files(
         run_structure(
-            &config.irc,
+            &irc_settings,
             &journaled,
             parts,
             &start,
@@ -446,6 +466,29 @@ fn run_one(
             ),
         }
     }
+    let mut eda = None;
+    if let (Some(config), false) = (&config.eda, irc.interrupted) {
+        // The whole path, or what there is of it: the start and one side.
+        match irc.combined_path.as_ref().or(irc.endpoints.first()) {
+            Some(path) => {
+                let target = dir.join("eda");
+                log.info(&format!(
+                    "Energy decomposition (edamain) of {} in {}",
+                    path.display(),
+                    target.display()
+                ));
+                log.flush();
+                eda = super::edamain::run_with(
+                    &config.for_run(path, start.spin_charge, target),
+                    &dir,
+                    console,
+                    registry,
+                )?
+                .pop();
+            }
+            None => log.info("-eda: the IRC wrote no path to analyse."),
+        }
+    }
     log.info(
         &registry
             .counts()
@@ -453,7 +496,11 @@ fn run_one(
             .line("this input"),
     );
     log.flush();
-    Ok(IrcmainResult { irc, path_analysis })
+    Ok(IrcmainResult {
+        irc,
+        path_analysis,
+        eda,
+    })
 }
 
 fn run_objective(
@@ -509,6 +556,9 @@ fn run_objective(
             dir.display()
         ));
     }
+    if config.eda.is_some() {
+        log.info("-eda needs atoms; it is not run for plain variables.");
+    }
     if config.path_analysis.is_some() {
         log.info("-path_analysis needs atoms; it is not run for plain variables.");
     }
@@ -522,6 +572,7 @@ fn run_objective(
     Ok(IrcmainResult {
         irc,
         path_analysis: None,
+        eda: None,
     })
 }
 

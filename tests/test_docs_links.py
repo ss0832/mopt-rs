@@ -53,8 +53,8 @@ def test_broken_links_are_found(tmp_path: Path) -> None:
     # Built from parts, so that the checker does not read these lines as mentions of pages.
     pages = "docs" + "/source/"
     (bin_dir / "mopt.rs").write_text(
-        f'include_str!("../../../../{pages}a.md"),\n'
-        f'include_str!("../../../../{pages}b.md"),\n'
+        'include_str!("../../docs/a.md"),\n'
+        'include_str!("../../docs/b.md"),\n'
         f"// see {pages}missing.md\n",
         encoding="utf-8",
     )

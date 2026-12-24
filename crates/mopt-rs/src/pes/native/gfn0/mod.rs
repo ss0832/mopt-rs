@@ -39,7 +39,7 @@ pub(crate) mod sto;
 
 use faer::{Col, Mat};
 
-use crate::domain::{EvalOutput, EvalRequest, MolecularSystem, OrbitalSet, Orbitals, Quantity};
+use crate::domain::{EvalOutput, EvalRequest, MolecularSystem, Orbitals, Quantity};
 use crate::error::{MoptError, MoptResult};
 use crate::parameters::gfn0_xtb as g;
 use crate::pes::calculator::Calculator;
@@ -231,17 +231,7 @@ impl Gfn0Xtb {
     /// temperature of the method, so occupations there are fractions).
     pub fn orbitals(&self, sys: &MolecularSystem) -> MoptResult<Orbitals> {
         let setup = self.setup(sys)?;
-        let atoms = setup.basis.atom_of_ao();
-        let elec = setup.elec;
-        let [alpha, beta] = elec.spin_occupations;
-        if setup.unpaired == 0 {
-            let both: Vec<f64> = alpha.iter().zip(&beta).map(|(a, b)| a + b).collect();
-            let set = OrbitalSet::new(elec.coefficients, elec.eigenvalues, both)?;
-            return Orbitals::new(setup.s, set, None)?.with_atoms(atoms);
-        }
-        let up = OrbitalSet::new(elec.coefficients.clone(), elec.eigenvalues.clone(), alpha)?;
-        let down = OrbitalSet::new(elec.coefficients, elec.eigenvalues, beta)?;
-        Orbitals::new(setup.s, up, Some(down))?.with_atoms(atoms)
+        basis::orbitals_over(&setup.basis, sys, &setup.s, setup.elec, setup.unpaired != 0)
     }
 
     /// Excitation energies (Hartree, ascending) of the singlet excited states of a
@@ -472,6 +462,7 @@ impl Calculator for Gfn0Xtb {
     fn citations(&self) -> Vec<String> {
         vec![
             "P. Pracht, E. Caldeweyher, S. Ehlert, S. Grimme, ChemRxiv 2019, doi:10.26434/chemrxiv.8326202 (GFN0-xTB)".to_string(),
+            "E. Caldeweyher, S. Ehlert, A. Hansen, H. Neugebauer, S. Spicher, C. Bannwarth, S. Grimme, J. Chem. Phys. 2019, 150, 154122 (D4, EEQ charges)".to_string(),
         ]
     }
 
@@ -561,6 +552,10 @@ impl Calculator for Gfn0Xtb {
 
     fn orbitals(&self, sys: &MolecularSystem) -> MoptResult<Option<Orbitals>> {
         Gfn0Xtb::orbitals(self, sys).map(Some)
+    }
+
+    fn orbital_basis(&self) -> bool {
+        true
     }
 
     fn uses_electrons(&self) -> bool {

@@ -7,8 +7,8 @@ and periodic systems, maps reaction networks, and solves their kinetics. It is w
 Rust and runs as command-line programs, as a Python package (`mopt-py`, imported as
 `mopt_rs`), and as an MCP server for agents.
 
-> Status: `2.5.0`. The command-line options are listed in
-> `docs/source/cli_reference.md`; what is known not to work is in
+> Status: `2.6.0`. Documentation: <https://mopt-rs.readthedocs.io/en/stable/>. The command-line
+> options are listed in `docs/source/cli_reference.md`; what is known not to work is in
 > `docs/source/open_issues.md`.
 
 ## What it does
@@ -33,13 +33,15 @@ Rust and runs as command-line programs, as a Python package (`mopt-py`, imported
 - **Crossing points** of electronic states (MECP and MECI, `run_automecp`).
 - **Vibrations and thermochemistry** (`freqmain`), molecular dynamics (`mdmain`), conformer
   and orientation searches (`confsearch`, `orientsearch`), relaxed scans (`relaxedscan`),
-  rate constants of electron transfer (`etmain`, `docs/source/electron_transfer.md`), and
+  rate constants of electron transfer (`etmain`, `docs/source/electron_transfer.md`), the
+  distortion and interaction of the fragments of a structure or a path (`edamain`, `-eda`,
+  `docs/source/energy_decomposition.md`), and
   the constants of bias potentials fitted as parameters of a model (`run_biasopt`), and bond
   dissociation energies (`run_bde`).
 - **Built-in engines**: g-xTB 2.0.1 (preliminary; restricted, unrestricted, restricted
   open-shell and non-collinear, with analytic gradients, Hessians and third derivatives,
   checked against the official program), GFN0-xTB, GFN1-xTB (analytic Hessians, excited
-  states by the TDA), and GFN-FF, ports checked against xtb and tblite, with D3(BJ) and D4,
+  states by the TDA), GFN2-xTB, and GFN-FF, ports checked against xtb and tblite, with D3(BJ) and D4,
   and model potentials (LJ, EMT, EAM, MEAM, Tersoff); N-layer ONIOM with microiterations.
   Other engines through PySCF, tblite and ASE.
 - **Tools**: a viewer and editor of structures for the browser (`moledit`,
@@ -213,7 +215,10 @@ among the platforms the release was built and tested on.
 
 ## Documentation
 
-The documents are the Markdown files of `docs/source`. They are installed with the Python
+The documentation is at <https://mopt-rs.readthedocs.io/en/stable/> (`stable` is the last
+release).
+
+Its sources are the Markdown files of `docs/source`. They are installed with the Python
 package (`python -m mopt_rs.docs` lists them, `python -m mopt_rs.docs running` prints one)
 and build as a web site with Sphinx:
 
@@ -225,15 +230,35 @@ python -m pip install -r docs/requirements.txt
 python -m sphinx -b html docs/source docs/build/html
 ```
 
-Two sites are set up from the same sources: Read the Docs builds from `.readthedocs.yaml`
-once the repository is imported there, and `.github/workflows/docs.yml` publishes to
-GitHub Pages on every push to the default branch (in the repository settings, Pages >
-Source must be "GitHub Actions").
+Read the Docs builds the site from `.readthedocs.yaml`. `.github/workflows/docs.yml` can publish
+the same pages to GitHub Pages on every push to the default branch (in the repository settings,
+Pages > Source must be "GitHub Actions").
 
 ## Code map
 
 A map of the code (layers, how a run flows, where to change what) is in
 `docs/source/architecture.md`.
+
+## Citation
+
+mopt-rs is archived on Zenodo, and `CITATION.cff` has the metadata (GitHub shows it as "Cite this
+repository"). [10.5281/zenodo.25033971](https://doi.org/10.5281/zenodo.25033971) stands for all
+versions and leads to the newest one; to say which version a result was made with, cite its own
+DOI, which Zenodo gives with the release (2.5.0: [10.5281/zenodo.25033972](https://doi.org/10.5281/zenodo.25033972)):
+
+```bibtex
+@software{ss0832_mopt_rs,
+  author    = {ss0832},
+  title     = {mopt-py: Geometry optimization, saddle points, reaction paths, IRC, reaction-network mapping and kinetics for molecules and periodic systems, in Rust with a Python interface},
+  year      = 2026,
+  publisher = {Zenodo},
+  version   = {2.6.0},
+  doi       = {10.5281/zenodo.25033971},
+  url       = {https://doi.org/10.5281/zenodo.25033971}
+}
+```
+
+The log of a run names the papers of the calculator it used.
 
 ## Origins and compatibility
 

@@ -35,6 +35,9 @@
 //! `zhu_nakamura`) apply. It is the same for peaked and sloped crossings (in the weak limit
 //! both double passages are `2 (1 - P_LZ)`).
 //!
+//! Reference: Delos, J. Chem. Phys. 1973, 59, 2365, doi:10.1063/1.1680345 (cited by the two
+//! papers above for this form).
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.

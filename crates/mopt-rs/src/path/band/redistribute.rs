@@ -37,6 +37,7 @@ use faer::{Col, Mat};
 use super::peaks::PeakMoves;
 use super::{path_lengths, strict_maxima, ChainKind, Compatibility};
 use crate::domain::Units;
+use crate::error::{MoptError, MoptResult};
 use crate::math::linalg::{col_dot, col_norm};
 use crate::math::roots::polynomial_real_roots;
 
@@ -213,6 +214,64 @@ pub fn equal_spacing_between(
         }
     }
     out
+}
+
+/// The images at the given `shares` of the length of the chain (increasing, zero at the first
+/// image and one at the last), on the cubic curve through them. The ends and the images
+/// `anchors` stay where they are; the shares of the images between two of them are those
+/// between their own.
+pub fn at_shares(
+    chain: &[Col<f64>],
+    kind: ChainKind,
+    shares: &[f64],
+    anchors: &[usize],
+) -> Vec<Col<f64>> {
+    let last = chain.len() - 1;
+    let lengths = path_lengths(chain, kind);
+    let cubic = CubicThrough::new(chain, &lengths);
+    let mut marks: Vec<usize> = std::iter::once(0)
+        .chain(anchors.iter().copied().filter(|&i| i > 0 && i < last))
+        .chain(std::iter::once(last))
+        .collect();
+    marks.sort_unstable();
+    marks.dedup();
+    let mut out = chain.to_vec();
+    for pair in marks.windows(2) {
+        let (from, to) = (pair[0], pair[1]);
+        let total = lengths[to] - lengths[from];
+        let span = shares[to] - shares[from];
+        if total < NO_LENGTH || span <= 0.0 {
+            continue;
+        }
+        for i in from + 1..to {
+            out[i] = cubic.point(lengths[from] + total * (shares[i] - shares[from]) / span);
+        }
+    }
+    out
+}
+
+/// The most images that are made of the length of a chain.
+pub const MOST_IMAGES: f64 = 10_000.0;
+
+/// Refuses a chain of the length `total` with images `spacing` apart that would have more than
+/// [`MOST_IMAGES`]: the structures belong to different molecules or orders of atoms, or a
+/// coordinate is damaged (a chain to an atom at 4e9 Angstrom had no end and filled the disk).
+pub fn refuse_endless(total: f64, spacing: f64) -> MoptResult<()> {
+    let images = total / spacing;
+    if spacing > 0.0 && (images.is_nan() || images > MOST_IMAGES) {
+        return Err(MoptError::config(format!(
+            "the chain is {:.3e} times as long as the distance of its images, which would make more \
+             than {MOST_IMAGES:.0} of them: check the coordinates and the order of the atoms, or \
+             give a larger distance (-nd, -ndb)",
+            images
+        )));
+    }
+    Ok(())
+}
+
+/// The length of a chain, for [`refuse_endless`].
+pub fn chain_length(chain: &[Col<f64>], kind: ChainKind) -> f64 {
+    path_lengths(chain, kind).last().copied().unwrap_or(0.0)
 }
 
 /// Images `spacing` apart along the chain, from the first image on, and the last image

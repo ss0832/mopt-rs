@@ -556,6 +556,25 @@ impl PesExpr {
         }
     }
 
+    /// Whether the expression has a combiner of states in it (`F(S_1, ..., S_n)`).
+    pub fn combines_states(&self) -> bool {
+        match self {
+            Self::Task(_) | Self::Term { .. } => false,
+            Self::Linear(v) => v.iter().any(|(_, e)| e.combines_states()),
+            Self::Combine { .. } => true,
+        }
+    }
+
+    /// Whether the surface is a search for a crossing point by gradient projection
+    /// (`-mf opt_mesx`, `opt_meci`), alone or with terms added to it.
+    pub fn searches_crossing(&self) -> bool {
+        match self {
+            Self::Task(_) | Self::Term { .. } => false,
+            Self::Linear(v) => v.iter().any(|(_, e)| e.searches_crossing()),
+            Self::Combine { combiner, .. } => matches!(combiner.name(), "opt_mesx" | "opt_meci"),
+        }
+    }
+
     /// Check combiner arities and the consistency of leaf labels.
     pub fn validate(&self) -> MoptResult<()> {
         self.validate_shape()?;

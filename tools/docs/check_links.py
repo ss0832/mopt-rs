@@ -149,7 +149,7 @@ def problems(root: Path) -> list[str]:
     listed = set(re.findall(r"^\s{3}([A-Za-z0-9_]+)\s*$", index, flags=re.MULTILINE))
     served = set(
         re.findall(
-            r'include_str!\("\.\./\.\./\.\./\.\./docs/source/([A-Za-z0-9_]+)\.md"\)',
+            r'include_str!\("\.\./\.\./docs/([A-Za-z0-9_]+)\.md"\)',
             (root / "crates/mopt-rs/src/bin/mopt.rs").read_text(encoding="utf-8"),
         )
     )

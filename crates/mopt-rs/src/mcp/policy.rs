@@ -14,9 +14,12 @@
 //! - a reference to code, `module:name`, in the settings of calculators (`-calc_opt`,
 //!   `-oniom_opt`, the settings of a single point), where the engines take such references;
 //!   other options take `NAME:VALUE` forms of their own (`hyperspherical:FILE`, `dvv:v0`);
+//! - a class of Python, `python:MODULE:CLASS`, in any option or settings file (`method` and
+//!   `priority` of `run_mapper`);
 //! - the option `-osp` (`software_path_file`), or a copied file named `software_path.conf`,
-//!   `mopt_profiles.json` or `mopt_calculator_options.json` (paths of programs, factories and
-//!   settings of calculators that the commands read from their working directory).
+//!   `mopt_profiles.json`, `mopt_calculator_options.json` (paths of programs, factories and
+//!   settings of calculators that the commands read from their working directory) or
+//!   `.pyscf_conf.py` (which PySCF runs; the server of the Python package has it).
 //!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
@@ -40,10 +43,11 @@ pub const CODE_KEYS: [&str; 5] = ["hook", "excited_setup", "state_reader", "fact
 pub const PROGRAM_OPTIONS: [&str; 2] = ["software_path_file", "osp"];
 /// Files that name programs, factories or settings of calculators when they are in the
 /// working directory of a job.
-pub const PROGRAM_FILES: [&str; 3] = [
+pub const PROGRAM_FILES: [&str; 4] = [
     "software_path.conf",
     "mopt_profiles.json",
     "mopt_calculator_options.json",
+    ".pyscf_conf.py",
 ];
 /// Options that hold the settings of calculators (`KEY=VALUE`), whose values may name code.
 pub const SETTINGS_OPTIONS: [&str; 4] = ["calc_option", "calc_opt", "oniom_options", "oniom_opt"];
@@ -91,6 +95,18 @@ pub fn is_code_key(name: &str) -> bool {
         .or_else(|| bare.strip_prefix("middle."))
         .unwrap_or(bare);
     CODE_KEYS.contains(&last) || last.split('.').next() == Some("hook")
+}
+
+/// Whether `token` holds a class of Python, `python:MODULE:CLASS` (`method=python:...`).
+fn names_python_class(token: &str) -> bool {
+    token
+        .split(|c: char| matches!(c, '=' | ',' | ';') || c.is_whitespace())
+        .any(|piece| {
+            piece
+                .trim_matches(|c| matches!(c, '"' | '\''))
+                .to_ascii_lowercase()
+                .starts_with("python:")
+        })
 }
 
 impl Policy {
@@ -144,6 +160,9 @@ impl Policy {
             && (is_code_reference(token) || token.split(['=', ',']).any(is_code_reference))
         {
             return self.refused(format!("{key}: '{token}' names code"));
+        }
+        if names_python_class(token) {
+            return self.refused(format!("{key}: '{token}' names a class of Python"));
         }
         let pieces: Vec<&str> = token.split('=').collect();
         for setting in &pieces[..pieces.len().saturating_sub(1)] {

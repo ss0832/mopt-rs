@@ -32,6 +32,9 @@
 //! that `H12` of two spin states is the coupling of one channel (for a singlet and a triplet
 //! the root of the sum of the squares of the couplings to the three components).
 //!
+//! References: the probability, Landau, Phys. Z. Sowjetunion 1932, 2, 46; Zener, Proc. R. Soc.
+//! Lond. A 1932, 137, 696, doi:10.1098/rspa.1932.0165.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.

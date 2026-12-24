@@ -1,5 +1,8 @@
 //! Redundant internal coordinates (all generated primitives).
 //!
+//! References: P. Pulay, G. Fogarasi, J. Chem. Phys. 1992, 96, 2856; C. Peng, P. Y. Ayala, H. B.
+//! Schlegel, M. J. Frisch, J. Comput. Chem. 1996, 17, 49.
+//!
 //! MultiOptPy: `Coordinate/redundant_coordinate.py:RedundantInternalCoordinates` (`B_matrix`,
 //!  `G_matrix`, `cartgrad2RICgrad`, `RICgrad2cartgrad`, `RIChess2carthess`).
 //!

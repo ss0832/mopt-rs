@@ -60,6 +60,7 @@ pub mod network;
 pub mod network_json;
 pub mod observers;
 pub mod pairs;
+pub mod pareto;
 pub mod peak;
 pub mod plugin;
 pub mod priority;
@@ -81,7 +82,7 @@ pub use configuration::Configuration;
 pub use connect::{Connect, ConnectSettings};
 pub use crossing::{
     crossing_kind, refine_crossing, state_index, surface_name, CandidateFilter, CrossingAfir,
-    CrossingPairs, FragmentPush, WithCrossings,
+    CrossingPairs, FragmentPush, WithCrossings, LOWER_ON_THE_SEAM,
 };
 pub use dissociation::{dissociation_of, Dissociation};
 pub use driver::{DriverSettings, MapperAction, MapperBatch, MapperDriver, NextJob, Told};
@@ -90,12 +91,12 @@ pub use explore::{explore, explore_with};
 pub use follow::{follow_guesses, follow_saddle_point, Guess};
 pub use goal::{RrtPriority, RrtSettings};
 pub use method::{
-    CrossingPath, CrossingSearch, Descent, DescentEnd, DynamicsEnd, DynamicsOutcome,
+    CrossingPath, CrossingSearch, Curvatures, Descent, DescentEnd, DynamicsEnd, DynamicsOutcome,
     DynamicsRequest, ExplorationMethod, FollowedRoots, FoundCrossing, FoundReaction, FoundSaddle,
     FrameSink, HigherSaddleSettings, HisdOutcome, IrcBranch, IrcOutcome, Job, JobContext,
     JobOutcome, MapperJobs, MetaIrc, MethodRegistry, MethodSettings, OptimizeRequest, Optimized,
     OrderedSaddle, PairSearchOutcome, PairSearchRequest, PathPoint, PointMode, PointModes,
-    SaddleEnd, SeamVibrations, Stage, Stationary, Task, TsConformerSearch,
+    SaddleEnd, SeamExit, SeamVibrations, Stage, Stationary, Task, TsConformerSearch,
 };
 pub use nanoreactor::{Nanoreactor, NanoreactorSettings};
 pub use network::{
@@ -108,7 +109,11 @@ pub use observers::{
     ExplorationEnd, MapperObserver, PathFiles, Source, StoreObserver, TrajectoryFiles,
 };
 pub use pairs::{MinimaPairs, MinimaPairsSettings};
-pub use peak::{keep_path_peak, FoundPeak, PathPeak, PeakBasis, PeakMode};
+pub use pareto::ParetoPriority;
+pub use peak::{
+    keep_path_peak, Bound, FastSteps, FoundPeak, PathPeak, PeakBasis, PeakMode, SaddleSearches,
+    StandsFor,
+};
 pub use priority::{
     Candidate, ExplorationPriority, ExplorationPriorityRegistry, KineticChoice, PrioritySettings,
     SamplingAdapter,

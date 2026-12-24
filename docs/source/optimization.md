@@ -26,6 +26,7 @@ when no method is named (Rust: `opt::registry::default_methods`; Python: `Optimi
 | limited memory | `lbfgs`, `tr_lbfgs` (trust region) |
 | Gaussian process, minima and saddle points (`-order`; saddle points need a Hessian: `-fc`, `-modelhess`) | `gpmin` |
 | quasi-Newton, minima and saddle points (`-order`) | `rsirfo_<updater>`, `crsirfo_<updater>`, `rsprfo_<updater>`, `mf_rsirfo_<updater>` (mode following; `smf_`, `mwmf_`, `mwsmf_`; options `:index:ema0.5:grad0.3`), `newton_<updater>`, `mnewton_<updater>`, `ccqn` (saddle points, `-order 1` understood; along the lowest mode of the Hessian, `-ccqn_bonds`, or `-ccqn_product`) |
+| dimer method, saddle points of order 1 only, gradients alone (`-order 1`; below) | `dimer` |
 | high-index saddle dynamics, saddle points only (`-order 1` and above; the directions from the optimizer's Hessian, exact with `-fc 1`; block Bofill unless another updater is named; [high_index_saddles.md](high_index_saddles.md)) | `hisd`, `ggad` |
 
 Updaters: `bfgs`, `fsb`, `bofill`, `msp`, `sr1`, `psb`, `flowchart`, their `cfd_`, `_dd`, and
@@ -73,6 +74,49 @@ the updated spectrum is not written (the update line still is); otherwise it is 
 updated Hessian. (Up to 2.1.0 both were written one after the other under the same heading, the
 updated one first and with the rigid-body curvatures in it.) Vibrational frequencies are
 reported separately.
+
+### Transition states without Hessians (`-opt dimer`)
+
+```text
+optmain guess.xyz -os gfn1xtb -order 1 -opt dimer -follow tangent.xyz
+optmain guess.xyz -os gxtb -order 1 -opt dimer:step0.15:rotations6
+```
+
+At every structure the axis of a dimer is turned to the direction of lowest curvature by
+gradients at structures displaced from it (all directions taken there are kept, and the axis is the
+lowest mode in their space: the Lanczos method), and the structure moves uphill along the axis (a
+Newton step with the curvature found; the longest step while that is still positive) and by an L-BFGS
+step downhill across it. No Hessian is needed. Where one is at hand (`-fc`,
+`-modelhess`) and no direction is followed, its lowest mode is the first axis; the steps do not
+use it. Every rotation costs one gradient, so an iteration
+costs one gradient for the structure, one for its curvature and up to `rotationsN` more.
+
+| Option after `dimer:` | Default | Meaning |
+|---|---|---|
+| `stepX` | 0.2 | the longest step (Bohr) |
+| `separationX` | 0.01 | the displacement of the structures of the dimer (Bohr) |
+| `rotationsN` | 16 | rotations at most at one structure |
+| `firstN` | 20 | rotations at most at the first structure |
+| `angleX` | 1 | the axis is good when the next rotation would be smaller than this (degrees) |
+| `memoryN` | 20 | the pairs of the L-BFGS memory |
+
+Whether the converged structure has one imaginary mode is found, as for every method, by the
+exact Hessian of `-freq` or of the checks of `run_autots` and `run_mapper`. The method converges
+to the saddle point its start and its first axis lead to: give it the direction of the reaction
+(`-follow`), which `run_autots` and `run_mapper` do from the path (`"opt_method": ["dimer"]` in
+`step3_settings`). Where a Hessian is cheap, RS-I-RFO needs far fewer iterations.
+
+Measured with g-xTB on ten starts (transition states of HCN, of three rearrangements of allyl
+vinyl ether, and of the addition of chlorobenzene to Pd(PH3), every coordinate displaced at random by
+0.06 Angstrom), without a direction to follow:
+
+| Search | Gradients | Exact Hessians | Not converged in 300 iterations | Time |
+|---|---|---|---|---|
+| `-fc 5` | 110 | 26 | 0 | 10 s |
+| model Hessian (the default) | 1824 | 0 | 2 | 41 s |
+| `-opt dimer` | 1793 | 0 | 0 | 37 s |
+
+Two of the ten dimer searches ended at another transition state (0.6 below and 1.7 kcal/mol above).
 
 ### The rigid-body motions of updated Hessians (`-update_proj`)
 
@@ -326,6 +370,56 @@ that structure. The measurements behind the default weight and the rule of `auto
 [coordinate_systems.md](coordinate_systems.md): with a model Hessian (`-modelhess`), internal
 coordinates take about 40 % fewer iterations than Cartesian ones for molecules and complexes.
 
+## The first Hessian of a minimization (`-modelhess`)
+
+A search of a minimum (`optmain`, and the commands built on it) starts from the model Hessian
+`lindh2007d3`, which costs no calculation, and renews it every 50 iterations (`-mfc`). `-modelhess NAME`
+takes another model (`-modelhess` alone is `lindh2007d3`; `fischerd3old` in MultiOptPy and up to 2.5.0) and `-modelhess identity` the unit matrix, the start of MultiOptPy and of mopt-rs up to 2.5.0.
+A search for a crossing point (`-mf opt_mesx`, `opt_meci`, and those of `run_mapper` and `run_automecp`) starts from
+`lindh`, which goes through the projection like an exact Hessian of both states. Exact Hessians (`-fc`, `-ih`),
+searches of saddle points, the other functions of several states (`-mf seam`, `avoid`, ...), methods without a Hessian, methods with a start of their own, and a single atom are not affected. The class `Optimizer` of the
+Python package and `OptimizerSettings::default()` of the Rust library have the same default;
+`model_hessian="identity"` (Python) and `start_from_model: false` (Rust) give the unit matrix.
+
+The models describe bonds and have hardly any curvature between molecules that lie apart. Every inner motion gets at
+least 1e-3 Hartree/Bohr^2 (not with `legacy_` models and `ts`): two water molecules took 19 iterations with it and 62
+without, three 64 and 111 (`lindh2007d3`, GFN2-xTB). The tables below were made without it. With it, `lindh2007d3`
+takes 836 (g-xTB) and 1047 iterations (GFN-FF) for the 18 structures of the first table, `lindh` 712 and 867, and all converge;
+`lindh` ended 2.4 to 2.8 kcal/mol higher than `lindh2007d3` for three of them with g-xTB.
+
+With the unit matrix the displacement a step is expected to make is the force itself. In a soft
+molecule or complex the criteria of the displacement are then met wherever those of the force are,
+however far the minimum is. Measured on 18 structures (small and flexible molecules, clusters of
+molecules, palladium complexes, an anion, a slab; default criteria, at most 500 iterations):
+
+| First Hessian | iterations with g-xTB | with GFN-FF | not converged |
+| --- | --- | --- | --- |
+| unit matrix (`identity`) | 1037 | 1565 | 1 and 1 |
+| `lindh2007d3` | 778 | 1082 | none |
+| `lindh` | 752 | 940 | none |
+| `swart` | 1003 | 1115 | none |
+| `schlegeld3` | 1009 | 1193 | 1 and 1 |
+| `fischerd3old`, `fischerd3` | 1064 | 1219 | 1 and 1 |
+| `gfnff` | 1358 | 773 | 2 and none |
+
+The low count of the unit matrix with g-xTB comes from runs that stopped early: an aldol complex 6.2, an
+SN2 complex 1.8 kcal/mol above the minimum that the models reach. `lindh` needs a few iterations less than
+`lindh2007d3`, but took the largest cluster to minima 11 (g-xTB) and 16 kcal/mol (GFN-FF) above the lowest one found. The models
+renewed only at the start gave no clear gain (767 and 1266 with `lindh2007d3`). For twelve
+conformers of flexible phosphines (tight criteria, g-xTB, all converged) `fischerd3old` needed the fewest: 934, `lindh` 986,
+`lindh2007d3` 1206; from the unit matrix the four of them that were tried took 336 to 363 each, against 66 to 123.
+
+Searches for crossing points: iterations summed over the searches, organic molecules of 3 to 14 atoms, default criteria.
+
+| First Hessian | 47 crossings of singlet and triplet (g-xTB) | 18 conical intersections of S1 and S2 (GFN1-xTB) |
+| --- | --- | --- |
+| unit matrix (`identity`) | 3282 | 1158 |
+| `lindh2007d3` | 2766 | 1084 |
+| `lindh` | 2527 | 820 |
+
+All but one converged (the same start failed with each), and the lowest crossing point of a start was missed 5, 3 and
+4 times. Complexes of metals and periodic cells were not compared.
+
 ## Starting from a Hessian in a file (`-ih`)
 
 ```text
@@ -347,7 +441,9 @@ coordinates, Hartree/Bohr^2, with the atoms in the order of the structure (what 
 Gaussian write; a NumPy or text file has to be in these units), and for the structure the
 run starts from: nothing checks that. In an optimization the Hessian is updated from
 there; `-fc N` still asks the calculator every `N` iterations (not at the first point),
-and a model Hessian (`-modelhess`) is not used together with `-ih`. Not with `-mf`,
+and a model Hessian (`-modelhess`) is not used together with `-ih`. `freqmain -save_hessian` and
+`optmain -freq -save_hessian` write the Hessian of their analysis as such a file (`hessian.npy`), with
+the bias potentials of the run in it. Not with `-mf`,
 `-vc`, or plain variables. From Rust: `io::hessian_file::read_hessian_file`,
 `pes::given_hessian::GivenHessian` (any calculator, its first Hessian from a matrix).
 
@@ -368,7 +464,7 @@ transition-state search take the Hessian mode closest to that direction uphill a
 track it by overlap, instead of the lowest mode: the RS-I-RFO methods become their
 mode-following variants (`mf_rsirfo_*`). The direction can be the tangent of a chain at the
 image the search starts from. With ONIOM microiterations, a file of the whole system is cut
-to the core.
+to the core. With `-opt dimer` the direction is the axis the first rotations start from.
 
 It is off by default, also with ONIOM. Measured on the transition-state candidates of AutoTS,
 with `-order 1 -fc 5 -tcc -tr 0.2 -ns 300` and the chain tangent at each candidate:
@@ -394,11 +490,20 @@ cm^-1: the criterion of the IRC, of the mapper, and of the count of imaginary mo
 (`normal_modes.txt`, the summary of a run, confsearch) as well, so a mode as flat as that is
 tolerated and one of 2 cm^-1 is not. In coordinates other than Cartesian without constraints
 the Cartesian Hessian of the surface is examined and the step goes in Cartesian coordinates;
-plain variables have unit masses. The log names the wavenumber of every mode it leaves. This is repeated at every convergence, at most ten times. The log
+plain variables have unit masses. The log names the wavenumber of every mode it leaves. This is repeated at every convergence, at most ten times; from the third time on the displacement is doubled up to 0.5 Bohr, since a soft mode has forces below the thresholds on a long slope. The log
 has a line for every check that changes something. It needs Hessians from the calculator (its
 own, finite differences, or `-modelhess o1numhess`); a structure with fewer negative
 curvatures than asked for is reported and accepted. In Python: `Optimizer(...,
 mode_kill=True)` and `optimize_variables(..., mode_kill=True)`.
+
+A search for a crossing point (`-mf opt_mesx`, `-mf opt_meci`) without constraints is judged
+within the seam: once it converged, the vibrations within the seam are analysed as `freqmain -mf`
+does it (for a conical intersection with the branching plane from gradients at displaced
+structures), and where more modes are imaginary there than `-order` asks for, the structure is
+moved along them and the search goes on, with an exact Hessian at the displaced structure. Each
+saddle point on the seam that is left is written to `seam_saddle_1.xyz`, `seam_saddle_2.xyz`, ...
+in the run directory. The search keeps its own method (`-modekill_method hisd` is refused there).
+With constraints the optimizer judges the Hessian of the projected surface in the space they leave.
 
 For a standalone minimization, `optmain input.xyz -modekill` uses the selected
 minimizer up to its first stationary point. If excess negative curvature is
@@ -506,7 +611,8 @@ scaled to `A_k = w sqrt(N) a_k / |a_k0|`. `-vc_weight` sets `w` (default 2).
   distances between the origin and the tips of the lattice vectors (`a`, `b`, `c`) and
   between two tips (`ab`, `bc`, `ca`). A positive collision energy (kJ/mol) shortens them,
   a negative one lengthens them; ramps as for `-ma` (`0:300`). One distance per
-  `-vc_afir` is the force on a pair of dummy atoms of Takagi et al.; several distances in
+  `-vc_afir` is the force on a pair of dummy atoms of M. Takagi et al., Phys. Rev. B
+  2017, 95, 184110; several distances in
   one list are weighted as the atoms of two fragments are.
 - The log shows the lattice vectors (Angstrom), the volume, the stress, and the pressure
   (atomic units, and GPa) at every iteration; the files of the run carry the cell in
@@ -750,21 +856,45 @@ steps; the restore after every step (above) is the same for both.
   the rigid motions and a seam) leave nothing free, no step is taken within the null space, as
   the projection takes none; a crossing search still closes its gap.
 
-**Where the null space does not apply** (a variable cell, `mnewton_<updater>`, `hisd` and
-`ggad` at an order, a search for a crossing point in other than Cartesian coordinates) the
+**With a variable cell** (`-vc`) the default is the projection;
+`-constraint_method nullspace` given explicitly takes the steps in the null space of the
+constraints in the joint variables of the atoms and the cell (new in 2.6.0): frozen atoms,
+held distances and angles, and the held lengths, angles, volume or shape of `-vc_fix`, with
+the translations of the atoms and the rotations of the lattice left out as well. Both hold
+the constraints exactly; where several minima lie close to each other they may end in different
+ones.
+
+**Where the null space does not apply** (`mnewton_<updater>`, `hisd` and `ggad` at an order, a
+search for a crossing point in other than Cartesian coordinates) the
 default keeps the constraints by projection, and the log says so once ("The constraints are
 kept by projection: the null-space method (the default) does not apply here (...)");
-`-constraint_method nullspace` given explicitly is refused there with the reason. The option
-changes nothing in a run without hard constraints.
+`-constraint_method nullspace` given explicitly is refused there with the reason. In a run
+without hard constraints the method matters in one case: a search for a crossing point
+(`-mf opt_meci`, `opt_mesx`) in Cartesian coordinates steps within the
+seam and closes the gap by a Newton step, as described for constraints below (the default from
+2.6.0; `-constraint_method projection` follows the projected gradient as earlier versions did, and
+the log says so where the null space does not apply).
+
+Gradients of the crossing of the singlet and the triplet with the built-in g-xTB
+(`-os gxtb -mf opt_mesx 0 3 -ns 200`), from distorted structures; the energies agree to
+2e-4 Hartree or better:
+
+| Molecule | projected gradient | null space | projected gradient, `-fc 1` | null space, `-fc 1` |
+|---|---|---|---|---|
+| CH2 | 16 | 10 | 34 | 8 |
+| HNO | 38 | 22 | 20 | 22 |
+| H2CO | 254 | 60 | 208 | 126 |
+| H2CS | 308 | 64 | 246 | 140 |
+| C2H4 | 36 | 20 | 16 | 16 |
+| O3 | 60 | 42 | 56 | 80 |
+| acrolein | 310 | 222 | 216 | 124 |
 
 Which methods take it: RS-I-RFO (all updaters, the `_block` methods), RS-P-RFO, P-RFO,
 `newton_<updater>` and the multi-fidelity RS-I-RFO step in the null space; methods without a
 Hessian (FIRE, the gradient methods, L-BFGS, CG, GPMin, ...) take the same steps as with the
 projection, which the log says once; `mnewton_<updater>` (a Hessian of its own across steps,
-in coordinates that the basis changes at every step), `hisd` and `ggad` at a saddle order
-(directions followed from step to step in the full coordinates) and a variable cell (`-vc`,
-whose constraints are kept in the variables of the atoms and the cell) refuse it with the
-reason. The HiSD that continues a mode kill (`-modekill_method hisd`) takes the full
+in coordinates that the basis changes at every step) and `hisd` and `ggad` at a saddle order
+(directions followed from step to step in the full coordinates) refuse it with the reason. The HiSD that continues a mode kill (`-modekill_method hisd`) takes the full
 coordinates, with the same steps as with the projection.
 The enhancers of a step see the full coordinates. Mode following (`-follow`,
 `rsirfo_<updater>:davidson`) compares the modes in the full coordinates.
@@ -828,13 +958,23 @@ judges the convergence by the mean gradient within the seam and the constraints 
 along the constraints (less than 1e-6 of it within them) leaves no way to the seam: an error;
 below a tenth, a note.
 
+Earlier work on second-order searches of crossing points and on constrained optimization, which
+this implementation did not take equations or code from: a reduced-restricted-quasi-Newton-Raphson
+method for energy crossing points (J. M. Anglada, J. M. Bofill, J. Comput. Chem. 1997, 18, 992,
+doi:10.1002/(sici)1096-987x(199706)18:8<992::aid-jcc3>3.0.co;2-l), algorithms for optimizing and
+linking conical intersection points (F. Sicilia, L. Blancafort, M. J. Bearpark, M. A. Robb, J.
+Chem. Theory Comput. 2008, 4, 257, doi:10.1021/ct7002435), and tools for constrained geometry
+optimizations (L. De Vico, M. Olivucci, R. Lindh, J. Chem. Theory Comput. 2005, 1, 1029,
+doi:10.1021/ct0500949).
+
 ## Maps of a run and modes of its iterations (`-cmds`, `-pca`, `-km`)
 
 `-cmds` and `-pca` draw the structures of all iterations of a run in two dimensions when
 it ends, colored by the energy (and by the energy with the bias potentials) relative to
 the first structure; `-km` examines at every iteration how the last ten moved.
 
-- `-cmds`: classical multidimensional scaling. The distance of two structures is
+- `-cmds`: classical multidimensional scaling (W. S. Torgerson, Psychometrika 1952, 17, 401;
+  J. C. Gower, Biometrika 1966, 53, 325). The distance of two structures is
   `sqrt(sum_i m_i |r_i - r'_i|^2)` after the mass-weighted superposition of one on the
   other (Angstrom amu^(1/2)); the structures are placed in a plane whose distances come as
   close to these as a plane allows (the picture of a reaction path of Tsutsumi, Ono, and
@@ -843,14 +983,16 @@ the first structure; `-km` examines at every iteration how the last ten moved.
   coordinates and by the "dimensional reproducibility" (1 when the distances are those of
   points in a Euclidean space); `cmds_result_visualization_energy` and `_bias_energy` are
   the figures.
-- `-pca`: principal components of three sets of variables: mass-weighted Cartesian
+- `-pca`: principal components (K. Pearson, Philos. Mag. 1901, 2, 559; H. Hotelling, J. Educ.
+  Psychol. 1933, 24, 417) of three sets of variables: mass-weighted Cartesian
   coordinates after superposition on the first structure, all interatomic distances, and a
   chain of distances, angles, and dihedral angles in the order of the atoms (standardized,
   since it mixes lengths and angles). For each set, `pca_analysis_result.log`
   (`_redundant.log`, `_z_matrix.log`) lists the components with the entry of every
   variable, the same name with `.csv` has the structures along the first two components,
   and `pca_result_visualization_*` are the figures.
-- `-km`: extended dynamic mode decomposition of the last eleven iterations (coordinates,
+- `-km`: extended dynamic mode decomposition (P. J. Schmid, J. Fluid Mech. 2010, 656, 5;
+  M. O. Williams, I. G. Kevrekidis, C. W. Rowley, J. Nonlinear Sci. 2015, 25, 1307) of the last eleven iterations (coordinates,
   their squares, interatomic distances, and gradient as observables). The eigenvalues say
   how the optimization moves: a modulus below 1 decays, a negative real part alternates in
   sign from step to step, an imaginary part rotates. `koopman_analysis/koopman_eigs.csv`
@@ -866,3 +1008,46 @@ fewer than three structures has no map. These options belong to an ordinary opti
 In Python the parts are `mopt_rs._core.structure_distances`, `classical_mds`,
 `path_variables`, `principal_components`, `koopman_observables`, and `dynamic_modes`. From
 Rust: `analysis::path_map`, `analysis::koopman`.
+
+## References
+
+- Rational function steps (`rfo`, `rsirfo`, `rsprfo`, `prfo`): A. Banerjee, N. Adams, J.
+  Simons, R. Shepard, *J. Phys. Chem.* 1985, 89, 52, doi:10.1021/j100247a015; J. Baker, *J.
+  Comput. Chem.* 1986, 7, 385, doi:10.1002/jcc.540070402; the refinement of the lowest modes
+  and the trust radius `:sella`: E. D. Hermes, K. Sargsyan, H. N. Najm, J. Zádor, *J. Chem.
+  Theory Comput.* 2019, 15, 6536, doi:10.1021/acs.jctc.9b00869, and 2022, 18, 6974,
+  doi:10.1021/acs.jctc.2c00395.
+- `ccqn`: Y. Wu, H. Wang, *J. Chem. Theory Comput.* 2025, 21, 9054,
+  doi:10.1021/acs.jctc.5c01015.
+- `dimer`: G. Henkelman, H. Jónsson, *J. Chem. Phys.* 1999, 111, 7010, doi:10.1063/1.480097;
+  A. Heyden, A. T. Bell, F. J. Keil, *J. Chem. Phys.* 2005, 123, 224101,
+  doi:10.1063/1.2104507; J. Kästner, P. Sherwood, *J. Chem. Phys.* 2008, 128, 014106,
+  doi:10.1063/1.2815812; the Lanczos method in saddle searches: R. Malek, N. Mousseau,
+  *Phys. Rev. E* 2000, 62, 7723, doi:10.1103/PhysRevE.62.7723.
+- `hisd`: J. Yin, L. Zhang, P. Zhang, *SIAM J. Sci. Comput.* 2019, 41, A3576,
+  doi:10.1137/19M1253356; the lengths of its steps: J. Barzilai, J. M. Borwein, *IMA J. Numer.
+  Anal.* 1988, 8, 141, doi:10.1093/imanum/8.1.141.
+- `lbfgs`: J. Nocedal, *Math. Comput.* 1980, 35, 773, doi:10.1090/S0025-5718-1980-0572855-7;
+  D. C. Liu, J. Nocedal, *Math. Program.* 1989, 45, 503, doi:10.1007/BF01589116.
+- Conjugate gradients (`cg` and its forms): M. R. Hestenes, E. Stiefel, *J. Res. Natl. Bur.
+  Stand.* 1952, 49, 409, doi:10.6028/jres.049.044; R. Fletcher, C. M. Reeves, *Comput. J.*
+  1964, 7, 149, doi:10.1093/comjnl/7.2.149; Y. H. Dai, Y. Yuan, *SIAM J. Optim.* 1999, 10,
+  177, doi:10.1137/S1052623497318992; J. C. Gilbert, J. Nocedal, *SIAM J. Optim.* 1992, 2, 21,
+  doi:10.1137/0802003.
+- `fire`: E. Bitzek, P. Koskinen, F. Gähler, M. Moseler, P. Gumbsch, *Phys. Rev. Lett.* 2006,
+  97, 170201, doi:10.1103/PhysRevLett.97.170201; `fire2`: J. Guénolé et al., *Comput. Mater.
+  Sci.* 2020, 175, 109584, doi:10.1016/j.commatsci.2020.109584; `abc_fire`: S. Echeverri
+  Restrepo, P. Andric, *Comput. Mater. Sci.* 2023, 218, 111978,
+  doi:10.1016/j.commatsci.2022.111978.
+- `gpmin`: E. Garijo del Río, J. J. Mortensen, K. W. Jacobsen, *Phys. Rev. B* 2019, 100,
+  104103, doi:10.1103/PhysRevB.100.104103; A. Denzel, J. Kästner, *J. Chem. Theory Comput.*
+  2018, 14, 5777, doi:10.1021/acs.jctc.8b00708.
+- First-order methods with adaptive rates: D. P. Kingma, J. Ba, arXiv:1412.6980 (`adam`); J.
+  Zhuang et al., arXiv:2010.07468 (`adabelief`); L. Liu et al., arXiv:1908.03265 (`radam`); K.
+  Mishchenko, A. Defazio, arXiv:2306.06101 (`prodigy`).
+- Variable cell (`-vc`): M. Gubler, M. Krummenacher, H. Huber, S. Goedecker, *J. Comput. Phys.
+  X* 2023, 17, 100131, doi:10.1016/j.jcpx.2023.100131.
+- Maps and modes of a run: W. S. Torgerson, *Psychometrika* 1952, 17, 401,
+  doi:10.1007/BF02288916 (`-cmds`); K. Pearson, *Philos. Mag.* 1901, 2, 559,
+  doi:10.1080/14786440109462720 (`-pca`); M. O. Williams, I. G. Kevrekidis, C. W. Rowley, *J.
+  Nonlinear Sci.* 2015, 25, 1307, doi:10.1007/s00332-015-9258-5 (`-km`).

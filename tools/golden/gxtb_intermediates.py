@@ -41,7 +41,7 @@ Only the standard library and the wheel are used. Per molecule (Bohr; geometries
   the CLI's diagnostic dumps `core_hamiltonian_anisotropic` (H0 + Delta H_aniso,
   `DIAG_DUMP_HCORE`, 12 decimals) and `acp_hamiltonian` (the `acp` term of
   `DIAG_DUMP_TERM_FOCK`, 10 decimals, entries below 1e-10 not printed).
-* WP5 (`--extend-wp5`, adds keys to the existing file, changes none):
+* `--extend` (adds keys to the existing file, changes none):
   `matrices.step_from_energy_density`, gxtb-rs's per-term energies at exactly
   `energy_density` (the CLI's `DIAG_SCF_STEP_FROM`, `STEP_FROM_RHO term_energy`, 12 decimals),
   and the top-level `open_shell_cases` (O2 triplet, OH and CH3 doublets: layout, EEQ-BC charges,
@@ -608,8 +608,8 @@ def open_shell_case(g, cli, mol):
     return rec
 
 
-def extend_wp5(path, cli):
-    """Add the WP5 keys to an existing file (no existing key is changed): per closed-shell case
+def extend(path, cli):
+    """Add further keys to an existing file (no existing key is changed): per closed-shell case
     `matrices.step_from_energy_density` (gxtb-rs's per-term energies at `energy_density`),
     and the top-level `open_shell_cases` (see `open_shell_case`)."""
     from gxtb_rs import gxtb_native as g
@@ -651,13 +651,13 @@ def main():
     ap.add_argument("--out", default="tests/golden")
     ap.add_argument("--gxtb-rs", default=shutil.which("gxtb-rs") or "gxtb-rs")
     ap.add_argument(
-        "--extend-wp5", action="store_true", help="only add the WP5 keys to the existing file"
+        "--extend", action="store_true", help="only add the further keys to the existing file"
     )
     args = ap.parse_args()
     import gxtb_rs
 
-    if args.extend_wp5:
-        extend_wp5(os.path.join(args.out, "gxtb_intermediates.json"), args.gxtb_rs)
+    if args.extend:
+        extend(os.path.join(args.out, "gxtb_intermediates.json"), args.gxtb_rs)
         return
 
     with open(os.path.join(args.out, "gxtb_R.json")) as fh:

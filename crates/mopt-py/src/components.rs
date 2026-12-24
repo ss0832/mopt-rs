@@ -100,7 +100,7 @@ pub fn model_hessian(
         ));
     }
     let g = Col::from_fn(g.len(), |i| g[i]);
-    let h = py.allow_threads(|| model.hessian(&sys, &g)).map_err(err)?;
+    let h = py.detach(|| model.hessian(&sys, &g)).map_err(err)?;
     Ok(flat(&h))
 }
 
@@ -118,8 +118,8 @@ pub fn dispersion(
 ) -> PyResult<(f64, Vec<f64>, Option<Vec<f64>>)> {
     let sys = system(&symbols, &positions_bohr, charge, 1, cell_from(cell_bohr)?)?;
     let out = match model.to_ascii_lowercase().as_str() {
-        "d3" | "d3bj" => py.allow_threads(|| D3Bj::PBE.evaluate(&sys, need_hessian)),
-        "d4" => py.allow_threads(|| D4::PBE.evaluate(&sys, need_hessian)),
+        "d3" | "d3bj" => py.detach(|| D3Bj::PBE.evaluate(&sys, need_hessian)),
+        "d4" => py.detach(|| D4::PBE.evaluate(&sys, need_hessian)),
         other => {
             return Err(pyo3::exceptions::PyValueError::new_err(format!(
                 "dispersion model must be d3 or d4, got '{other}'"
@@ -181,7 +181,7 @@ pub fn mcp_component(
         .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
         .collect();
     let name = name.to_string();
-    py.allow_threads(|| mopt_rs::mcp::compute::compute(&name, &args, &texts))
+    py.detach(|| mopt_rs::mcp::compute::compute(&name, &args, &texts))
         .map(|v| v.to_string_compact())
         .map_err(invalid)
 }

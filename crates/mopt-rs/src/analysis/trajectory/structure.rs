@@ -11,6 +11,9 @@
 //! are those of the mass-weighted coordinates of the superposed frames
 //! ([`principal_components`] of `analysis::path_map`).
 //!
+//! Reference: the superposition, Kabsch, Acta Crystallogr. A 1976, 32, 922,
+//! doi:10.1107/S0567739476001873.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.

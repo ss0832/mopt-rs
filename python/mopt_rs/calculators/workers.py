@@ -32,8 +32,10 @@ What to know:
 - a run that follows excited states (``-es_follow``) evaluates its structures in order,
   with or without workers.
 
-The copies talk to this process through their standard input and output (pickled messages
-with a length in front); what a program prints goes to the standard error stream.
+The copies talk to this process through their standard input and output with typed messages
+that hold data only (:mod:`mopt_rs.calculators.ipc`); what a program prints goes to the
+standard error stream. The options of the calculator must therefore be plain values: numbers,
+strings, paths, arrays, and lists, tuples and dictionaries of them.
 
 MultiOptPy: no counterpart (new in mopt-rs).
 
@@ -46,52 +48,21 @@ from __future__ import annotations
 
 import contextlib
 import os
-import pickle
-import struct
 import subprocess
 import sys
 import threading
 import weakref
-from dataclasses import dataclass
-from typing import IO, Any
+from typing import Any
 
 import numpy as np
 
-from mopt_rs.calculators.base import WORKER_ENV, CalculatorError, Capabilities, Structure
+from mopt_rs.calculators import ipc
+from mopt_rs.calculators.base import WORKER_ENV, CalculatorError, Structure
+from mopt_rs.calculators.ipc import EngineFacts, IpcError, Reply, Request, Start
 from mopt_rs.calculators.registry import CalculatorOptions
 from mopt_rs.optimize import Evaluation
 
 _START = "from mopt_rs.calculators.workers import serve; raise SystemExit(serve())"
-
-
-def _send(stream: IO[bytes], message: Any) -> None:
-    data = pickle.dumps(message, protocol=pickle.HIGHEST_PROTOCOL)
-    stream.write(struct.pack("<Q", len(data)))
-    stream.write(data)
-    stream.flush()
-
-
-def _receive(stream: IO[bytes]) -> Any:
-    """The next message; ``EOFError`` when the other side has closed."""
-    head = stream.read(8)
-    if len(head) < 8:
-        raise EOFError
-    (size,) = struct.unpack("<Q", head)
-    data = stream.read(size)
-    if len(data) < size:
-        raise EOFError
-    return pickle.loads(data)
-
-
-@dataclass(frozen=True)
-class EngineFacts:
-    """What a calculator in a worker says about its engine."""
-
-    name: str
-    description: str
-    capabilities: Capabilities
-    citations: tuple[str, ...]
-    checks_stability: bool
 
 
 def serve() -> int:
@@ -113,14 +84,17 @@ def serve() -> int:
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     inp = sys.stdin.buffer
     try:
-        spec, options, path = _receive(inp)
+        start: Start = ipc.receive(inp, Start)
     except EOFError:
         return 0
-    for entry in path:
+    except IpcError as error:
+        print(f"worker process: {error}", file=sys.stderr)
+        return 2
+    for entry in start.search_path:
         if entry not in sys.path:
             sys.path.append(entry)
     try:
-        calc = create(spec, options)
+        calc = create(start.calculator, start.options)
         facts = EngineFacts(
             calc.name,
             calc.describe(),
@@ -129,14 +103,19 @@ def serve() -> int:
             calc.checks_stability,
         )
     except BaseException as error:  # noqa: BLE001 (reported to the parent, whatever it is)
-        _send(out, ("failed", f"{type(error).__name__}: {error}", 0))
+        ipc.send(out, Reply("failed", f"{type(error).__name__}: {error}", 0))
         return 1
-    _send(out, ("ok", facts, 0))
+    ipc.send(out, Reply("ok", facts, 0))
     while True:
         try:
-            kind, structure, arguments = _receive(inp)
+            request: Request = ipc.receive(inp, Request)
         except EOFError:
             return 0
+        except IpcError as error:
+            # Where the next message would start is not known any more.
+            print(f"worker process: {error}", file=sys.stderr)
+            return 2
+        kind, structure, arguments = request.kind, request.structure, request.arguments
         try:
             if kind == "evaluate":
                 value: Any = calc.evaluate_structure(structure, *arguments)
@@ -154,12 +133,14 @@ def serve() -> int:
                 value = calc.cubic_contractions(structure, *arguments)
             else:
                 raise ValueError(f"unknown request '{kind}'")
-            reply = ("ok", value, calc.evaluations)
+            # An answer that cannot be sent is a failure like any other.
+            pieces = ipc.encode(Reply("ok", ipc.check_answer(kind, value), calc.evaluations))
         except CalculatorError as error:
-            reply = ("failed", str(error), calc.evaluations)
+            pieces = ipc.encode(Reply("failed", str(error), calc.evaluations))
         except Exception as error:  # noqa: BLE001 (reported to the parent)
-            reply = ("failed", f"{type(error).__name__}: {error}", calc.evaluations)
-        _send(out, reply)
+            text = f"{type(error).__name__}: {error}"
+            pieces = ipc.encode(Reply("failed", text, calc.evaluations))
+        ipc.write(out, pieces)
 
 
 class _Worker:
@@ -172,13 +153,17 @@ class _Worker:
         env = dict(os.environ)
         env[WORKER_ENV] = str(index)
         self.process = subprocess.Popen(
-            [sys.executable, "-c", _START],
+            # -P: nothing is imported from the working directory in place of a library.
+            [sys.executable, "-P", "-c", _START],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             env=env,
         )
         try:
-            self.facts: EngineFacts = self.ask((spec, options, list(sys.path)))
+            facts = self.ask(Start(spec, options, [str(p) for p in sys.path]))
+            if not isinstance(facts, EngineFacts):
+                raise CalculatorError("the process did not say what it calculates with")
+            self.facts: EngineFacts = facts
         except CalculatorError as error:
             self.close()
             raise CalculatorError(
@@ -187,13 +172,20 @@ class _Worker:
                 "from its name: a built-in name, a profile, ase:module:Class, an entry point)"
             ) from None
 
-    def ask(self, message: Any) -> Any:
+    def ask(self, message: Start | Request) -> Any:
         """The answer of the worker to ``message``."""
         assert self.process.stdin is not None and self.process.stdout is not None
         try:
-            _send(self.process.stdin, message)
-            status, value, evaluations = _receive(self.process.stdout)
-        except (EOFError, OSError, pickle.PickleError) as error:
+            pieces = ipc.encode(message)
+        except IpcError as error:
+            # Nothing was sent: the worker goes on waiting for a request.
+            raise CalculatorError(f"for a worker process: {error}") from None
+        try:
+            ipc.write(self.process.stdin, pieces)
+            reply: Reply = ipc.receive(self.process.stdout, Reply)
+            if isinstance(message, Request) and reply.status == "ok":
+                ipc.check_answer(message.kind, reply.value)
+        except (EOFError, OSError, IpcError) as error:
             # EOF can arrive before the OS publishes the child's exit status.
             # Reap it here so a broken connection cannot return to the pool.
             self.close()
@@ -202,10 +194,10 @@ class _Worker:
                 f"worker {self.index} ended while it was calculating "
                 f"(exit code {self.process.returncode}){detail}"
             ) from None
-        self.evaluations = int(evaluations)
-        if status != "ok":
-            raise CalculatorError(str(value))
-        return value
+        self.evaluations = reply.evaluations
+        if reply.status != "ok":
+            raise CalculatorError(reply.value)
+        return reply.value
 
     def distance(self, structure: Structure) -> float:
         """How far ``structure`` is from the last one of this worker (0: the same structure;
@@ -339,7 +331,7 @@ class WorkerCalculator:
     def _ask(self, kind: str, structure: Structure, arguments: tuple[Any, ...]) -> Any:
         worker = self._take(structure)
         try:
-            value = worker.ask((kind, structure, arguments))
+            value = worker.ask(Request(kind, structure, arguments))
             worker.last = structure
             return value
         finally:

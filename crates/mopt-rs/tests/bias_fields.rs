@@ -399,6 +399,56 @@ const ELL_POS: [[f64; 3]; 6] = [
     [-1.8, 2.1, 2.9],
 ];
 
+/// The page of `moledit` turns the ellipsoids by its own script: these are the energies it finds
+/// (`OVOIDS` of `tools/html/page_facts.js`, which checks the page against the same numbers).
+#[test]
+fn the_page_and_the_bias_turn_the_ellipsoid_alike() {
+    let mut pos: Vec<[f64; 3]> = (0..6)
+        .map(|i| {
+            [
+                1.25 * f64::from(i),
+                if i % 2 == 1 { 0.85 } else { 0.0 },
+                0.0,
+            ]
+        })
+        .collect();
+    pos.extend([[0.0, 5.0, 0.0], [0.96, 5.0, 0.0]]);
+    let mut elements = carbons(6);
+    elements.push(Element::from_atomic_number(8).unwrap());
+    elements.push(Element::from_atomic_number(1).unwrap());
+    let sys = MolecularSystem::new(
+        elements.clone(),
+        &positions::<Angstrom>(&pos),
+        SpinCharge::default(),
+        None,
+    )
+    .unwrap();
+    let one =
+        |eps: f64, sigma: [f64; 6], distance: f64, root: usize, axis: usize, off: &[usize]| {
+            Ellipsoid {
+                root: id(root),
+                axis_atom: id(axis),
+                eps: eps * KJ,
+                sigma: sigma.map(|s| s * A2B),
+                distance: distance * A2B,
+                off_targets: ids(off),
+            }
+        };
+    let gnb = vec![one(1.0, [1.8, 1.2, 1.7, 1.3, 2.0, 1.4], 1.5, 1, 0, &[])];
+    let uff = vec![
+        one(2.0, [1.2, 0.6, 0.7, 0.9, 0.8, 0.5], 1.0, 1, 0, &[]),
+        one(1.5, [0.9, 0.5, 1.1, 0.6, 0.7, 0.6], 0.9, 6, 7, &[0]),
+    ];
+    for (list, variant, want) in [
+        (gnb, EllipsoidVariant::Gnb, 16.497_449_193),
+        (uff, EllipsoidVariant::Uff, 75.350_641_549),
+    ] {
+        let t = MicroBias::new(AsymmetricEllipsoids::new(&elements, list, variant));
+        let e = energy(&t, &sys) / KJ;
+        assert!((e - want).abs() < 1e-5, "{variant:?}: {e} {want}");
+    }
+}
+
 #[test]
 fn ellipsoidal_potentials_minimize_the_rotation_and_pass_the_term_checks() {
     for variant in [EllipsoidVariant::Gnb, EllipsoidVariant::Uff] {

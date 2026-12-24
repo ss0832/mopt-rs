@@ -259,6 +259,7 @@ impl ChainSurface for InternalSurface<'_> {
             energy: value.energy,
             gradient,
             hessian,
+            held: None,
         })
     }
 

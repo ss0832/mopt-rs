@@ -415,7 +415,9 @@ pub fn run(
     let second = other.coords_flat_bohr();
     let mut bitss = Bitss::new(settings.clone(), &first, &second)?.with_frozen(&frozen)?;
     let model: Option<Box<dyn ModelHessian>> = match s.model_hessian.as_deref() {
-        Some(name) if s.exact_hessian_interval.is_none() => {
+        Some(name)
+            if s.exact_hessian_interval.is_none() && !crate::model_hessian::is_identity(name) =>
+        {
             Some(crate::model_hessian::resolve(name)?)
         }
         _ => None,
@@ -486,9 +488,10 @@ pub fn run(
         };
         let iteration = bitss.iterations();
         let evaluated: Vec<Evaluated> = if points.len() > 1 {
+            let batch = crate::core_infra::batch::Batch::new();
             points
                 .par_iter()
-                .map(|p| surface.evaluate(p, iteration))
+                .map(|p| batch.run(|| surface.evaluate(p, iteration)))
                 .collect::<MoptResult<_>>()?
         } else {
             points
@@ -655,6 +658,7 @@ pub fn run(
         converged,
         interrupted: stop.stopped(),
         summary: Some(JobSummary {
+            eda: None,
             input: input.to_path_buf(),
             trajectory,
             system: guess,

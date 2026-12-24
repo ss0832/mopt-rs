@@ -290,13 +290,11 @@ fn run_inner(
     if !config.merge.is_empty() {
         return super::mapper_merge::run(config, base, console, parts);
     }
-    // The Hessians of the jobs are kept (in the run directory once it is known): the IRC of a
-    // job starts from the Hessian of the check of its transition state
-    // ([`crate::pes::hessian_cache`]).
-    let hessians = std::sync::Arc::new(crate::pes::hessian_cache::HessianCache::in_memory());
-    let with_cache = registry
-        .clone()
-        .with_hessian_cache(std::sync::Arc::clone(&hessians));
+    // The Hessians of the jobs are kept in memory: the IRC of a job starts from the Hessian of
+    // the check of its transition state ([`crate::pes::hessian_cache`]).
+    let with_cache = registry.clone().with_hessian_cache(std::sync::Arc::new(
+        crate::pes::hessian_cache::HessianCache::in_memory(),
+    ));
     let registry = &with_cache;
     // An objective of plain variables in the place of a calculator: its points are the nodes.
     let objectives = ObjectiveRegistry::builtin();
@@ -376,7 +374,9 @@ fn run_inner(
                     first.given.display()
                 )));
             }
-            let (source, notes) = first.source()?;
+            let all_peaks =
+                crate::workflow::mapper::RemapSettings::parse(&s.method_extra)?.all_peaks;
+            let (source, notes) = first.source(all_peaks)?;
             let states: Vec<Option<usize>> =
                 first.inputs()?.into_iter().map(|(_, _, on)| on).collect();
             Some((first, source, notes, states))
@@ -416,6 +416,9 @@ fn run_inner(
     if !config.steps.constraints().is_empty() {
         afir_settings.symmetry_break = None;
     }
+    // The model atoms of a model ligand stand for substituents: a push between them and the
+    // rest is no reaction of the ligand.
+    afir_settings.idle_atoms = super::model_ligand::model_atoms(&config.steps.minimum)?;
     let method = match &remap {
         _ if config.single_points.is_some() => Box::new(super::mapper_points::NoTasks)
             as Box<dyn crate::workflow::mapper::ExplorationMethod>,
@@ -426,6 +429,25 @@ fn run_inner(
         )?)
             as Box<dyn crate::workflow::mapper::ExplorationMethod>,
         None => {
+            // Without searches of transition states a run lives of its paths.
+            let guesses_alone = [
+                crate::workflow::mapper::AddfMap::NAME,
+                crate::workflow::mapper::Upward::NAME,
+            ];
+            let alone = guesses_alone
+                .iter()
+                .find(|n| s.method.eq_ignore_ascii_case(n))
+                .copied()
+                .or_else(|| s.upward.is_some().then_some("upward=on"));
+            if let (crate::workflow::mapper::SaddleSearches::None, Some(name)) =
+                (config.steps.saddle_searches, alone)
+            {
+                return Err(MoptError::parse(format!(
+                    "run_mapper: ts_searches=none stops at the paths of the jobs, and {name} \
+                     makes guesses of transition states without paths: nothing would be left of \
+                     them. Choose a method with paths (afir_ts, se_gsm, gsm, nanoreactor, ...)"
+                )));
+            }
             let settings = MethodSettings {
                 afir: afir_settings.clone(),
                 top_n: s.top_n,
@@ -486,7 +508,19 @@ fn run_inner(
     let rrt = s
         .priority
         .eq_ignore_ascii_case(crate::workflow::mapper::RrtPriority::NAME);
-    if !takes && !s.kinetics {
+    // A priority with settings that is neither of the two takes priority_KEY.
+    let kinetic = s.priority.eq_ignore_ascii_case("kinetics");
+    let own = takes && !rrt && !kinetic;
+    if !own {
+        if let Some(key) = s.own_priority_options.keys().next() {
+            return Err(MoptError::parse(format!(
+                "run_mapper: priority_{key} is a setting of priority=pareto or of a priority of \
+                 one's own (python:MODULE:CLASS), and the priority is {}",
+                s.priority
+            )));
+        }
+    }
+    if !kinetic && !s.kinetics {
         if let Some(key) = s.priority_options.keys().next() {
             return Err(MoptError::parse(format!(
                 "run_mapper: kinetics_{key} is a setting of priority=kinetics and of the \
@@ -523,6 +557,8 @@ fn run_inner(
         },
         if rrt {
             &s.rrt_options
+        } else if own {
+            &s.own_priority_options
         } else if takes {
             &search_options
         } else {
@@ -595,6 +631,29 @@ fn run_inner(
             (&resolved_steps, inputs)
         }
         _ => (&config.steps, inputs),
+    };
+    // What the inputs span in their cell: a slab with vacuum above it, for one, has not come apart.
+    let span = inputs
+        .iter()
+        .filter(|i| !i.goal && s.channels)
+        .filter_map(|i| {
+            let c = &steps.channels;
+            crate::workflow::mapper::channels::cell_contacts(
+                i.system.structure()?,
+                c.bond_scale,
+                c.margin,
+            )
+        })
+        .map(|c| c.lowest)
+        .max();
+    let spanned_steps;
+    let steps = if span.is_some() {
+        let mut own = steps.clone();
+        own.channels.span = span;
+        spanned_steps = own;
+        &spanned_steps
+    } else {
+        steps
     };
     // The static bias potentials of the run, part of its surface in every stage.
     let bias_terms: Vec<(String, std::sync::Arc<dyn crate::pes::term::PesTerm>)> =
@@ -769,6 +828,22 @@ fn run_inner(
         }
         _ => None,
     };
+    // Said here, before the run directory is made, and not by the first job that needs the state.
+    if let Some(calc) = &calc {
+        let excited = s
+            .states
+            .iter()
+            .map(|state| state.excited_state)
+            .chain([steps.biased.excited_state])
+            .find(|&root| root > 0);
+        if let Some(root) = excited.filter(|_| !calc.supports_excited_states()) {
+            return Err(MoptError::unsupported(format!(
+                "run_mapper: the calculator '{}' has no excited states, and a state of this run is \
+                 excited state {root}; use one that has them (gfn0xtb, gfn1xtb, gxtb_rs, pyscf)",
+                calc.name()
+            )));
+        }
+    }
     let own_calculator = || make(&steps.biased.calculator_options).map(|(c, _)| c);
 
     let dir = match &config.restart_dir {
@@ -791,7 +866,6 @@ fn run_inner(
         }
     };
     std::fs::create_dir_all(&dir).map_err(|e| MoptError::from(e).context(dir.display()))?;
-    hessians.persist_in(&dir)?;
     if config.restart_dir.is_none() {
         // The settings first, each file whole or not at all, and settings.json (which
         // --restart reads first) last: a run directory with settings.json can be restarted.
@@ -975,6 +1049,24 @@ fn run_inner(
              default); the free energies where vibrations are known are kept for the kinetics \
              at the end and the report"
         });
+        if s.crossings {
+            let mut told = Vec::new();
+            for (i, a) in s.states.iter().enumerate() {
+                for b in s.states[i + 1..]
+                    .iter()
+                    .filter(|b| (a.charge, a.multiplicity) == (b.charge, b.multiplicity))
+                {
+                    let roots = [a.excited_state, b.excited_state];
+                    let calculator = &steps.biased.calculator;
+                    let note =
+                        crate::pes::states::ground_state_intersection_note(calculator, roots);
+                    told.extend(note);
+                }
+            }
+            for note in told {
+                log.warn(&note);
+            }
+        }
         if s.crossings && !s.states.is_empty() {
             log.info(if !s.crossing_models.free_energy {
                 "Crossing points: no free energies (crossing_free_energy=off); they are counted \
@@ -1074,6 +1166,14 @@ fn run_inner(
             s.afir.max_pairs,
             s.top_n
         ));
+        let idle = super::model_ligand::model_atoms(&config.steps.minimum)?;
+        if !idle.is_empty() && s.afir.active_atoms.is_none() {
+            log.info(&format!(
+                "AFIR: the {} model atom(s) of the model ligands are not pushed (active_atoms names \
+                 the atoms to push)",
+                idle.len()
+            ));
+        }
     }
     // The records of the journal the network file had counted when it was written: those
     // after them were made by a session that was killed before it wrote the network again.
@@ -1148,7 +1248,8 @@ fn run_inner(
             network.inputs = inputs
                 .iter()
                 .map(|i| InputRecord {
-                    file: i.file.clone(),
+                    // Without the name of a home directory: the network file is passed on.
+                    file: crate::core_infra::paths::relative_to(&i.file, &dir),
                     frame: i.frame,
                     node: None,
                     goal: i.goal,
@@ -1337,6 +1438,7 @@ fn run_inner(
             cell_contact_margin: s
                 .channels
                 .then_some(s.channel_margin * crate::domain::Units::ANGSTROM_TO_BOHR),
+            cell_contact_span: span,
             verify_minima: s.verify_minima,
             // The free energies of the nodes of structures, at the temperature and the standard
             // state of the run.
@@ -1410,9 +1512,11 @@ fn run_inner(
         }
         JsonValue::Object(m)
     };
-    let mut trajectories =
-        TrajectoryFiles::new(&dir, objective.is_some()).with_atoms(trajectory_atoms);
-    let mut progress = super::mapper_progress::JobProgress::new(&dir, objective.is_some());
+    let mut trajectories = TrajectoryFiles::new(&dir, objective.is_some())
+        .with_atoms(trajectory_atoms)
+        .with_kept_files(s.job_files == super::mapper_job_files::JobFiles::Keep);
+    let mut progress = super::mapper_progress::JobProgress::new(&dir, objective.is_some())
+        .with_job_files(s.job_files, log.clone());
     let mut paths = PathFiles::new(&dir);
     let mut store = StoreObserver::new(&dir, stores, run_entry);
     let mut cleanup = JournalCleanup(&journals);
@@ -1450,7 +1554,8 @@ fn run_inner(
             options
         },
     )
-    .with_log(log.clone());
+    .with_log(log.clone())
+    .with_end_later();
     if objective.is_some() {
         // An objective of its own for the surface behind the map: its evaluations are not
         // those of the run.
@@ -1460,7 +1565,7 @@ fn run_inner(
         );
     }
     let systems: Vec<Configuration> = inputs.iter().map(|i| i.system.clone()).collect();
-    let end = {
+    let mut run = || -> MoptResult<ExplorationEnd> {
         let mut observers: Vec<&mut dyn MapperObserver> = Vec::new();
         if s.save_job_steps {
             observers.push(&mut trajectories);
@@ -1516,18 +1621,39 @@ fn run_inner(
                         for o in observers.iter_mut() {
                             o.on_finish(driver.network(), &end)?;
                         }
-                        end
+                        Ok(end)
                     }
-                    None => ExplorationEnd {
+                    None => Ok(ExplorationEnd {
                         reason: None,
                         interrupted: true,
-                    },
+                    }),
                 }
             }
-            None => explore_with(&mut driver, &workers, &schedule, &systems, &mut observers)?,
+            None => explore_with(&mut driver, &workers, &schedule, &systems, &mut observers),
         }
     };
+    let ended = run();
+    // The kinetics of the priority on the network of the end, for the last page.
+    if ended.is_ok() {
+        if let Err(e) = driver.finish_priority() {
+            log.warn(&format!(
+                "The kinetics of the priority at the end of the exploration failed: {e}; the page \
+                 has the populations of the last choice"
+            ));
+        }
+    }
     let network = driver.network().clone();
+    let end = match ended {
+        Ok(end) => end,
+        Err(e) => {
+            // What the run had is on the page also where it stopped with an error.
+            if s.html_report {
+                report.write_end(&network, Err(&e))?;
+            }
+            log.flush();
+            return Err(e);
+        }
+    };
     match (&end.reason, end.interrupted) {
         (_, true) => log.info(&format!(
             "The run was interrupted after {} finished job(s); continue with: run_mapper \
@@ -1622,6 +1748,10 @@ fn run_inner(
             String::new()
         }
     ));
+    // The page of the end, once every other file of the run is written.
+    if s.html_report {
+        report.write_end(&network, Ok(&end))?;
+    }
     log.flush();
     Ok(MapperRun {
         directory: dir,

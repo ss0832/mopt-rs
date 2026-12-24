@@ -11,6 +11,11 @@ authors.workspace = true
 license.workspace = true
 description = "SMILES, perception, 3D structures, UFF and structure edits for mopt-rs (no dependencies but libm; builds for WebAssembly)"
 repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["chemistry", "cheminformatics", "smiles", "uff", "force-field"]
+categories = ["science", "wasm"]
 
 [dependencies]
 libm.workspace = true

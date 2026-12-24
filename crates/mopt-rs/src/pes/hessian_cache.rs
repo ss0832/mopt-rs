@@ -23,18 +23,12 @@
 //! SCF solutions every few evaluations (`-es_follow`, `-stability N`) keeps nothing: there the
 //! history of the evaluations decides the result.
 //!
-//! A cache in a run directory ([`HessianCache::persist_in`]) appends every entry to
-//! [`CACHE_FILE`] (checksummed records, like the journal) and reads the entries there when it is
-//! opened, so that a workflow made again from its directory finds them. In memory it keeps the
-//! Hessians up to [`MEMORY_BUDGET`] bytes; older ones are read from the file again when they are
-//! asked for (a cache without a file forgets them).
-//!
-//! Format of [`CACHE_FILE`]: the header `MOPTHES1`, then records `u32 length | payload | u32
-//! CRC-32(payload)` (little endian); the payload: the identity (`u32` length and UTF-8), the
-//! charge (`i32`), the multiplicity (`u32`), the root (`u64`), the number `n` of coordinates
-//! (`u64`), the `n` coordinates (Bohr), a byte for the cell and its nine numbers, the energy, the
-//! `n` components of the gradient and the `n x n` Hessian by columns (`f64`). A damaged tail is
-//! ignored and written over.
+//! The cache is in memory only and lives as long as the run: it keeps the Hessians up to
+//! [`MEMORY_BUDGET`] bytes, and the oldest go first. A run made again from its directory finds its
+//! evaluations in the journals of its steps ([`crate::workflow::journal`]), and the Hessians among
+//! them go into the cache as they are read ([`crate::pes::calculator::Calculator::recall_evaluation`]). (2.4.0 and 2.5.0
+//! also wrote `hessian_cache.bin` into the run directory: every Hessian of the run once more, for
+//! a restart that the journals serve already. Such a file is not read and can be deleted.)
 //!
 //! MultiOptPy: no counterpart (new in mopt-rs 2.4.0).
 //!
@@ -42,25 +36,17 @@
 //! Copyright (C) 2023-2026 ss0832
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use faer::{Col, Mat};
 
-use crate::core_infra::viz::checksum::crc32;
 use crate::domain::{EvalOutput, MolecularSystem, Quantity};
-use crate::error::{MoptError, MoptResult};
 
-/// File name of the cache in a run directory.
-pub const CACHE_FILE: &str = "hessian_cache.bin";
 /// Largest coordinate difference (Bohr) for an entry to answer a request.
 pub const MATCH_TOLERANCE_BOHR: f64 = 1e-9;
 /// Bytes of Hessians kept in memory (256 MiB).
 pub const MEMORY_BUDGET: usize = 256 << 20;
-
-const MAGIC: &[u8; 8] = b"MOPTHES1";
 
 /// What an entry answers for.
 #[derive(Debug, Clone, PartialEq)]
@@ -144,18 +130,15 @@ impl Value {
 #[derive(Debug)]
 struct Entry {
     key: Key,
-    /// In memory, or `None` where it was dropped for the budget.
-    value: Option<Value>,
-    /// Where its record starts in the file.
-    offset: Option<u64>,
+    value: Value,
 }
 
 #[derive(Debug, Default)]
 struct State {
+    /// The oldest first.
     entries: Vec<Entry>,
-    /// Bytes of the values in memory.
+    /// Bytes of the values.
     bytes: usize,
-    file: Option<PathBuf>,
 }
 
 /// The cache (module documentation).
@@ -171,159 +154,6 @@ impl Default for HessianCache {
     fn default() -> Self {
         Self::in_memory()
     }
-}
-
-fn encode(key: &Key, value: &Value) -> Vec<u8> {
-    let mut b = Vec::with_capacity(
-        64 + 8 * (2 * key.positions.len() + value.hessian.nrows() * value.hessian.nrows()),
-    );
-    b.extend_from_slice(&(key.identity.len() as u32).to_le_bytes());
-    b.extend_from_slice(key.identity.as_bytes());
-    b.extend_from_slice(&key.charge.to_le_bytes());
-    b.extend_from_slice(&key.multiplicity.to_le_bytes());
-    b.extend_from_slice(&key.root.to_le_bytes());
-    b.extend_from_slice(&(key.positions.len() as u64).to_le_bytes());
-    for x in &key.positions {
-        b.extend_from_slice(&x.to_le_bytes());
-    }
-    match &key.cell {
-        Some(c) => {
-            b.push(1);
-            for x in c {
-                b.extend_from_slice(&x.to_le_bytes());
-            }
-        }
-        None => b.push(0),
-    }
-    b.extend_from_slice(&value.energy.to_le_bytes());
-    for x in &value.gradient {
-        b.extend_from_slice(&x.to_le_bytes());
-    }
-    let n = value.hessian.nrows();
-    for j in 0..n {
-        for i in 0..n {
-            b.extend_from_slice(&value.hessian[(i, j)].to_le_bytes());
-        }
-    }
-    b
-}
-
-/// A reader of the fields of a payload.
-struct Fields<'a> {
-    bytes: &'a [u8],
-    at: usize,
-}
-
-impl Fields<'_> {
-    fn take(&mut self, n: usize) -> Option<&[u8]> {
-        let out = self.bytes.get(self.at..self.at.checked_add(n)?)?;
-        self.at += n;
-        Some(out)
-    }
-
-    fn u32(&mut self) -> Option<u32> {
-        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
-    }
-
-    fn u64(&mut self) -> Option<u64> {
-        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
-    }
-
-    fn f64(&mut self) -> Option<f64> {
-        Some(f64::from_le_bytes(self.take(8)?.try_into().ok()?))
-    }
-}
-
-fn decode(payload: &[u8]) -> Option<(Key, Value)> {
-    let mut f = Fields {
-        bytes: payload,
-        at: 0,
-    };
-    let len = f.u32()? as usize;
-    let identity = String::from_utf8(f.take(len)?.to_vec()).ok()?;
-    let charge = i32::from_le_bytes(f.take(4)?.try_into().ok()?);
-    let multiplicity = f.u32()?;
-    let root = f.u64()?;
-    let n = usize::try_from(f.u64()?).ok()?;
-    if n > payload.len() / 8 {
-        return None;
-    }
-    let positions = (0..n).map(|_| f.f64()).collect::<Option<Vec<f64>>>()?;
-    let cell = match f.take(1)?[0] {
-        0 => None,
-        _ => {
-            let v = (0..9).map(|_| f.f64()).collect::<Option<Vec<f64>>>()?;
-            Some(std::array::from_fn(|k| v[k]))
-        }
-    };
-    let energy = f.f64()?;
-    let gradient = (0..n).map(|_| f.f64()).collect::<Option<Vec<f64>>>()?;
-    let values = (0..n * n).map(|_| f.f64()).collect::<Option<Vec<f64>>>()?;
-    if f.at != payload.len() {
-        return None;
-    }
-    let hessian = Mat::from_fn(n, n, |i, j| values[j * n + i]);
-    Some((
-        Key {
-            identity,
-            charge,
-            multiplicity,
-            root,
-            positions,
-            cell,
-        },
-        Value {
-            energy,
-            gradient,
-            hessian,
-        },
-    ))
-}
-
-/// The records of the cache file `path` as their bytes (the identity, the state, the structure
-/// and the result), in the order of the file up to its first damaged record. Jobs that run at
-/// the same time append their records as they end, so two runs are compared by these as a set.
-pub fn record_bytes(path: &Path) -> MoptResult<Vec<Vec<u8>>> {
-    let bytes = std::fs::read(path).map_err(|e| MoptError::from(e).context(path.display()))?;
-    let (found, _) = records(&bytes);
-    Ok(found
-        .iter()
-        .map(|(_, key, value)| encode(key, value))
-        .collect())
-}
-
-/// The records of `bytes` (after the header) with their offsets, and the length of the valid
-/// part.
-fn records(bytes: &[u8]) -> (Vec<(u64, Key, Value)>, usize) {
-    let mut out = Vec::new();
-    if bytes.len() < MAGIC.len() || &bytes[..MAGIC.len()] != MAGIC {
-        return (out, 0);
-    }
-    let mut at = MAGIC.len();
-    while let Some(head) = bytes.get(at..at + 4) {
-        let Ok(head) = <[u8; 4]>::try_from(head) else {
-            break;
-        };
-        let len = u32::from_le_bytes(head) as usize;
-        let Some(payload) = bytes.get(at + 4..at + 4 + len) else {
-            break;
-        };
-        let Some(sum) = bytes
-            .get(at + 4 + len..at + 8 + len)
-            .and_then(|s| <[u8; 4]>::try_from(s).ok())
-        else {
-            break;
-        };
-        if u32::from_le_bytes(sum) != crc32(payload) {
-            break;
-        }
-        let Some((key, value)) = decode(payload) else {
-            break;
-        };
-        out.push((at as u64, key, value));
-        at += 8 + len;
-    }
-    (out, at)
 }
 
 thread_local! {
@@ -362,53 +192,6 @@ impl HessianCache {
         }
     }
 
-    /// Keep the entries in [`CACHE_FILE`] in `dir` from now on, and take those the file has
-    /// already (a workflow made again from its directory). Returns how many were taken.
-    pub fn persist_in(&self, dir: &Path) -> MoptResult<usize> {
-        let path = dir.join(CACHE_FILE);
-        let bytes = match std::fs::read(&path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(MoptError::from(e).context(path.display())),
-        };
-        let (found, valid) = records(&bytes);
-        // A new file, or the valid part of the old one (a damaged tail is written over).
-        {
-            let mut file = std::fs::OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .open(&path)
-                .map_err(|e| MoptError::from(e).context(path.display()))?;
-            if valid == 0 {
-                file.set_len(0)?;
-                file.write_all(MAGIC)?;
-            } else {
-                file.set_len(valid as u64)?;
-            }
-            file.flush()?;
-        }
-        let taken = found.len();
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| MoptError::calc("the Hessian cache is not available"))?;
-        for (offset, key, value) in found {
-            let bytes = value.bytes();
-            let keep = state.bytes + bytes <= self.budget;
-            if keep {
-                state.bytes += bytes;
-            }
-            state.entries.push(Entry {
-                key,
-                value: keep.then_some(value),
-                offset: Some(offset),
-            });
-        }
-        state.file = Some(path);
-        Ok(taken)
-    }
-
     /// The result kept for `identity` at `sys` in the root `root`, if any (module
     /// documentation).
     pub fn lookup(&self, identity: &str, sys: &MolecularSystem, root: usize) -> Option<EvalOutput> {
@@ -424,15 +207,8 @@ impl HessianCache {
             .filter_map(|(k, e)| e.key.distance(&key).map(|d| (k, d)))
             .min_by(|a, b| a.1.total_cmp(&b.1))?
             .0;
-        let value = match &state.entries[best].value {
-            Some(v) => v.clone(),
-            None => {
-                let (path, offset) = (state.file.clone()?, state.entries[best].offset?);
-                read_at(&path, offset)?
-            }
-        };
         self.hits.fetch_add(1, Ordering::Relaxed);
-        Some(value.output())
+        Some(state.entries[best].value.output())
     }
 
     /// Keep `out` (with its Hessian) for `identity` at `sys` in the root `root`; nothing
@@ -462,34 +238,19 @@ impl HessianCache {
         {
             return;
         }
-        let offset = state
-            .file
-            .clone()
-            .and_then(|path| append(&path, &encode(&key, &value)).ok());
-        // Room for it: the oldest values in memory go first (a cache without a file forgets
-        // them).
+        // Room for it: the oldest go first.
         let bytes = value.bytes();
-        let mut k = 0;
-        while state.bytes + bytes > self.budget && k < state.entries.len() {
-            if let Some(v) = state.entries[k].value.take() {
-                state.bytes -= v.bytes();
-            }
-            k += 1;
+        if bytes > self.budget {
+            return;
         }
-        state
-            .entries
-            .retain(|e| e.value.is_some() || e.offset.is_some());
-        let keep = state.bytes + bytes <= self.budget;
-        if keep {
-            state.bytes += bytes;
+        let mut gone = 0;
+        while state.bytes + bytes > self.budget && gone < state.entries.len() {
+            state.bytes -= state.entries[gone].value.bytes();
+            gone += 1;
         }
-        if keep || offset.is_some() {
-            state.entries.push(Entry {
-                key,
-                value: keep.then_some(value),
-                offset,
-            });
-        }
+        state.entries.drain(..gone);
+        state.bytes += bytes;
+        state.entries.push(Entry { key, value });
         self.stored.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -502,38 +263,6 @@ impl HessianCache {
     pub fn stored(&self) -> usize {
         self.stored.load(Ordering::Relaxed)
     }
-}
-
-/// Append the record of `payload` to the file `path`; its offset.
-fn append(path: &Path, payload: &[u8]) -> MoptResult<u64> {
-    let mut file = std::fs::OpenOptions::new().append(true).open(path)?;
-    let offset = file.seek(SeekFrom::End(0))?;
-    let len = u32::try_from(payload.len())
-        .map_err(|_| MoptError::calc("a Hessian too large for the cache file"))?;
-    let mut record = Vec::with_capacity(payload.len() + 8);
-    record.extend_from_slice(&len.to_le_bytes());
-    record.extend_from_slice(payload);
-    record.extend_from_slice(&crc32(payload).to_le_bytes());
-    file.write_all(&record)?;
-    file.flush()?;
-    Ok(offset)
-}
-
-/// The value of the record at `offset` of the file `path`.
-fn read_at(path: &Path, offset: u64) -> Option<Value> {
-    let mut file = std::fs::File::open(path).ok()?;
-    file.seek(SeekFrom::Start(offset)).ok()?;
-    let mut head = [0u8; 4];
-    file.read_exact(&mut head).ok()?;
-    let len = u32::from_le_bytes(head) as usize;
-    let mut payload = vec![0u8; len];
-    file.read_exact(&mut payload).ok()?;
-    let mut sum = [0u8; 4];
-    file.read_exact(&mut sum).ok()?;
-    if u32::from_le_bytes(sum) != crc32(&payload) {
-        return None;
-    }
-    decode(&payload).map(|(_, v)| v)
 }
 
 #[cfg(test)]
@@ -572,15 +301,10 @@ mod tests {
 
     /// A calculator of a registry with a cache: a Hessian asked for again at the structure
     /// (within 1e-9 Bohr) is not evaluated again and is the first one to the bit; another
-    /// structure, charge or calculator is; a cache read again from its file answers too, and a
-    /// damaged tail of the file is ignored.
+    /// structure, charge or calculator is; the oldest entry goes where the memory is used up.
     #[test]
     fn a_hessian_asked_for_again_is_not_evaluated_again() {
-        let dir = std::env::temp_dir().join(format!("mopt_hessian_cache_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let _ = std::fs::remove_file(dir.join(CACHE_FILE));
         let cache = Arc::new(HessianCache::in_memory());
-        assert_eq!(cache.persist_in(&dir).unwrap(), 0);
         let registry = CalculatorRegistry::native().with_hessian_cache(Arc::clone(&cache));
         let sys = water(0.0);
         let calc = registry
@@ -635,29 +359,7 @@ mod tests {
             .unwrap();
         assert_eq!(registry.counts().hessians, 4);
         assert_eq!(cache.hits(), 3);
-        // The file: a new cache takes the entries, a new registry does not evaluate.
-        let reopened = Arc::new(HessianCache::in_memory());
-        assert_eq!(reopened.persist_in(&dir).unwrap(), 4);
-        let fresh = CalculatorRegistry::native().with_hessian_cache(Arc::clone(&reopened));
-        let calc2 = fresh
-            .create("gfnff", &CalculatorOptions::default(), &sys)
-            .unwrap();
-        assert!(same(
-            &first,
-            &calc2
-                .evaluate(&sys, &EvalRequest::ENERGY_GRAD_HESS)
-                .unwrap()
-        ));
-        assert_eq!(fresh.counts().hessians, 0);
-        // A damaged tail: the records before it are kept.
-        let path = dir.join(CACHE_FILE);
-        let mut bytes = std::fs::read(&path).unwrap();
-        let len = bytes.len();
-        bytes.truncate(len - 5);
-        std::fs::write(&path, bytes).unwrap();
-        assert_eq!(HessianCache::in_memory().persist_in(&dir).unwrap(), 3);
-        // A budget of nothing keeps nothing; one that holds one Hessian reads older ones from
-        // the file.
+        // A budget of nothing keeps nothing; one that holds one Hessian keeps the last.
         let none = Arc::new(HessianCache::with_budget(0));
         let plain = CalculatorRegistry::native().with_hessian_cache(none);
         let calc3 = plain
@@ -670,14 +372,15 @@ mod tests {
             .evaluate(&sys, &EvalRequest::ENERGY_GRAD_HESS)
             .unwrap();
         assert_eq!(plain.counts().hessians, 2);
-        let small = HessianCache::with_budget(8 * (81 + 9));
-        assert_eq!(small.persist_in(&dir).unwrap(), 3);
-        let identity = {
-            let state = small.state.lock().unwrap();
-            assert!(state.entries[0].value.is_some() && state.entries[1].value.is_none());
-            state.entries[1].key.identity.clone()
-        };
-        assert!(small.lookup(&identity, &far, 0).is_some());
-        let _ = std::fs::remove_dir_all(&dir);
+        let small = Arc::new(HessianCache::with_budget(8 * (81 + 9)));
+        let one = CalculatorRegistry::native().with_hessian_cache(Arc::clone(&small));
+        let calc4 = one
+            .create("gfnff", &CalculatorOptions::default(), &sys)
+            .unwrap();
+        for s in [&sys, &sys, &far, &far, &sys] {
+            calc4.evaluate(s, &EvalRequest::ENERGY_GRAD_HESS).unwrap();
+        }
+        assert_eq!((one.counts().hessians, small.hits()), (3, 2));
+        assert_eq!(small.state.lock().unwrap().entries.len(), 1);
     }
 }

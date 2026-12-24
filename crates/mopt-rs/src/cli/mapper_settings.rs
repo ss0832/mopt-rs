@@ -44,7 +44,7 @@ pub use super::mapper_values::MapperSettings;
 use super::mapper_values::{mapper_settings, object};
 
 /// The points between the exact Hessians of the IRC by default
-/// (`irc_hessians`, `irc_hessian_interval`; user decisions, 2026-11-18 and 2026-11-19): they
+/// (`irc_hessians`, `irc_hessian_interval`): they
 /// show where a valley turns into a ridge (a possible bifurcation) for about a tenth more
 /// cost with GFN1-xTB. An exact Hessian at every point costs too much to be the default.
 pub const IRC_HESSIAN_INTERVAL: usize = 10;
@@ -117,6 +117,8 @@ pub const SHARED_KEYS: &[&str] = &[
     "artificial_force",
     "orientation_bias",
     "pulling_force",
+    "soft_body",
+    "model_ligand",
     "manual_AFIR",
     "repulsive_potential",
     "repulsive_potential_v2",
@@ -244,9 +246,17 @@ pub struct CrossingModels {
     pub own_method: bool,
     /// Whether `step3_settings` say when exact Hessians are computed (`calc_exact_hess`).
     pub own_exact_hessians: bool,
+    /// Take the steps of the crossing searches in the null space of the branching plane and
+    /// close the gap by a Newton step (`crossing_null_space`, on by default); off: descend the
+    /// projected gradient in all coordinates.
+    pub null_space: bool,
     /// The check to second order within the seam of every accepted crossing point
     /// (`crossing_seam_check`, on by default).
     pub seam_check: bool,
+    /// Go on down the seam from a crossing point that the check finds to be a saddle point on it
+    /// (`crossing_mode_kill`; `None`: as the step of the crossing searches says with
+    /// `mode_kill`, off unless given). The saddle point is kept.
+    pub mode_kill: Option<bool>,
     /// The free energy of every crossing point from its vibrations within the seam, which
     /// the check analyses (`crossing_free_energy`, on by default from 2.4.1; nothing without
     /// the check).
@@ -324,7 +334,9 @@ impl Default for CrossingModels {
             parallel: None,
             own_method: false,
             own_exact_hessians: false,
+            null_space: true,
             seam_check: true,
+            mode_kill: None,
             free_energy: true,
             descend: true,
         }
@@ -371,6 +383,8 @@ pub struct StepConfigs {
     /// The settings of the conformer searches of the transition states (`ts_conformers=on`):
     /// those of `confsearch -tsconf`, on the surface of the run.
     pub ts_conformers: Option<Box<ConfsearchConfig>>,
+    /// For which guesses of a path transition states are searched (`ts_searches`).
+    pub saddle_searches: crate::workflow::mapper::SaddleSearches,
     /// Which path peaks the run saves (`path_peaks`).
     pub path_peaks: crate::workflow::mapper::PeakMode,
     /// The points between those exact Hessians (`irc_hessian_interval`).
@@ -856,10 +870,14 @@ impl MapperConfig {
         // gnt are afir_ts with method_step1; ds_afir, gsm, ... are the method between minima).
         let named_method = settings.method.clone();
         if !named_method.is_empty() {
-            settings.method = crate::workflow::mapper::method_names::resolve(
-                &named_method,
-                &mut settings.method_extra,
-            )?;
+            let mut extra = settings.method_extra.clone();
+            settings.method =
+                crate::workflow::mapper::method_names::resolve(&named_method, &mut extra)?;
+            // -remap and -single_points run a method of their own: what the name of the settings
+            // file stands for is no setting of it.
+            if remap.is_none() && single_points.is_none() {
+                settings.method_extra = extra;
+            }
         }
         let between = settings
             .method
@@ -935,7 +953,14 @@ impl MapperConfig {
                      name: &str|
          -> MoptResult<OptmainConfig> {
             let args = step_args(block, &[input], extra, drop, OPTMAIN).context(name)?;
-            OptmainConfig::from_args(&args).context(name)
+            let config = OptmainConfig::from_args(&args).context(name)?;
+            if config.eda.is_some() {
+                return Err(MoptError::unsupported(format!(
+                    "{name}: eda is for a structure or a path of its own; run edamain on the \
+                     structures (structures/) and paths (paths/) of the network"
+                )));
+            }
+            Ok(config)
         };
         let mut biased = build(
             &step1,
@@ -1318,6 +1343,7 @@ impl MapperConfig {
                 on_states: Vec::new(),
                 crossing_models: settings.crossing_models,
                 ts_conformers,
+                saddle_searches: settings.saddle_searches,
                 path_peaks: settings.path_peaks,
                 irc_hessian_interval: settings.irc_hessian_interval,
                 dissociation_scan: settings.dissociation_scan,

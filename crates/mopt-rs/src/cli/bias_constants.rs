@@ -38,6 +38,11 @@ use crate::pes::bias_response::{
 };
 use crate::pes::term::{PesTerm, TermContext};
 
+/// The name that stands for the option in a constant of the calculator: a parameter
+/// ([`crate::pes::native::gxtb::caps::CapParameter`], the field) of a kind of model substituents
+/// of g-xTB (the argument).
+pub const CAPS_FLAG: &str = "caps";
+
 /// A constant of a bias option.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BiasConstant {
@@ -56,7 +61,12 @@ pub struct BiasConstant {
 impl BiasConstant {
     /// `-kp argument 2` or `-wp argument 2, field 3` (from 1).
     pub fn name(&self) -> String {
-        if self.fields > 1 {
+        if self.flag == CAPS_FLAG {
+            let parameter = crate::pes::native::gxtb::caps::CapParameter::ALL
+                .get(self.field)
+                .map_or("?", |p| p.name());
+            format!("caps {}, {parameter}", self.argument + 1)
+        } else if self.fields > 1 {
             format!(
                 "{} argument {}, field {}",
                 self.flag,
@@ -125,12 +135,13 @@ pub fn bias_constants(registry: &BiasRegistry, flag: &str, tokens: &[String]) ->
                 continue;
             }
             let h = default_step(value);
-            let reads = [value + h, value - h].iter().all(|&v| {
+            let reads = |v: f64| {
                 registry
                     .parse_option(flag, &replaced(tokens, argument, range, v))
                     .is_ok()
-            });
-            if reads {
+            };
+            // A strength that may not be negative is a constant at zero, too.
+            if reads(value + h) && (value == 0.0 || reads(value - h)) {
                 out.push(BiasConstant {
                     flag: flag.to_string(),
                     argument,
@@ -546,7 +557,8 @@ fn internal_constants(
 /// unit, the two ends of a ramp), and the slope of a linear map is exact from two of its
 /// values: the option is parsed with the constant moved up and down by an eighth of its value
 /// (less where the option does not read that), and the map is checked to be linear with the
-/// value in between. A constant that moves no constant of a term and still changes what the
+/// value in between. At zero, where an option may refuse a negative value, both values are above.
+/// A constant that moves no constant of a term and still changes what the
 /// option parses to (an exponent, a time) is refused, as is one that enters otherwise than
 /// linearly.
 fn written_slopes(
@@ -571,22 +583,35 @@ fn written_slopes(
                 ctx,
             )
         };
-        // The two values as the option reads them (their difference is exact).
-        let (above, below) = (constant.value + h, constant.value - h);
-        let (Ok((up, up_text)), Ok((down, _))) = (moved(above), moved(below)) else {
+        // The two values as the option reads them (their difference is exact), and the constants
+        // in the middle of them.
+        let (above, mut below) = (constant.value + h, constant.value - h);
+        let (Ok((up, up_text)), mut low) = (moved(above), moved(below)) else {
+            continue;
+        };
+        let mut middle = base.clone();
+        if low.is_err() && constant.value == 0.0 {
+            below = 0.0;
+            low = Ok((base.clone(), base_text.clone()));
+            let Ok((half, _)) = moved(0.5 * h) else {
+                continue;
+            };
+            middle = half;
+        }
+        let Ok((down, _)) = low else {
             continue;
         };
         let same_shape = |other: &[Vec<f64>]| {
             other.len() == base.len() && other.iter().zip(&base).all(|(a, b)| a.len() == b.len())
         };
-        if !same_shape(&up) || !same_shape(&down) {
+        if !same_shape(&up) || !same_shape(&down) || !same_shape(&middle) {
             return Ok(Err(
                 "the terms of the option change with it (a term appears or goes)".to_string(),
             ));
         }
         let mut slopes = Vec::with_capacity(base.len());
         let mut moves_any = false;
-        for ((b, u), d) in base.iter().zip(&up).zip(&down) {
+        for ((b, u), d) in middle.iter().zip(&up).zip(&down) {
             let mut of_term = Vec::with_capacity(b.len());
             for ((&c0, &cu), &cd) in b.iter().zip(u).zip(d) {
                 let size = c0.abs() + cu.abs() + cd.abs();
@@ -744,6 +769,57 @@ pub fn constant_results(
         negative_curvatures,
         free_energy: None,
     })
+}
+
+/// Add the constants `own` of the calculator to `all`, with the response of the stationary point
+/// where there is one.
+/// They belong to the surface without the bias, and their second derivatives and those of the
+/// Hessian are not there: the second derivatives of `all` are left out with them.
+pub(super) fn add_calculator_constants(
+    all: &mut ConstantResults,
+    own: Vec<crate::pes::calculator::ParameterDerivative>,
+    stationary: Option<&StationaryData<'_>>,
+) -> MoptResult<()> {
+    if own.is_empty() {
+        return Ok(());
+    }
+    let fields = own.iter().map(|p| p.parameter + 1).max().unwrap_or(1);
+    for p in own {
+        let derivative = ConstantDerivative {
+            d_energy: p.d_energy,
+            d_gradient: p.d_gradient,
+        };
+        let response = stationary
+            .map(|s| stationary_response(s.hessian, &derivative, s.unbiased_gradient, s.removed))
+            .transpose()?
+            .map(|mut r| {
+                r.d_unbiased_energy += p.d_energy;
+                r
+            });
+        all.results.push(ConstantResult {
+            constant: BiasConstant {
+                flag: CAPS_FLAG.to_string(),
+                argument: p.group,
+                field: p.parameter,
+                fields,
+                value: p.value,
+            },
+            derivative,
+            d_hessian: None,
+            response,
+        });
+    }
+    let n = all.results.len();
+    let block = std::mem::replace(&mut all.d2_energy, Mat::zeros(0, 0));
+    all.d2_energy = Mat::from_fn(n, n, |i, j| {
+        if i < block.nrows() && j < block.ncols() {
+            block[(i, j)]
+        } else {
+            f64::NAN
+        }
+    });
+    all.d2_stationary = None;
+    Ok(())
 }
 
 /// The largest displacement of an atom in `dx` (Bohr).
@@ -997,8 +1073,32 @@ impl crate::workflow::Observer for IterationDerivatives {
 }
 
 /// Whether the surface with the Hessian `hessian` does not depend on the rigid motions `r` of
-/// the structure (their curvature vanishes against that of the vibrations).
-fn rigid_free(hessian: &Mat<f64>, r: &Mat<f64>) -> bool {
+/// the structure at `x`: their curvature vanishes against that of the vibrations, but for what
+/// the gradient `residual` that the optimization left makes. A surface that turns with the
+/// structure has `H (w x x) = w x g` for a rotation `w`, so that a unit displacement along it has
+/// a curvature of up to `|w| |g|`.
+fn rigid_free(hessian: &Mat<f64>, r: &Mat<f64>, x: &Col<f64>, residual: &Col<f64>) -> bool {
+    let atoms = x.nrows() / 3;
+    let distance = |v: &dyn Fn(usize) -> f64, i: usize, j: usize| -> f64 {
+        (0..3)
+            .map(|c| (v(3 * i + c) - v(3 * j + c)).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    };
+    // `|w|` of a column: how much the atoms move against each other per distance (at least that,
+    // and equal to it for two atoms across the axis; twice it is taken).
+    let mut turn = 0.0_f64;
+    for k in 0..r.ncols() {
+        for i in 0..atoms {
+            for j in 0..i {
+                let apart = distance(&|m| x[m], i, j);
+                if apart > 0.0 {
+                    turn = turn.max(distance(&|m| r[(m, k)], i, j) / apart);
+                }
+            }
+        }
+    }
+    let left = 2.0 * turn * residual.norm_l2();
     let along = r.transpose() * hessian * r;
     let largest = (0..hessian.nrows())
         .flat_map(|i| (0..hessian.ncols()).map(move |j| (i, j)))
@@ -1006,7 +1106,7 @@ fn rigid_free(hessian: &Mat<f64>, r: &Mat<f64>) -> bool {
     let rigid = (0..along.nrows())
         .flat_map(|i| (0..along.ncols()).map(move |j| (i, j)))
         .fold(0.0_f64, |m, (i, j)| m.max(along[(i, j)].abs()));
-    rigid <= 1e-5 * largest.max(f64::MIN_POSITIVE)
+    rigid <= 1e-5 * largest.max(f64::MIN_POSITIVE) + left
 }
 
 /// `optmain -bias_derivatives`: at the converged structure `sys` of `opt` (started from
@@ -1029,9 +1129,16 @@ pub fn write_bias_derivatives(
     dir: &Path,
     log: &Logger,
 ) -> MoptResult<Option<ConstantResults>> {
-    if options.is_empty() {
+    let own = calc.parameter_derivatives(sys)?;
+    if options.is_empty() && own.is_empty() {
         log.info("-bias_derivatives: no bias option was given.");
         return Ok(None);
+    }
+    if !own.is_empty() && thermo.is_some() {
+        return Err(MoptError::unsupported(
+            "the derivatives of a free energy in the parameters of model substituents (caps): the \
+             derivative of the Hessian in them is not available; use the energies",
+        ));
     }
     log.info("Derivatives in the constants of the bias options (Hessian of the whole surface)...");
     let registry = BiasRegistry::new();
@@ -1060,7 +1167,16 @@ pub fn write_bias_derivatives(
     }
     if rigid_allowed && calc.is_rigid_body_invariant() && !sys.has_pbc() {
         let r = crate::math::projection::build_tr_rot_basis(sys, false);
-        if rigid_free(&hessian, &r) {
+        // The gradient the optimization left, without the forces of the constraints.
+        let mut residual = gradient.clone();
+        if !columns.is_empty() {
+            let m = Mat::from_fn(residual.nrows(), columns.len(), |i, j| columns[j][i]);
+            if let Some(q) = crate::pes::bias_response::orthonormal_columns(&m) {
+                let held = &q * (q.transpose() * &residual);
+                residual -= held;
+            }
+        }
+        if rigid_free(&hessian, &r, &sys.coords_flat_bohr(), &residual) {
             columns.extend((0..r.ncols()).map(|k| r.col(k).to_owned()));
         }
     }
@@ -1076,6 +1192,7 @@ pub fn write_bias_derivatives(
         removed: removed.as_ref(),
     };
     let mut results = constant_results(&registry, options, sys, &ctx, Some(&data), true)?;
+    add_calculator_constants(&mut results, own, Some(&data))?;
     write_constant_results(&results, Some(&data), dir, log)?;
     if let Some(request) = thermo {
         if !constraints.is_empty() || sys.has_pbc() {

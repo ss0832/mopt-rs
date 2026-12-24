@@ -46,6 +46,10 @@
 //! linear molecules) need their own treatment of the vibrational angular momentum; for a
 //! linear molecule the Coriolis terms are left out and a note says so.
 //!
+//! References: Nielsen, Rev. Mod. Phys. 1951, 23, 90, doi:10.1103/RevModPhys.23.90; Mills, in
+//! Molecular Spectroscopy: Modern Research (Academic Press, 1972), 115,
+//! doi:10.1016/B978-0-12-580640-4.50013-3.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.

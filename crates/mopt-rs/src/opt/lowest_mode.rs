@@ -130,7 +130,7 @@ impl LowestModeSearch {
 
     /// `v` without its parts along the excluded directions and the subspace, normalized; `None`
     /// if too little of it is left.
-    fn orthonormal(&self, v: &Col<f64>) -> Option<Col<f64>> {
+    pub(crate) fn orthonormal(&self, v: &Col<f64>) -> Option<Col<f64>> {
         let before = col_norm(v);
         if !before.is_finite() || before == 0.0 {
             return None;
@@ -157,14 +157,7 @@ impl LowestModeSearch {
         let n = self.pre_values.nrows();
         let distinct = n > 1 && self.pre_values[n - 1] - self.pre_values[0] > 1e-8;
         if self.settings.all_modes {
-            let top = (0..n).fold(0.0_f64, |m, k| m.max(self.pre_values[k].abs()));
-            let mut v = Col::<f64>::zeros(n);
-            for k in 0..n {
-                let c = self.pre_values[k].max(SOFT * top).max(f64::MIN_POSITIVE);
-                // Without a preconditioner of use all weights are the same.
-                v += self.pre_vectors.col(k) * (top.max(f64::MIN_POSITIVE) / c);
-            }
-            if let Some(u) = self.orthonormal(&v) {
+            if let Some(u) = self.soft_combination() {
                 return Some(u);
             }
         }
@@ -182,6 +175,22 @@ impl LowestModeSearch {
         self.orthonormal(fallback)
     }
 
+    /// A new direction made of all modes of the preconditioner, the softer the more; `None` where
+    /// the subspace has it.
+    pub(crate) fn soft_combination(&self) -> Option<Col<f64>> {
+        let n = self.pre_values.nrows();
+        let top = (0..n)
+            .fold(0.0_f64, |m, k| m.max(self.pre_values[k].abs()))
+            .max(f64::MIN_POSITIVE);
+        let mut v = Col::<f64>::zeros(n);
+        for k in 0..n {
+            // Without a preconditioner of use all weights are the same.
+            let c = self.pre_values[k].max(SOFT * top).max(f64::MIN_POSITIVE);
+            v += self.pre_vectors.col(k) * (top / c);
+        }
+        self.orthonormal(&v)
+    }
+
     /// Add the product `h v` of the direction `v` (as returned by this search).
     pub fn push(&mut self, v: Col<f64>, hv: Col<f64>) {
         let hv = match &self.excluded {
@@ -190,6 +199,11 @@ impl LowestModeSearch {
         };
         self.directions.push(v);
         self.products.push(hv);
+    }
+
+    /// The share of the unit vector `v` that lies in the subspace (its squared length there).
+    pub(crate) fn share(&self, v: &Col<f64>) -> f64 {
+        self.directions.iter().map(|d| col_dot(d, v).powi(2)).sum()
     }
 
     /// The projected matrix `V^T (H V)`, symmetrized.

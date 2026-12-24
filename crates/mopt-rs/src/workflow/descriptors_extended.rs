@@ -24,7 +24,7 @@
 //! differentiated.
 //!
 //! **Moments and potentials.** Where the orbitals come with their Gaussian basis (the built-in
-//! g-xTB) the integrals over it are those of `mopt_descriptors::gaussian`; they are used only if
+//! methods) the integrals over it are those of `mopt_descriptors::gaussian`; they are used only if
 //! they reproduce the overlap the calculator hands out (to `1e-6`), and the core charges are the
 //! electrons of the neutral atoms in the basis (all electrons, or the valence electrons of a
 //! valence basis: then the potential at a nucleus is that of the valence density and the other
@@ -178,6 +178,19 @@ pub struct ExtendedOptions {
     pub flu_references: Vec<((u8, u8), f64)>,
     /// Print the registry.
     pub list: bool,
+    /// Descriptors that `-desc` names one by one, not by their class.
+    pub named: Vec<&'static Descriptor>,
+    /// Descriptors named in `-desc` that the files of `run_descriptors` hold in any case.
+    pub always: Vec<&'static Descriptor>,
+}
+
+/// The file of [`crate::workflow::descriptors::write_descriptors`] with the descriptor `d`.
+fn file_of(d: &Descriptor) -> &'static str {
+    if d.name.ends_with("bond_order") {
+        "descriptors_bonds.csv"
+    } else {
+        "descriptors_atoms.csv"
+    }
 }
 
 fn element_number(symbol: &str) -> MoptResult<u8> {
@@ -268,8 +281,12 @@ impl ExtendedOptions {
                             && !EXTENDED_ELECTRONIC.contains(&d.name)
                         {
                             // Written by run_descriptors in any case.
+                            if !out.always.contains(&d) {
+                                out.always.push(d);
+                            }
                             continue;
                         }
+                        out.named.push(d);
                         vec![d]
                     }
                 }
@@ -360,6 +377,20 @@ impl ExtendedOptions {
             || !self.explicit.is_empty()
             || !self.graph.is_empty()
             || !self.molecular.is_empty()
+    }
+
+    /// Lines that say in which file the descriptors of [`Self::always`] are.
+    pub fn where_written(&self) -> Vec<String> {
+        self.always
+            .iter()
+            .map(|d| {
+                format!(
+                    "-desc {}: in {}, which is written in any case",
+                    d.name,
+                    file_of(d)
+                )
+            })
+            .collect()
     }
 
     fn wants(&self, name: &str) -> bool {
@@ -854,6 +885,25 @@ pub fn geometric(sys: &MolecularSystem, options: &ExtendedOptions) -> MoptResult
             graph.rings = r.clone();
         }
         tasks = auto_tasks(sys, &graph, &options.geometric, &options.sterimol);
+        let idle: Vec<&str> = options
+            .geometric
+            .iter()
+            .filter(|d| tasks.is_empty() || options.named.contains(d))
+            .filter(|d| {
+                !tasks
+                    .iter()
+                    .chain(&options.explicit)
+                    .any(|t| t.descriptor.name == d.name)
+            })
+            .map(|d| d.name)
+            .collect();
+        if !idle.is_empty() {
+            out.missing.push(format!(
+                "{}: this structure has nothing they are chosen for on their own (rings, \
+                 stacked rings, metals, donors, ...; -desc_on gives a descriptor its atoms)",
+                idle.join(", ")
+            ));
+        }
     }
     tasks.extend(options.explicit.iter().cloned());
     if !options.graph.is_empty() {
@@ -944,6 +994,25 @@ fn basis_integrals(
         ));
     }
     integrals(&shells, op).map_err(|e| e.to_string())
+}
+
+/// The dipole moment (e Bohr) about `origin` (Bohr) of the density of `o` and the cores of `sys`;
+/// the reason where the orbitals have no Gaussian basis that reproduces their overlap.
+pub fn dipole_moment(
+    o: &Orbitals,
+    sys: &MolecularSystem,
+    origin: [f64; 3],
+) -> Result<[f64; 3], String> {
+    let positions: Vec<[f64; 3]> = (0..sys.n_atoms())
+        .map(|a| sys.position(AtomId::new(a)).value())
+        .collect();
+    let cores = reference_electrons(o, sys)?;
+    let d = basis_integrals(o, sys, &Operator::Dipole(origin))?;
+    let [x, y, z] = d.as_slice() else {
+        return Err("three dipole integrals expected".to_string());
+    };
+    let d = [x.clone(), y.clone(), z.clone()];
+    formulas::dipole(&total_density(o), &d, &cores, &positions, origin).map_err(|e| e.to_string())
 }
 
 /// The further electronic descriptors of `sys` from its orbitals `o` (module documentation).

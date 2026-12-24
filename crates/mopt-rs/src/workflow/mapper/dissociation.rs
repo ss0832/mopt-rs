@@ -102,6 +102,7 @@ pub fn dissociation_of(
                             label: label.clone(),
                             stage: Stage::Minimum,
                             terms: Vec::new(),
+                            along: None,
                         },
                         &mut Discard,
                     ) {

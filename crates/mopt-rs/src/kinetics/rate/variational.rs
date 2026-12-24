@@ -17,6 +17,9 @@
 //! in both directions (one dividing surface), so the step keeps detailed balance. A step
 //! without a path keeps conventional TST, and its diagnostic `cvt_path = 0` says so.
 //!
+//! Reference: canonical variational theory, Garrett, Truhlar, J. Chem. Phys. 1979, 70, 1593,
+//! doi:10.1063/1.437698.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.

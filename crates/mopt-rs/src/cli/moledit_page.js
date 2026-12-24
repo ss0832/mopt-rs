@@ -405,6 +405,215 @@
     if (style === 'stick') return s * 0.16;
     return s * Math.max(0.16, 0.32 * radius(el));
   }
+  // ---- The asymmetric ellipsoids of -aerp and -aerpv2 ------------------------------------------------
+  // The potential of mopt-rs (pes/bias/ellipsoid.rs): each ellipsoid sits at `distance` from its root
+  // towards the axis atom, z along that bond; every atom but its own two and the off-targets feels
+  // eps (r^-12 - 2 r^-6) of the ellipsoidal distance r, and so do the ellipsoids of one option among
+  // themselves. The turn of each about its bond is free: the page takes the best of 72 angles, then
+  // refines it, as the calculation starts it.
+  // The soft bodies of -softbody (pes/bias/soft_body.rs) are drawn beside them: ellipsoids on the bond with
+  // the volume of a sphere of START.lj.soft.radius Å. A flat one is drawn at the best angle about its bond.
+  var BOHR = 0.529177210903, KJ_PER_HARTREE = 2625.4996394799;
+  var ovoid = null, OVOID_COLOURS = ['#0d9488', '#d97706', '#9333ea', '#2563eb', '#db2777', '#65a30d'];
+  function atomNumbers(text) {
+    var out = [];
+    String(text).split(',').forEach(function (part) {
+      var m = /^\s*(\d+)(?:-(\d+))?\s*$/.exec(part);
+      if (!m) throw new Error('"' + text + '" is not a list of atoms (such as 1,3-5)');
+      for (var k = +m[1]; k <= +(m[2] || m[1]); k++) if (k > 0) out.push(k - 1);
+    });
+    return out;
+  }
+  function parseOvoids(text) {
+    var sets = [], now = null, words = text.split(/\s+/).filter(Boolean), n = mol.atoms.length;
+    function begin(uff, soft) { now = { uff: uff, soft: !!soft, list: [] }; sets.push(now); }
+    function known(list) { list.forEach(function (i) { if (i >= n) throw new Error('atom ' + (i + 1) + ' of a structure of ' + n); }); }
+    for (var k = 0; k < words.length;) {
+      if (/^(-aerp|--asymmetric_ellipsoidal_repulsive_potential)(v2|_v2)?$/.test(words[k])) { begin(/v2$/.test(words[k])); k++; continue; }
+      if (/^(-softbody|--soft_body)$/.test(words[k])) { begin(false, true); k++; continue; }
+      if (!now) begin(false);
+      if (now.soft) {
+        var b = words.slice(k, k + 10); k += 10;
+        if (b.length < 10) throw new Error('a soft body takes ten values: attraction, repulsion, attraction to a vacant site, crowding, distance, ratio of the axes, flatness, root,axis, atoms left out (0: none), metals (0: none)');
+        var ends = atomNumbers(b[7]), far = Number(b[4]), ratio = Number(b[5]), flat = Number(b[6]), strengths = b.slice(0, 4).map(Number);
+        if (ends.length !== 2 || ends[0] === ends[1]) throw new Error('two different atoms, the root and the axis: ' + b[7]);
+        if (!isFinite(far) || !(ratio > 0 && isFinite(ratio) && flat > 0 && isFinite(flat))) throw new Error('the distance is a number, the ratios of the axes are positive ones: ' + b.slice(4, 7).join(' '));
+        if (!strengths.every(function (v) { return v >= 0 && isFinite(v); })) throw new Error('the four strengths of a soft body are not negative: ' + b.slice(0, 4).join(' '));
+        var off = b[8] === '0' ? [] : atomNumbers(b[8]);
+        known(off); if (b[9] !== '0') known(atomNumbers(b[9]));
+        known(ends);
+        var S = START.lj.soft.radius, long = S * Math.pow(ratio, 2 / 3), across = S * Math.pow(ratio, -1 / 3), wide = across * Math.sqrt(flat), thin = across / Math.sqrt(flat);
+        now.list.push({ sigma: [wide, wide, thin, thin, long, long], distance: far, root: ends[0], axis: ends[1], off: off, ratio: ratio, flat: flat, strengths: strengths });
+        continue;
+      }
+      var w = words.slice(k, k + 5); k += 5;
+      if (w.length < 5) throw new Error('an ellipsoid takes five values: well, six semi-axes, distance, root,axis, off-targets (0: none)');
+      var sigma = w[1].split(',').map(Number), pair = atomNumbers(w[3]), eps = Number(w[0]), distance = Number(w[2]);
+      if (sigma.length !== 6 || !sigma.every(function (v) { return v > 0; })) throw new Error('the semi-axes are six positive lengths (Å): ' + w[1]);
+      if (pair.length !== 2 || pair[0] === pair[1]) throw new Error('two different atoms, the root and the axis: ' + w[3]);
+      if (!isFinite(eps) || eps < 0 || !isFinite(distance)) throw new Error('not a number: ' + w[0] + ' or ' + w[2]);
+      var off = w[4] === '0' ? [] : atomNumbers(w[4]);
+      known(pair.concat(off));
+      now.list.push({ eps: eps / KJ_PER_HARTREE, sigma: sigma, distance: distance, root: pair[0], axis: pair[1], off: off });
+    }
+    return sets;
+  }
+  // The axes of one (z along its bond) and its centre.
+  function ovoidFrame(e) {
+    var u = unit(sub(pos(e.axis), pos(e.root))), k = 0;
+    for (var q = 1; q < 3; q++) if (Math.abs(u[q]) < Math.abs(u[k])) k = q;
+    var r = [0, 0, 0]; r[k] = 1;
+    var e1 = unit(sub(r, mul(u, dot(r, u))));
+    return { f: [e1, cross(u, e1), u], c: add(pos(e.root), mul(u, e.distance)) };
+  }
+  // The energy (kJ/mol) of the atoms around a soft body turned by `phi`, and the angle of the lowest one.
+  function softEnergy(e, geo, phi) {
+    var S = START.lj.soft, s = Math.sin(phi), c = Math.cos(phi), sum = 0, a2 = [e.sigma[0], e.sigma[2], e.sigma[4]].map(function (v) { return v * v; });
+    function element(el) { return Math.max(1, Math.min(86, ELEMENTS.indexOf(el) + 1)) - 1; }
+    function size(z) { return START.lj.uff[z][1] * BOHR / 2; }
+    mol.atoms.forEach(function (a, i) {
+      if (i === e.root || i === e.axis || e.off.indexOf(i) >= 0) return;
+      var z = element(a.el), d = sub(pos(i), geo.c), x = dot(d, geo.f[0]), y = dot(d, geo.f[1]), r = Math.sqrt(dot(d, d)), n = [(c * x - s * y) / r, (s * x + c * y) / r, dot(d, geo.f[2]) / r], out = 0, t = 0;
+      for (var k = 0; k < 3; k++) { out += n[k] * n[k] / a2[k]; t += a2[k] * (n[k] * n[k] - 1 / 3); }
+      t *= 24 / 5 / (r * r);
+      var b = r / BOHR, far = S.damping * (size(5) + size(z)) / BOHR;
+      sum -= e.strengths[0] * KJ_PER_HARTREE * Math.sqrt(S.c6[5] * S.c6[z]) * Math.pow(b, 8) / (Math.pow(b, 14) + 6 * Math.pow(far, 14)) * (t + Math.sqrt(1 + t * t));
+      sum += e.strengths[1] * Math.exp(-(r - (1 / Math.sqrt(out) - S.radius) - size(z)) / S.decay);
+    });
+    return sum;
+  }
+  function turnSoft(e, geo) {
+    var best = 0, low = Infinity;
+    if (e.flat === 1) return 0;
+    for (var k = 0; k < 180; k++) { var v = softEnergy(e, geo, k * Math.PI / 180); if (v < low) { low = v; best = k * Math.PI / 180; } }
+    return best;
+  }
+  // The potential of one option against the angles `phi`: the energy (Hartree) and, for each
+  // ellipsoid, its frame, its centre and the atom that is deepest in it.
+  function ovoidPotential(set) {
+    var table = START.lj[set.uff ? 'uff' : 'gnb'], S76 = Math.pow(2, 7 / 6);
+    var atom = mol.atoms.map(function (a) { var p = table[Math.max(1, Math.min(86, ELEMENTS.indexOf(a.el) + 1)) - 1]; return { eps: p[0], sigma: p[1] * BOHR / 2 }; });
+    // The rule of the semi-axes with the radius of the atom, in Å (the power 7/6 of UFF is of Bohr).
+    function combined(s, t) { return set.uff ? Math.pow((s + t) / BOHR, 7 / 6) * BOHR : Math.sqrt(Math.pow(2, 14 / 6) * s * t); }
+    var geo = set.list.map(ovoidFrame);
+    function local(i, phi, p) { var f = geo[i].f, d = sub(p, geo[i].c), x = dot(d, f[0]), y = dot(d, f[1]), s = Math.sin(phi), c = Math.cos(phi); return [c * x - s * y, s * x + c * y, dot(d, f[2])]; }
+    function reduced(x, axis) { var s = 0; for (var k = 0; k < 3; k++) { var q = x[k] / axis(2 * k + (x[k] > 0 ? 0 : 1)); s += q * q; } return Math.sqrt(s); }
+    function lj(r, eps) { var i6 = Math.pow(1 / r, 6); return eps * (i6 * i6 - 2 * i6); }
+    var targets = set.list.map(function (e) { return atom.map(function (a, i) { return i; }).filter(function (i) { return i !== e.root && i !== e.axis && e.off.indexOf(i) < 0; }); });
+    function ofOne(i, phi, nearest) {
+      var e = set.list[i], sum = 0;
+      targets[i].forEach(function (a) {
+        var t = atom[a], r = reduced(local(i, phi, pos(a)), function (q) { return combined(e.sigma[q], t.sigma); });
+        if (nearest && r < nearest.r) { nearest.r = r; nearest.atom = a; }
+        sum += lj(r, Math.sqrt(Math.sqrt(e.eps * t.eps) * t.eps));
+      });
+      return sum;
+    }
+    function ofPair(i, j, phi) {
+      var a = set.list[i], b = set.list[j];
+      var ri = reduced(local(i, phi[i], geo[j].c), function (q) { return S76 * a.sigma[q]; }), rj = reduced(local(j, phi[j], geo[i].c), function (q) { return S76 * b.sigma[q]; });
+      return lj(Math.sqrt(ri * rj), Math.sqrt(a.eps * b.eps));
+    }
+    function energy(phi) { var sum = 0; for (var i = 0; i < phi.length; i++) { sum += ofOne(i, phi[i]); for (var j = i + 1; j < phi.length; j++) sum += ofPair(i, j, phi); } return sum; }
+    // What changes with the angle of ellipsoid `i` alone.
+    function along(i, phi, v) { var q = phi.slice(); q[i] = v; var sum = ofOne(i, v); for (var j = 0; j < q.length; j++) if (j !== i) sum += ofPair(Math.min(i, j), Math.max(i, j), q); return sum; }
+    return { geo: geo, combined: combined, energy: energy, along: along, ofOne: ofOne };
+  }
+  function relaxOvoids(set) {
+    var P = ovoidPotential(set), n = set.list.length, phi = set.list.map(function () { return 0; }), step = Math.PI / 36, i, k;
+    for (var pass = 0; pass < 2; pass++) for (i = 0; i < n; i++) {
+      var best = P.along(i, phi, phi[i]), at = phi[i];
+      for (k = 0; k < 72; k++) { var v = P.along(i, phi, k * step); if (v < best) { best = v; at = k * step; } }
+      phi[i] = at;
+    }
+    // Golden sections about each angle in turn, until none moves.
+    var G = (Math.sqrt(5) - 1) / 2;
+    for (var sweep = 0; sweep < 60; sweep++) {
+      var largest = 0;
+      for (i = 0; i < n; i++) {
+        var a = phi[i] - step, b = phi[i] + step, x = b - G * (b - a), y = a + G * (b - a), fx = P.along(i, phi, x), fy = P.along(i, phi, y);
+        while (b - a > 1e-7) { if (fx < fy) { b = y; y = x; fy = fx; x = b - G * (b - a); fx = P.along(i, phi, x); } else { a = x; x = y; fx = fy; y = a + G * (b - a); fy = P.along(i, phi, y); } }
+        var to = (a + b) / 2;
+        if (P.along(i, phi, to) < P.along(i, phi, phi[i])) { largest = Math.max(largest, Math.abs(to - phi[i])); phi[i] = to; }
+      }
+      if (largest < 1e-6) break;
+    }
+    return { P: P, phi: phi, energy: P.energy(phi) };
+  }
+  // The surface of one: at the direction d of its own frame the point d_k s_k, s_k the semi-axis of
+  // that side: eight octants of ellipsoids that meet on the planes of the frame.
+  function ovoidMesh(geo, phi, axes) {
+    var NT = 18, NP = 36, rows = [], out = [], s = Math.sin(phi), c = Math.cos(phi);
+    var ex = add(mul(geo.f[0], c), mul(geo.f[1], -s)), ey = add(mul(geo.f[0], s), mul(geo.f[1], c));
+    for (var i = 0; i <= NT; i++) {
+      var th = Math.PI * i / NT, row = [];
+      for (var j = 0; j < NP; j++) {
+        var ph = 2 * Math.PI * j / NP, d = [Math.sin(th) * Math.cos(ph), Math.sin(th) * Math.sin(ph), Math.cos(th)];
+        var v = d.map(function (x, k) { return x * axes[2 * k + (x > 0 ? 0 : 1)]; });
+        row.push(add(geo.c, add(add(mul(ex, v[0]), mul(ey, v[1])), mul(geo.f[2], v[2]))));
+      }
+      rows.push(row);
+    }
+    function push(a, b, e) { out.push(a[0], a[1], a[2], b[0], b[1], b[2], e[0], e[1], e[2]); }
+    for (i = 0; i < NT; i++) for (j = 0; j < NP; j++) { var q = (j + 1) % NP; if (i > 0) push(rows[i][j], rows[i + 1][j], rows[i][q]); if (i < NT - 1) push(rows[i][q], rows[i + 1][j], rows[i + 1][q]); }
+    return new Float32Array(out);
+  }
+  // The meshes for the structure as it is now (kept while no atom moves).
+  function ovoidSurfaces() {
+    if (!ovoid) return [];
+    var key = ovoid.surface + '|' + mol.atoms.map(function (a) { return a.el + a.x + ',' + a.y + ',' + a.z; }).join(';');
+    if (ovoid.key !== key) {
+      ovoid.key = key; ovoid.meshes = []; ovoid.rows = [];
+      try {
+        var count = 0;
+        parseOvoids(ovoid.text).forEach(function (set, nr) {
+          if (set.soft) {
+            set.list.forEach(function (e) {
+              var c = OVOID_COLOURS[count++ % OVOID_COLOURS.length], g = ovoidFrame(e), phi = turnSoft(e, g);
+              ovoid.meshes.push({ tris: ovoidMesh(g, phi, e.sigma), colour: c });
+              ovoid.rows.push({ set: nr, soft: true, root: e.root, axis: e.axis, ratio: e.ratio, flat: e.flat, phi: phi, axes: e.sigma, strengths: e.strengths, colour: c });
+            });
+            return;
+          }
+          var r = relaxOvoids(set);
+          set.list.forEach(function (e, i) {
+            var axes = e.sigma, near1 = { r: Infinity, atom: -1 };
+            if (ovoid.surface !== 'axes') { var t = START.lj[set.uff ? 'uff' : 'gnb'][ELEMENTS.indexOf(ovoid.surface)][1] * BOHR / 2; axes = e.sigma.map(function (v) { return r.P.combined(v, t); }); }
+            r.P.ofOne(i, r.phi[i], near1);
+            ovoid.meshes.push({ tris: ovoidMesh(r.P.geo[i], r.phi[i], axes), colour: OVOID_COLOURS[count++ % OVOID_COLOURS.length] });
+            ovoid.rows.push({ set: nr, uff: set.uff, root: e.root, axis: e.axis, phi: r.phi[i], energy: r.energy, atom: near1.atom, r: near1.r, axes: axes, colour: ovoid.meshes[ovoid.meshes.length - 1].colour });
+          });
+        });
+        ovoid.error = null;
+      } catch (e) { ovoid.error = e.message; }
+      ovoidTable();
+    }
+    return ovoid.meshes.map(function (m) { return { tris: m.tris, colour: m.colour, alpha: ovoid.alpha }; });
+  }
+  function ovoidTable() {
+    var out = document.getElementById('ovoid-out');
+    if (!out) return;
+    if (!ovoid) { out.innerHTML = ''; return; }
+    if (ovoid.error) { out.innerHTML = '<p class="note warn">Not drawn: ' + esc(ovoid.error) + '.</p>'; return; }
+    var html = '', sums = {}, soft = ovoid.rows.filter(function (r) { return r.soft; }), rows = ovoid.rows.filter(function (r) { return !r.soft; });
+    if (soft.length) {
+      html += '<table class="desc"><tr><th></th><th>bond</th><th title="ratio of the axes, flatness">shape</th><th title="along the bond, wide side, thin side">half axes (Å)</th><th title="carbon atoms">attr.</th><th title="kJ/mol">rep.</th></tr>';
+      soft.forEach(function (r) { html += '<tr><td style="color:' + r.colour + '">●</td><td>' + esc(label(r.root)) + ' → ' + esc(label(r.axis)) + '</td><td>' + r.ratio.toFixed(2) + ', ' + r.flat.toFixed(2) + '</td><td>' + [4, 0, 2].map(function (k) { return r.axes[k].toFixed(1); }).join(' × ') + '</td><td>' + r.strengths[0].toFixed(2) + '</td><td>' + r.strengths[1].toFixed(1) + '</td></tr>'; });
+      html += '</table><p class="note">-softbody: attraction in carbon atoms, repulsion in kJ/mol. The drawn surface is the one from which the repulsion counts; a flat body is drawn at the angle of the lowest energy.</p>';
+    }
+    if (!rows.length) { out.innerHTML = html; return; }
+    html += '<table class="desc"><tr><th></th><th>root → axis</th><th>turn (°)</th><th>deepest atom (r)</th></tr>';
+    rows.forEach(function (r) { sums[r.set] = r; html += '<tr><td style="color:' + r.colour + '">●</td><td>' + esc(label(r.root)) + ' → ' + esc(label(r.axis)) + '</td><td>' + (((r.phi * 180 / Math.PI) % 360 + 360) % 360).toFixed(1) + '</td><td>' + (r.atom < 0 ? '—' : esc(label(r.atom)) + ' (' + r.r.toFixed(3) + ')') + '</td></tr>'; });
+    html += '</table>' + Object.keys(sums).map(function (k) { return '<p class="note">' + (sums[k].uff ? '-aerpv2' : '-aerp') + ': <b>' + (sums[k].energy * KJ_PER_HARTREE).toFixed(4) + '</b> kJ/mol for this structure.</p>'; }).join('') + '<p class="note">r: the ellipsoidal distance to the atom; the potential is lowest at 1 and repels below 2<sup>-1/6</sup> = 0.891.</p>';
+    out.innerHTML = html;
+  }
+  function showOvoids(text) {
+    var sets = parseOvoids(text), n = sets.reduce(function (s, x) { return s + x.list.length; }, 0);
+    if (!n) throw new Error('no ellipsoid is given');
+    ovoid = { text: text, surface: document.getElementById('ovoid-surface').value, alpha: +document.getElementById('ovoid-alpha').value, key: null, meshes: [], rows: [] };
+    draw();
+    return n;
+  }
   // The fill of a surface triangle: its colour shaded by the angle to the view (both sides lit).
   function hexRgb(hex) { var m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex); return m ? [1, 2, 3].map(function (k) { return parseInt(m[k], 16); }) : [128, 128, 128]; }
   function shaded(rgb, light, alpha) { return 'rgba(' + rgb.map(function (v) { return Math.round(v * light); }).join(',') + ',' + alpha + ')'; }
@@ -415,7 +624,7 @@
   }
   function surfaceItems(items) {
     var s = scale * zoom, w = canvas.clientWidth / 2, h = canvas.clientHeight / 2;
-    surfaces.forEach(function (sf) {
+    surfaces.concat(ovoidSurfaces()).forEach(function (sf) {
       if (sf.hidden) return;
       var t = sf.tris, n = t.length / 9, rgb = hexRgb(sf.colour || '#3070d0');
       // While the figure turns, a large surface is drawn every fourth triangle.
@@ -495,7 +704,7 @@
     var q = charges && charges.values.length === mol.atoms.length ? charges.values : null;
     mol.atoms.forEach(function (a, i) {
       var text = labels === 'element-index' ? a.el + (i + 1) : labels === 'element' ? a.el : labels === 'index' ? String(i + 1) : labels === 'charge' ? (q ? (q[i] >= 0 ? '+' : '') + q[i].toFixed(2) : '') : '';
-      if (chosen[i]) text = (text ? text + ' ' : '') + '[' + 'ABCD'.charAt(chosen[i] - 1) + ']';
+      if (chosen[i]) text = (text ? text + ' ' : '') + '[' + mark(chosen[i] - 1) + ']';
       if (!text) return;
       var qq = p[i], y = qq.y - Math.max(2, atomRadius(a.el)) - 8;
       ctx.lineWidth = 3; ctx.strokeStyle = css('--viewer-halo', 'rgba(255,255,255,.85)'); ctx.strokeText(text, qq.x, y);
@@ -522,7 +731,7 @@
   }
   // ---- Pointer ----------------------------------------------------------------------------------
   var drag = null;
-  canvas.addEventListener('pointerdown', function (e) { drag = { x: e.clientX, y: e.clientY, moved: false, pan: e.shiftKey || e.button === 2 }; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointerdown', function (e) { drag = { x: e.clientX, y: e.clientY, moved: false, pan: e.shiftKey || e.button === 2, atoms: (e.altKey || dragMoves) && tool !== 'draw' && selection.length > 0, before: null }; canvas.setPointerCapture(e.pointerId); });
   canvas.addEventListener('pointermove', function (e) {
     if (!drag) return;
     var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
@@ -530,13 +739,19 @@
     if (!drag.moved) return;
     dragging = true;
     drag.x = e.clientX; drag.y = e.clientY;
-    if (drag.pan) { pan[0] += dx; pan[1] += dy; } else { R = multiply(rotation(dy * 0.01, dx * 0.01), R); }
+    if (drag.atoms) {
+      if (!drag.before) { stopPlay(); drag.before = snapshot(); }
+      if (drag.pan && selection.length > 1) { var o = pivotOf(selection); turnAtoms(selection, R[1], dx * 0.01, o); turnAtoms(selection, R[0], dy * 0.01, o); }
+      else shiftAtoms(selection, add(mul(R[0], dx / (scale * zoom)), mul(R[1], -dy / (scale * zoom))));
+      bondCache = null;
+    } else if (drag.pan) { pan[0] += dx; pan[1] += dy; } else { R = multiply(rotation(dy * 0.01, dx * 0.01), R); }
     draw();
   });
   canvas.addEventListener('pointerup', function (e) {
     var wasDrag = dragging;
     dragging = false;
     if (drag && !drag.moved) pick(e);
+    else if (drag && drag.before) finishMove(drag.before, drag.pan && selection.length > 1 ? 'turned' : 'moved');
     else if (wasDrag) draw();
     drag = null;
   });
@@ -567,8 +782,44 @@
     if (best < 0) return;
     var k = selection.indexOf(best);
     if (k >= 0) selection.splice(k, 1);
-    else { selection.push(best); if (selection.length > 4) selection.shift(); }
+    else selection.push(best);
     changed();
+  }
+  // The name of the `k`-th atom chosen: A, B, C, D for the first four (those of a distance, an angle
+  // or a dihedral), a number from the fifth on.
+  function mark(k) { return k < 4 ? 'ABCD'.charAt(k) : String(k + 1); }
+  // ---- Moving the chosen atoms as they are ----------------------------------------------------------
+  // `dragMoves`: a drag on the figure moves the chosen atoms (with Shift or the right button: turns
+  // them) instead of the view; Alt does the same for one drag.
+  var dragMoves = false, moveStep = 0.25, turnStep = 15, turnAbout = 'centre';
+  function pivotOf(list) {
+    if (turnAbout === 'first') return pos(list[0]);
+    return mul(list.reduce(function (s, i) { return add(s, pos(i)); }, [0, 0, 0]), 1 / list.length);
+  }
+  function shiftAtoms(list, v) { list.forEach(function (i) { put(i, add(pos(i), v)); }); }
+  function turnAtoms(list, axis, angle, o) { list.forEach(function (i) { put(i, rotate(pos(i), o, axis, angle)); }); }
+  // The atoms joined to those of `list` by bonds: their whole molecules.
+  function wholeMolecules(list) {
+    var seen = {}, queue = list.slice(), near = mol.atoms.map(function () { return []; });
+    bonds().forEach(function (b) { near[b[0]].push(b[1]); near[b[1]].push(b[0]); });
+    list.forEach(function (i) { seen[i] = true; });
+    for (var h = 0; h < queue.length; h++) near[queue[h]].forEach(function (j) { if (!seen[j]) { seen[j] = true; queue.push(j); } });
+    return queue;
+  }
+  // A drag that moved atoms, as one change that undo takes back.
+  function finishMove(before, what) {
+    var moved = mol.atoms.map(function (a) { return [a.x, a.y, a.z]; });
+    mol = JSON.parse(before);
+    act(function () { mol.graphKept = true; moved.forEach(function (p, i) { put(i, p); }); });
+    say(selection.length + ' atom(s) ' + what + '.');
+  }
+  function moveSection() {
+    var n = selection.length;
+    var html = '<section id="fragment-move"><h3>Move the chosen atoms</h3><div class="row"><button type="button" data-do="choose-molecule" title="Add every atom joined to those chosen by bonds">Whole molecule</button>' + (n === 2 ? '<button type="button" data-do="choose-side" title="B and every atom on its side of the bond A-B">Side of B</button>' : '') + '<button type="button" data-do="choose-rest" title="The atoms that are not chosen">The others</button></div>';
+    html += '<label class="row"><input type="checkbox" id="drag-moves"' + (dragMoves ? ' checked' : '') + '> Dragging moves them (Shift+drag turns them)</label><p class="note">Without the tick, Alt+drag moves and Alt+Shift+drag turns.</p>';
+    html += '<div class="row"><label>Step (Å) <input id="move-step" type="number" min="0" step="0.05" value="' + moveStep + '"></label>' + [['left', '←'], ['right', '→'], ['up', '↑'], ['down', '↓'], ['near', 'nearer'], ['far', 'farther']].map(function (b) { return '<button type="button" data-do="move-selection" data-way="' + b[0] + '" aria-label="Move ' + b[0] + '">' + b[1] + '</button>'; }).join('') + '</div>';
+    if (n > 1) html += '<div class="row"><label>Turn (°) <input id="turn-step" type="number" min="0" step="5" value="' + turnStep + '"></label><label>about <select id="turn-about"><option value="centre"' + (turnAbout === 'centre' ? ' selected' : '') + '>their centre</option><option value="first"' + (turnAbout === 'first' ? ' selected' : '') + '>atom A</option></select></label>' + [['x+', '⤓'], ['x-', '⤒'], ['y+', '⇥'], ['y-', '⇤'], ['z+', '↺'], ['z-', '↻']].map(function (b) { return '<button type="button" data-do="turn-selection" data-way="' + b[0] + '" aria-label="Turn about the ' + b[0].charAt(0) + ' axis of the view, ' + (b[0].charAt(1) === '+' ? 'forward' : 'back') + '">' + b[1] + '</button>'; }).join('') + '</div>';
+    return html + '</section>';
   }
   // ---- Placing atoms and groups ----------------------------------------------------------------
   function findFragment(wanted) {
@@ -776,7 +1027,7 @@
   function number(id) { var el = document.getElementById(id), v = el ? parseFloat(el.value) : NaN; return isFinite(v) ? v : null; }
   function changed() {
     bondCache = null;
-    var n = selection.length, html = '<p class="chosen">' + (n ? 'Chosen: ' + selection.map(function (i, k) { return '<b>' + 'ABCD'.charAt(k) + '</b> ' + esc(label(i)); }).join(', ') : 'Click atoms to choose them (up to four, in order).') + '</p>';
+    var n = selection.length, html = '<p class="chosen">' + (n ? (n > 4 ? n + ' atoms chosen: ' : 'Chosen: ') + selection.slice(0, 24).map(function (i, k) { return '<b>' + mark(k) + '</b> ' + esc(label(i)); }).join(', ') + (n > 24 ? ' … ' + (n - 24) + ' more' : '') : 'Click atoms to choose them, as many as you like: two give a distance, three an angle, four a dihedral (in the order of the clicks).') + '</p>';
     if (n === 1) {
       var i = selection[0], el = mol.atoms[i].el;
       html += '<h3>Atom ' + esc(label(i)) + '</h3><p class="note">' + neighbours(i).length + ' bond(s): ' + neighbours(i).map(label).join(', ') + (charges && charges.values[i] !== undefined ? '; charge ' + charges.values[i].toFixed(3) + ' e (' + esc(charges.method) + ')' : '') + '</p>';
@@ -799,6 +1050,7 @@
       html += '<h3>Dihedral A-B-C-D: ' + q.toFixed(2) + '°</h3><div class="row"><input id="value" type="number" step="1" value="' + q.toFixed(2) + '"><input id="slider" type="range" min="-180" max="180" step="1" value="' + q.toFixed(1) + '"></div>';
       html += '<div class="row"><select id="mode"><option value="fragment-d">Turn the side of C (with D)</option><option value="atom-d">Turn D alone</option><option value="fragment-a">Turn the side of B (with A)</option><option value="both">Turn both sides</option></select><button type="button" data-do="dihedral">Apply</button></div>';
     }
+    if (n) html += moveSection();
     panel.innerHTML = html;
     var value = document.getElementById('value'), slider = document.getElementById('slider');
     if (value && slider) {
@@ -837,6 +1089,24 @@
       if (ELEMENTS.indexOf(el) < 0) { say('No element ' + el + '.', true); return; }
       act(function () { mol.atoms[s[0]].el = el; }); say(label(s[0]) + ' is ' + el + ' now.');
     }
+    if (what === 'choose-molecule') { selection = wholeMolecules(s); changed(); say(selection.length + ' atom(s) chosen: the whole molecule of each.'); }
+    if (what === 'choose-side') {
+      var part = side(s[1], s[0]);
+      if (!part) { say(label(s[1]) + ' and ' + label(s[0]) + ' are in one ring: no side of its own.', true); return; }
+      selection = part; changed(); say(selection.length + ' atom(s) chosen: the side of ' + label(s[1]) + '.');
+    }
+    if (what === 'choose-rest') { selection = mol.atoms.map(function (a, i) { return i; }).filter(function (i) { return s.indexOf(i) < 0; }); changed(); }
+    if (what === 'move-selection' || what === 'turn-selection') {
+      var way = b.dataset.way, turn = what === 'turn-selection', size = number(turn ? 'turn-step' : 'move-step');
+      if (size === null || !(size > 0)) { say('The step must be positive.', true); return; }
+      if (turn) turnStep = size; else moveStep = size;
+      act(function () {
+        mol.graphKept = true;
+        if (turn) turnAtoms(s, R['xyz'.indexOf(way.charAt(0))], (way.charAt(1) === '+' ? 1 : -1) * size * Math.PI / 180, pivotOf(s));
+        else { var axis = { left: [0, -1], right: [0, 1], up: [1, 1], down: [1, -1], near: [2, 1], far: [2, -1] }[way]; shiftAtoms(s, mul(R[axis[0]], axis[1] * size)); }
+      });
+      say(s.length + ' atom(s) ' + (turn ? 'turned by ' + size + '°.' : 'moved by ' + size + ' Å.'));
+    }
     if (what === 'add-h') { act(function () { addHydrogens(s[0], 1); }); say('One hydrogen added to ' + label(s[0]) + '.'); }
     if (what === 'fill-h') {
       var added = 0;
@@ -852,6 +1122,12 @@
     }
   });
   // ---- The chemistry layer: edits, SMILES, UFF ------------------------------------------------------
+  panel.addEventListener('change', function (e) {
+    if (e.target.id === 'drag-moves') dragMoves = e.target.checked;
+    if (e.target.id === 'turn-about') turnAbout = e.target.value;
+    if (e.target.id === 'move-step' && +e.target.value > 0) moveStep = +e.target.value;
+    if (e.target.id === 'turn-step' && +e.target.value > 0) turnStep = +e.target.value;
+  });
   function held1() { return held.slice(); }
   // An edit of mopt-chem on the chosen atoms (`operation` and its arguments); a promise of the
   // number of atoms after it.
@@ -866,7 +1142,7 @@
         mol.graphKept = true;
         held = held.map(function (i) { return r.old_to_new[i]; }).filter(function (i) { return i !== null && i !== undefined; });
       });
-      selection = (r.added || []).slice(0, 4); changed();
+      selection = (r.added || []).slice(); changed();
       say(operation + ': ' + before + ' → ' + mol.atoms.length + ' atoms' + (r.energy !== null && r.energy !== undefined ? '; UFF ' + r.energy.toFixed(3) + ' kcal/mol' + (r.converged ? '' : ' (not converged)') : '') + '.');
       return mol.atoms.length;
     }).catch(function (e) { say(operation + ': ' + e.message, true); throw e; });
@@ -1075,7 +1351,7 @@
     var was = pick.value;
     pick.innerHTML = els.map(function (el) { return '<option value="' + el + '">' + el + '</option>'; }).join('');
     if (els.indexOf(was) >= 0) pick.value = was;
-    if (info) info.textContent = (m ? m.wavenumbers.length + ' modes' + (m.ir ? ', IR intensities' : '') + (m.raman ? ', Raman activities' : '') : 'no modes') + (s ? '; NMR shieldings of ' + els.join(', ') : '; no shieldings') + '. From the numbers of the file; mopt-rs computes no intensities or shieldings.';
+    if (info) info.textContent = (m ? m.wavenumbers.length + ' modes' + (m.ir ? ', IR intensities' : '') + (m.raman ? ', Raman activities' : '') : 'no modes') + (s ? '; NMR shieldings of ' + els.join(', ') : '; no shieldings') + '. From the numbers of the file; mopt-rs computes no Raman activities or shieldings.';
   }
   function drawSpectrum() {
     var kind = spectrumKind(), shape = document.getElementById('spectrum-shape').value, width = number('spectrum-width');
@@ -1354,6 +1630,23 @@
   on('next', function () { stopPlay(); if (frames.length) playFrame((frameIndex + 1) % frames.length); });
   on('orbital-show', function () { quiet(showSelectedOrbital()); });
   on('density-show', function () { quiet(showOrbital({ kind: 'density' }, number('orbital-iso') || 0.02, number('orbital-spacing') || 0.25)); });
+  on('ovoid-show', function () {
+    try { var n = showOvoids(document.getElementById('ovoid-text').value); say(n + ' ellipsoid(s) drawn.'); } catch (e) { say('Ellipsoids: ' + e.message + '.', true); }
+  });
+  on('ovoid-clear', function () { ovoid = null; ovoidTable(); draw(); });
+  on('ovoid-add', function () {
+    if (selection.length !== 2) { say('Choose two atoms: A the root, B the axis atom.', true); return; }
+    var box = document.getElementById('ovoid-text');
+    box.value = (box.value.trim() ? box.value.trim() + '\n' : '-aerp ') + '1.0 1.8,1.8,1.8,1.8,2.0,2.0 2.5 ' + (selection[0] + 1) + ',' + (selection[1] + 1) + ' 0';
+    document.getElementById('ovoid-show').click();
+  });
+  (function () {
+    var pick = document.getElementById('ovoid-surface'), alpha = document.getElementById('ovoid-alpha');
+    if (!pick || !alpha) return;
+    ['H', 'C', 'N', 'O', 'F', 'P', 'S', 'Cl', 'Br', 'I'].forEach(function (el) { pick.insertAdjacentHTML('beforeend', '<option value="' + el + '">where ' + el + ' is at the minimum (r = 1)</option>'); });
+    pick.addEventListener('change', function () { if (ovoid) { ovoid.surface = pick.value; draw(); } });
+    alpha.addEventListener('input', function () { if (ovoid) { ovoid.alpha = +alpha.value; draw(); } });
+  })();
   on('surface-clear', function () { surfaces = []; draw(); });
   on('walsh-show', function () { quiet(walshDiagram('alpha')); });
   on('mode-play', function () { var k = +document.getElementById('modes').value; startMode(isFinite(k) ? k : 0, number('mode-amplitude') || 0.3); });
@@ -1668,6 +1961,7 @@
     modes: currentModes, spectrum: function () { return spectrumData && spectrumData.result; }, drawSpectrum: drawSpectrum, pickPeak: pickPeak, highlight: function () { return highlight.slice(); }, showVolume: showVolume,
     measure: { distance: distance, angle: angle, dihedral: dihedral },
     ready: function () { return chem({ op: 'version' }).then(function (r) { return { ops: r.ops }; }); },
+    ovoids: function () { return ovoid ? { error: ovoid.error, rows: ovoid.rows, triangles: ovoid.meshes.map(function (m) { return m.tris.length / 9; }), meshes: ovoid.meshes } : null; }, showOvoids: showOvoids,
     chem: chem, frames: function () { return frames.length; }, surfaces: function () { return surfaces.map(function (s) { return s.tris.length / 9; }); },
     demo: demo, examples: EXAMPLES, background: setBackground
   };
@@ -1686,6 +1980,10 @@
   if (START.text) { document.getElementById('text').value = START.text.length < 2e6 ? START.text : ''; load(START.text, START.name, true); } else if (!START.file) { changed(); say('Paste or drop a structure (XYZ, Molden, fchk, wfn, wfx, outputs of Gaussian, ORCA, xtb, VASP, cube), build one from SMILES, or place atoms with the palette.'); }
   if (START.file) quiet(loadFile(START.file.text, START.file.name));
   if (START.igm) updateIgm();
+  if (START.ellipsoids) {
+    document.getElementById('ovoid-text').value = START.ellipsoids; document.getElementById('ovoids').open = true;
+    try { showOvoids(START.ellipsoids); } catch (e) { say('Ellipsoids: ' + e.message + '.', true); }
+  }
   if (START.wavefunction) quiet(loadWavefunction(START.wavefunction.text, START.wavefunction.name, START.wavefunction.spinors || null, !!START.text));
   if (START.notes && START.notes.length) say(START.notes.join(' '), false);
 })();

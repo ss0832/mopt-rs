@@ -320,6 +320,23 @@ pub fn fragment_transfer_integral(
     atoms_b: &[usize],
     carrier: Carrier,
 ) -> MoptResult<TransferIntegral> {
+    transfer_integral_of_spin(pair, a, b, atoms_a, atoms_b, carrier, false, DEGENERATE)
+}
+
+/// [`fragment_transfer_integral`] for the beta orbitals (`beta`, of open shells) and with every
+/// orbital within `window` (Hartree) of the frontier one on its side of the gap: of the nearly
+/// degenerate d orbitals of a metal complex the combinations that couple most are taken.
+#[allow(clippy::too_many_arguments)]
+pub fn transfer_integral_of_spin(
+    pair: &Orbitals,
+    a: &Orbitals,
+    b: &Orbitals,
+    atoms_a: &[usize],
+    atoms_b: &[usize],
+    carrier: Carrier,
+    beta: bool,
+    window: f64,
+) -> MoptResult<TransferIntegral> {
     let pair_atom_of = atoms_of(pair, "the pair")?;
     let a_atom_of = atoms_of(a, "the first molecule")?;
     let b_atom_of = atoms_of(b, "the second molecule")?;
@@ -328,15 +345,29 @@ pub fn fragment_transfer_integral(
             "transfer integral: the two molecules share atoms",
         ));
     }
+    let channel = |o: &Orbitals| -> (OrbitalSet, f64) {
+        match (&o.beta, beta) {
+            (Some(b), true) => (b.clone(), 1.0),
+            _ => {
+                let (set, per) = spatial(o);
+                (set.clone(), per)
+            }
+        }
+    };
     let pair_atoms = pair_atom_of.iter().copied().max().map_or(0, |m| m + 1);
     // The frontier orbital and those degenerate with it, in the atomic orbitals of the pair.
     let frontier =
         |o: &Orbitals, atom_of: &[usize], atoms: &[usize]| -> MoptResult<Vec<Col<f64>>> {
-            let (set, per) = spatial(o);
-            let k = carrier.frontier(set, per)?;
+            let (set, per) = channel(o);
+            let k = carrier.frontier(&set, per)?;
             let e = set.energies[k];
             (0..set.energies.len())
-                .filter(|&i| (set.energies[i] - e).abs() < DEGENERATE)
+                .filter(|&i| {
+                    let same_side =
+                        (set.occupations[i] > 0.5 * per) == (set.occupations[k] > 0.5 * per);
+                    let d = (set.energies[i] - e).abs();
+                    d < DEGENERATE || (d < window && same_side)
+                })
                 .map(|i| {
                     let column = set.coefficients.col(i).to_owned();
                     embed(&column, atom_of, atoms, &pair_atom_of, pair_atoms)
@@ -345,7 +376,7 @@ pub fn fragment_transfer_integral(
         };
     let phi_a = frontier(a, &a_atom_of, atoms_a)?;
     let phi_b = frontier(b, &b_atom_of, atoms_b)?;
-    let fock = fock_from_orbitals(&pair.overlap, spatial(pair).0);
+    let fock = fock_from_orbitals(&pair.overlap, &channel(pair).0);
     matched_transfer_integral(&fock, &pair.overlap, &phi_a, &phi_b)
 }
 

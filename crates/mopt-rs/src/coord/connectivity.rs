@@ -1,6 +1,9 @@
 //! Covalent bond topology (`BondConnectivity`), Grimme fractional coordination numbers,
 //! molecular fragments, and geometric run conditions (`ShapeCondition`).
 //!
+//! Reference: S. Grimme, J. Antony, S. Ehrlich, H. Krieg, J. Chem. Phys. 2010, 132, 154104 (the
+//! coordination numbers).
+//!
 //! MultiOptPy: `Utils/bond_connectivity.py:BondConnectivity`,
 //!  `Utils/calc_tools.py:calc_bond_matrix`, `fragment_check`, and the shape conditions (`-sc`) of
 //!  `optimization.py`.

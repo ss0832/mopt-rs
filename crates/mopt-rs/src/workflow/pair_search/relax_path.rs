@@ -18,7 +18,7 @@
 //! LUP chain ([`dsafir_alias`]).
 //!
 //! The procedure of the AFIR papers relaxes the AFIR path by the locally updated planes
-//! (S. Maeda et al., J. Comput. Chem. 2018, 39, 233; R. Elber, I. Ulitsky, J. Chem. Phys.
+//! (S. Maeda et al., J. Comput. Chem. 2018, 39, 233; A. Ulitsky, R. Elber, J. Chem. Phys.
 //! 1990, 92, 1510); here any path of any two-point method can be relaxed so.
 //!
 //! MultiOptPy: no counterpart (new in mopt-rs).
@@ -261,6 +261,7 @@ pub fn relax_path(
     let count = if relaxation.nodes >= 3 {
         relaxation.nodes
     } else {
+        crate::path::band::redistribute::refuse_endless(total, relaxation.spacing)?;
         ((total / relaxation.spacing).round() as usize + 1).max(3)
     };
     // Images evenly apart along the path, the ends where they are, on the constraints.

@@ -41,6 +41,9 @@
 //! `V_a^G` is interpolated between the points by cubic Hermite polynomials with the slopes
 //! of the parabolas through three neighbouring points, and `sqrt(mu_eff)` linearly.
 //!
+//! Reference: canonical variational theory, Garrett, Truhlar, J. Chem. Phys. 1979, 70, 1593,
+//! doi:10.1063/1.437698.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.

@@ -144,7 +144,8 @@ fn barycentric(t: &[f64], a: &[f64], b: &[f64], c: &[f64]) -> Option<[f64; 3]> {
 
 /// Whether `t` lies in the convex hull of `points` (two coordinates).
 fn inside_hull(t: &[f64], points: &[Vec<f64>]) -> bool {
-    // Andrew's monotone chain, then the side of every edge.
+    // The monotone chain of A. M. Andrew (Inf. Process. Lett. 1979, 9, 216), then the side of
+    // every edge.
     let mut p: Vec<[f64; 2]> = points.iter().map(|v| [v[0], v[1]]).collect();
     p.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
     p.dedup();

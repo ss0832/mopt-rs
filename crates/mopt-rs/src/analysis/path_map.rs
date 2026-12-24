@@ -16,6 +16,10 @@
 //! coordinates (after superposition on the first structure), all interatomic distances, and
 //! a chain of distances, angles, and dihedral angles (a Z-matrix in the order of the atoms).
 //!
+//! References: W. S. Torgerson, Psychometrika 1952, 17, 401; J. C. Gower, Biometrika 1966, 53,
+//! 325 (scaling); K. Pearson, Philos. Mag. 1901, 2, 559; H. Hotelling, J. Educ. Psychol. 1933,
+//! 24, 417 (principal components).
+//!
 //! MultiOptPy: `PESAnalyzer/cmds_analysis.py:CMDSPathAnalysis`,
 //! `PESAnalyzer/pca_analysis.py:PCAPathAnalysis`.
 //!

@@ -11,6 +11,9 @@
 //! References: R. S. Dembo, S. C. Eisenstat, T. Steihaug, SIAM J. Numer. Anal. 1982, 19, 400
 //! (inexact Newton); S. G. Nash, J. Comput. Appl. Math. 2000, 124, 45 (truncated Newton).
 //!
+//! Reference: the step at the trust radius, Steihaug, SIAM J. Numer. Anal. 1983, 20, 626,
+//! doi:10.1137/0720042.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.

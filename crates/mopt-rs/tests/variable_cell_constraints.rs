@@ -452,7 +452,30 @@ fn constraints_of_the_cell_with_the_other_options() {
         args.extend_from_slice(extra);
         let out = run(&dir, &args);
         assert!(out.converged, "{extra:?}");
-        out.summary.unwrap().system
+        let kept = out.summary.unwrap();
+        // The steps in the null space of the constraints of the atoms and the cell (2.6.0)
+        // reach the same optimum.
+        args.extend(["-constraint_method", "nullspace"]);
+        let out = run(&dir, &args);
+        assert!(out.converged, "null space, {extra:?}");
+        let log = std::fs::read_to_string(out.directory.join("mopt.log")).unwrap();
+        assert!(log.contains("Null-space method:"), "{extra:?}");
+        let null = out.summary.unwrap();
+        println!(
+            "{extra:?}: projection {} iterations, null space {}; energies {:.9} {:.9}",
+            kept.iterations,
+            null.iterations,
+            kept.biased_energy.value(),
+            null.biased_energy.value()
+        );
+        // This crystal is stretched at its volume and has several minima close to each other:
+        // the steps with exact Hessians may end in different ones.
+        let within = if extra.contains(&"-fc") { 2e-5 } else { 1e-6 };
+        assert!(
+            (kept.biased_energy.value() - null.biased_energy.value()).abs() < within,
+            "{extra:?}"
+        );
+        null.system
     };
     // Frozen atoms (fractional coordinates) and the volume.
     let s = with(&["-fix", "1,5", "-vc_fix", "volume"]);

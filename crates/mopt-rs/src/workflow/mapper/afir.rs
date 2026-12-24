@@ -14,8 +14,9 @@
 //! On a variable cell (`variable_cell` in the steps) a minimum may also have tasks that push
 //! the cell itself (`cell_pushes`): each periodic lattice vector, and the distance between the
 //! tips of each two, compressed with `gamma` and stretched with `-gamma` (the artificial force
-//! on the origin and the tips of the lattice vectors of `optmain -vc_afir`; Kondo, Hasegawa,
-//! and Maeda push the translation vectors of molecular crystals the same way). The force is a
+//! on the origin and the tips of the lattice vectors of `optmain -vc_afir`; the
+//! translation vectors of molecular crystals are pushed the same way by S. Kondo, T. Hasegawa,
+//! S. Maeda, Bull. Chem. Soc. Jpn. 2026, 99, uoag012). The force is a
 //! bias potential of the lattice vectors alone ([`CellPush`]); the atoms follow the cell.
 //!
 //! The optimization path of the push is relaxed without the bias by a chain method of the
@@ -69,6 +70,9 @@ pub struct AfirSettings {
     pub covalent_margin: f64,
     /// Only pairs of these atoms (0-based); all atoms when `None`.
     pub active_atoms: Option<Vec<usize>>,
+    /// Atoms (0-based) that stand for something else, such as the model atoms of a model ligand:
+    /// without `active_atoms` they are in no pair.
+    pub idle_atoms: Vec<usize>,
     /// Also pull every pair apart with `-gamma`.
     pub negative_gamma: bool,
     /// Also push the cell itself (a variable cell): every periodic lattice vector and every
@@ -283,6 +287,7 @@ impl Default for AfirSettings {
             dist_upper: 5.0,
             covalent_margin: 1.2,
             active_atoms: None,
+            idle_atoms: Vec::new(),
             negative_gamma: false,
             cell_pushes: false,
             fragments: AfirFragments::Atoms,
@@ -293,6 +298,19 @@ impl Default for AfirSettings {
     }
 }
 
+impl AfirSettings {
+    /// The atoms of a structure of `n_atoms` atoms that the pushes may take (all when `None`).
+    fn pushed_atoms(&self, n_atoms: usize) -> Option<Vec<usize>> {
+        self.active_atoms.clone().or_else(|| {
+            (!self.idle_atoms.is_empty()).then(|| {
+                (0..n_atoms)
+                    .filter(|a| !self.idle_atoms.contains(a))
+                    .collect()
+            })
+        })
+    }
+}
+
 /// What the AFIR pushes of the mapper act on (`afir_fragments`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AfirFragments {
@@ -300,8 +318,8 @@ pub enum AfirFragments {
     Atoms,
     /// Pairs of molecules (the connected parts of the bond graph, whole across a cell): each
     /// pushed or pulled as two fragments, with no force within a molecule, as the
-    /// single-component AFIR of molecular crystals (Kondo, Hasegawa, Maeda; forces between
-    /// automatically defined fragments, intramolecular forces switched off).
+    /// single-component AFIR of molecular crystals (Kondo, Hasegawa, Maeda 2026; forces
+    /// between automatically defined fragments, intramolecular forces switched off).
     Molecules,
 }
 
@@ -380,7 +398,7 @@ impl Default for PathRelaxation {
 
 /// Another way to the first path of a pair of atoms than the AFIR push (`method_step1`): a
 /// method of the registry of two-point methods that goes on from one end along the pair, so
-/// that the job needs no second structure (user decision, 2026-11-19: a method of two ends
+/// that the job needs no second structure (a method of two ends
 /// between the minimum and the end of the push adds little to the push itself, and is not
 /// offered; its place is `method=connect` with a goal).
 #[derive(Debug, Clone, PartialEq)]
@@ -1128,7 +1146,8 @@ impl AfirTs {
         let Some(sys) = node.system.structure() else {
             return Vec::new();
         };
-        let active = |i: usize| s.active_atoms.as_ref().is_none_or(|a| a.contains(&i));
+        let pushed = s.pushed_atoms(sys.n_atoms());
+        let active = |i: usize| pushed.as_ref().is_none_or(|a| a.contains(&i));
         let mut pairs = Vec::new();
         for i in 0..sys.n_atoms() {
             for j in (i + 1)..sys.n_atoms() {
@@ -1260,8 +1279,8 @@ impl ExplorationMethod for AfirTs {
             .filter(|s| !extended.kinds.is_empty() && s.active_cell().is_none())
         {
             let gamma = extended.gamma_kj_mol.unwrap_or(g);
-            let active = self.settings.active_atoms.as_deref();
-            for push in extended_pushes(sys, extended, gamma, active) {
+            let active = self.settings.pushed_atoms(sys.n_atoms());
+            for push in extended_pushes(sys, extended, gamma, active.as_deref()) {
                 tasks.push(Task {
                     key: push.key(),
                     description: format!("{} (experimental)", push.describe()),
@@ -1298,7 +1317,7 @@ impl ExplorationMethod for AfirTs {
                 sys,
                 rms,
                 mix(self.settings.seed, 0x5eed_0000 + job.id as u64),
-                self.settings.active_atoms.as_deref(),
+                self.settings.pushed_atoms(sys.n_atoms()).as_deref(),
             )?,
             _ => None,
         };
@@ -1329,6 +1348,7 @@ impl ExplorationMethod for AfirTs {
                 label: "AFIR path".to_string(),
                 stage: Stage::Biased,
                 terms: vec![("AFIR_pot_0".to_string(), term)],
+                along: None,
             },
             ctx.frames,
         )?;
@@ -1595,6 +1615,16 @@ mod tests {
         let tasks = method.tasks(&n, &Network::default()).unwrap();
         assert_eq!(tasks.len(), 4);
         assert!(tasks.iter().all(|t| t.key.starts_with("afir:+100:")));
+        // Atoms that stand for something else are in no pair, unless they are asked for.
+        let mut idle = AfirSettings {
+            idle_atoms: vec![1],
+            ..AfirSettings::default()
+        };
+        let mut pairs = AfirTs::new(idle.clone(), 3).unwrap().pairs(&n);
+        pairs.sort_unstable();
+        assert_eq!(pairs, vec![(0, 3), (2, 3)]);
+        idle.active_atoms = Some(vec![1, 2]);
+        assert_eq!(AfirTs::new(idle, 3).unwrap().pairs(&n), vec![(1, 2)]);
         let both = AfirTs::new(
             AfirSettings {
                 negative_gamma: true,

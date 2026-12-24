@@ -9,164 +9,119 @@
 
 #![forbid(unsafe_code)]
 
-/// The pages of the documentation (`docs/source/*.md`), which `mopt mcp` serves as resources
-/// wherever the binary runs (`crates/mopt-rs/tests/mcp_server.rs` checks that every page is
-/// here).
+/// The pages of the documentation (`docs/*.md` of this crate, the copies of `docs/source/*.md` that
+/// `tools/docs/sync_package_docs.py` makes: a published crate has only what is inside it), which
+/// `mopt mcp` serves as resources wherever the binary runs (`crates/mopt-rs/tests/mcp_server.rs`
+/// checks that every page is here).
 const DOCS: &[(&str, &str)] = &[
-    ("api", include_str!("../../../../docs/source/api.md")),
-    (
-        "architecture",
-        include_str!("../../../../docs/source/architecture.md"),
-    ),
-    (
-        "benchmarks",
-        include_str!("../../../../docs/source/benchmarks.md"),
-    ),
-    ("bde", include_str!("../../../../docs/source/bde.md")),
+    ("api", include_str!("../../docs/api.md")),
+    ("architecture", include_str!("../../docs/architecture.md")),
+    ("benchmarks", include_str!("../../docs/benchmarks.md")),
+    ("bde", include_str!("../../docs/bde.md")),
     (
         "bias_optimization",
-        include_str!("../../../../docs/source/bias_optimization.md"),
+        include_str!("../../docs/bias_optimization.md"),
     ),
     (
         "bias_potentials",
-        include_str!("../../../../docs/source/bias_potentials.md"),
+        include_str!("../../docs/bias_potentials.md"),
     ),
-    (
-        "calculators",
-        include_str!("../../../../docs/source/calculators.md"),
-    ),
-    (
-        "changelog",
-        include_str!("../../../../docs/source/changelog.md"),
-    ),
-    (
-        "chemistry",
-        include_str!("../../../../docs/source/chemistry.md"),
-    ),
-    (
-        "cli_reference",
-        include_str!("../../../../docs/source/cli_reference.md"),
-    ),
+    ("calculators", include_str!("../../docs/calculators.md")),
+    ("changelog", include_str!("../../docs/changelog.md")),
+    ("chemistry", include_str!("../../docs/chemistry.md")),
+    ("cli_reference", include_str!("../../docs/cli_reference.md")),
     (
         "coordinate_systems",
-        include_str!("../../../../docs/source/coordinate_systems.md"),
+        include_str!("../../docs/coordinate_systems.md"),
     ),
     (
         "descriptor_catalogue",
-        include_str!("../../../../docs/source/descriptor_catalogue.md"),
+        include_str!("../../docs/descriptor_catalogue.md"),
     ),
-    (
-        "descriptors",
-        include_str!("../../../../docs/source/descriptors.md"),
-    ),
+    ("descriptors", include_str!("../../docs/descriptors.md")),
     (
         "electron_transfer",
-        include_str!("../../../../docs/source/electron_transfer.md"),
+        include_str!("../../docs/electron_transfer.md"),
+    ),
+    (
+        "energy_decomposition",
+        include_str!("../../docs/energy_decomposition.md"),
     ),
     (
         "excited_states",
-        include_str!("../../../../docs/source/excited_states.md"),
+        include_str!("../../docs/excited_states.md"),
     ),
     (
         "high_index_saddles",
-        include_str!("../../../../docs/source/high_index_saddles.md"),
+        include_str!("../../docs/high_index_saddles.md"),
     ),
-    ("irc", include_str!("../../../../docs/source/irc.md")),
-    (
-        "kinetics",
-        include_str!("../../../../docs/source/kinetics.md"),
-    ),
+    ("irc", include_str!("../../docs/irc.md")),
+    ("kinetics", include_str!("../../docs/kinetics.md")),
     (
         "kinetics_beyond_tst",
-        include_str!("../../../../docs/source/kinetics_beyond_tst.md"),
+        include_str!("../../docs/kinetics_beyond_tst.md"),
     ),
-    ("mapper", include_str!("../../../../docs/source/mapper.md")),
-    (
-        "mapper_design",
-        include_str!("../../../../docs/source/mapper_design.md"),
-    ),
-    ("mcp", include_str!("../../../../docs/source/mcp.md")),
-    (
-        "moledit",
-        include_str!("../../../../docs/source/moledit.md"),
-    ),
-    (
-        "migration",
-        include_str!("../../../../docs/source/migration.md"),
-    ),
+    ("mapper", include_str!("../../docs/mapper.md")),
+    ("mapper_design", include_str!("../../docs/mapper_design.md")),
+    ("mcp", include_str!("../../docs/mcp.md")),
+    ("model_ligands", include_str!("../../docs/model_ligands.md")),
+    ("moledit", include_str!("../../docs/moledit.md")),
+    ("migration", include_str!("../../docs/migration.md")),
     (
         "migration_optimizers",
-        include_str!("../../../../docs/source/migration_optimizers.md"),
+        include_str!("../../docs/migration_optimizers.md"),
     ),
     (
         "migration_paths",
-        include_str!("../../../../docs/source/migration_paths.md"),
+        include_str!("../../docs/migration_paths.md"),
     ),
     (
         "migration_safeguards",
-        include_str!("../../../../docs/source/migration_safeguards.md"),
+        include_str!("../../docs/migration_safeguards.md"),
     ),
     (
         "migration_surfaces",
-        include_str!("../../../../docs/source/migration_surfaces.md"),
+        include_str!("../../docs/migration_surfaces.md"),
     ),
     (
         "migration_vibrations",
-        include_str!("../../../../docs/source/migration_vibrations.md"),
+        include_str!("../../docs/migration_vibrations.md"),
     ),
     (
         "migration_workflows",
-        include_str!("../../../../docs/source/migration_workflows.md"),
+        include_str!("../../docs/migration_workflows.md"),
     ),
     (
         "molecular_dynamics",
-        include_str!("../../../../docs/source/molecular_dynamics.md"),
+        include_str!("../../docs/molecular_dynamics.md"),
     ),
-    ("oniom", include_str!("../../../../docs/source/oniom.md")),
-    (
-        "open_issues",
-        include_str!("../../../../docs/source/open_issues.md"),
-    ),
-    (
-        "optimization",
-        include_str!("../../../../docs/source/optimization.md"),
-    ),
+    ("oniom", include_str!("../../docs/oniom.md")),
+    ("open_issues", include_str!("../../docs/open_issues.md")),
+    ("optimization", include_str!("../../docs/optimization.md")),
     (
         "python_workflows",
-        include_str!("../../../../docs/source/python_workflows.md"),
+        include_str!("../../docs/python_workflows.md"),
     ),
-    (
-        "quickstart",
-        include_str!("../../../../docs/source/quickstart.md"),
-    ),
+    ("quickstart", include_str!("../../docs/quickstart.md")),
     (
         "reaction_paths",
-        include_str!("../../../../docs/source/reaction_paths.md"),
+        include_str!("../../docs/reaction_paths.md"),
     ),
-    (
-        "running",
-        include_str!("../../../../docs/source/running.md"),
-    ),
-    (
-        "searches",
-        include_str!("../../../../docs/source/searches.md"),
-    ),
+    ("running", include_str!("../../docs/running.md")),
+    ("searches", include_str!("../../docs/searches.md")),
     (
         "settings_automecp",
-        include_str!("../../../../docs/source/settings_automecp.md"),
+        include_str!("../../docs/settings_automecp.md"),
     ),
     (
         "settings_autots",
-        include_str!("../../../../docs/source/settings_autots.md"),
+        include_str!("../../docs/settings_autots.md"),
     ),
     (
         "settings_mapper",
-        include_str!("../../../../docs/source/settings_mapper.md"),
+        include_str!("../../docs/settings_mapper.md"),
     ),
-    (
-        "vibrations",
-        include_str!("../../../../docs/source/vibrations.md"),
-    ),
+    ("vibrations", include_str!("../../docs/vibrations.md")),
 ];
 
 /// The exit code after a second Ctrl-C (128 + SIGINT, as a shell reports a process that the

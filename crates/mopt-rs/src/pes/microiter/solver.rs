@@ -348,8 +348,8 @@ fn descend_lbfgs(
 /// The limited-memory BFGS; `gradient_only`: a trial step is taken when the change of the
 /// energy that the directional derivatives at its two ends give (the trapezoid rule,
 /// `alpha (g0.p + g1.p) / 2`) meets the sufficient decrease, without the energy itself (the
-/// gradient-only line search of Wilke, Kok, Snyman and Groenwold, Struct. Multidisc. Optim.
-/// 2013, 47, 1).
+/// gradient-only line search of Wilke, Kok, Snyman and Groenwold, Optim. Eng. 2013, 14, 275,
+/// doi:10.1007/s11081-011-9178-7).
 fn descend_lbfgs_on(
     problem: &dyn MicroProblem,
     mut y: Vec<f64>,

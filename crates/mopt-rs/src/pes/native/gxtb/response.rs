@@ -121,7 +121,7 @@ const SERIES_ORDER: usize = 16;
 /// Occupations below this are empty orbitals.
 const OCCUPATION_FLOOR: f64 = 1e-15;
 /// A CG direction `p` with `<p, A p> <= -CURVATURE_TOLERANCE <p, p>` is an instability.
-const CURVATURE_TOLERANCE: f64 = 1e-7;
+pub(super) const CURVATURE_TOLERANCE: f64 = 1e-7;
 /// Zero modes shorter than this vanish.
 const MODE_LENGTH: f64 = 1e-10;
 /// The smallest entry of the preconditioner of RO (Hartree).
@@ -1115,6 +1115,9 @@ pub struct ResponseSolution {
     pub iterations: usize,
 }
 
+/// The words of the error of an SCF solution that is no minimum, by which the calculator knows it.
+pub(super) const INDEFINITE: &str = "the orbital Hessian is indefinite";
+
 /// Why a solve has failed.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Failure {
@@ -1241,7 +1244,7 @@ fn failure(reference: Reference, f: Failure) -> MoptError {
     };
     match f {
         Failure::Indefinite(c) => MoptError::calc(format!(
-            "g-xTB ({}): the orbital Hessian is indefinite (curvature {c:.3e} along a search \
+            "g-xTB ({}): {INDEFINITE} (curvature {c:.3e} along a search \
              direction of the coupled-perturbed equations): the SCF solution has an instability \
              of the class '{}' and is a saddle point, not a minimum; the Hessian of the nuclei \
              does not exist there as that of a ground state. Follow the instability with \
@@ -1924,6 +1927,15 @@ impl<'a> Response<'a> {
     /// Number of real amplitudes.
     pub fn dim(&self) -> usize {
         self.space.rotations().dim()
+    }
+
+    /// The generator `K` of the rotation `C exp(K)` of the orbitals of RO that the amplitudes
+    /// stand for (`None` for the other references).
+    pub(super) fn open_shell_rotation(&self, amplitudes: &[f64]) -> Option<Mat<f64>> {
+        match &self.space {
+            Space::Open(s) => Some(s.generator(amplitudes)),
+            _ => None,
+        }
     }
 
     /// `K[dP]`: the first-order change of the Fock blocks for a density change (the same

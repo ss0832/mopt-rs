@@ -1,0 +1,58 @@
+{
+  "title": "Oxidative addition of PhCl to Pd(PR3)",
+  "optmain": ["-os", "gxtb", "-ns", "200"],
+  "structures": {
+    "ts": {
+      "file": "ts.xyz",
+      "saddle_order": 1,
+      "optmain": ["-order", "1", "-fc", "5"]
+    },
+    "pre": "pre.xyz"
+  },
+  "bias": [
+    "-softbody", "{attraction}", "{repulsion}", "0", "0", "2.5", "{ratio}", "{flat}", "2,3", "4,5", "0",
+    "-softbody", "{attraction}", "{repulsion}", "0", "0", "2.5", "{ratio}", "{flat}", "2,4", "3,5", "0",
+    "-softbody", "{attraction}", "{repulsion}", "0", "0", "2.5", "{ratio}", "{flat}", "2,5", "3,4", "0"],
+  "caps": [
+    {
+      "atoms": "3-5",
+      "level": "{level}",
+      "potential": "{potential}"
+    }
+  ],
+  "parameters": {
+    "level": {
+      "value": 0.069
+    },
+    "potential": {
+      "value": 0.051
+    },
+    "attraction": {
+      "value": 3.9
+    },
+    "repulsion": {
+      "value": 52.0
+    },
+    "ratio": {
+      "value": 1.0
+    },
+    "flat": {
+      "value": 1.0
+    }
+  },
+  "objective": "(E_ts - E_pre)/kcalmol",
+  "match": {
+    "table": "builtin:phosphines",
+    "by": "objective",
+    "expected_error": "1.90 + 3.68*spread",
+    "max_error": 2.5,
+    "drop_uncertain": true
+  },
+  "optimizer": {
+    "domain": "builtin:phosphines",
+    "max_displacement": 1.5,
+    "tolerance": 0.001,
+    "mu_min": 0.0001,
+    "max_evaluations": 60
+  }
+}

@@ -30,8 +30,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
 pub mod rotation;
-
-use std::collections::VecDeque;
+pub mod translation;
 
 use faer::Col;
 
@@ -41,7 +40,10 @@ use crate::error::{MoptError, MoptResult};
 use crate::math::linalg::{col_dot, col_max_abs, col_norm};
 use crate::math::projection::{build_tr_rot_basis, project_out_basis_vec};
 use crate::opt::convergence::ConvergenceCriteria;
-use rotation::{curvature_and_force, rotate, trial_axis};
+use rotation::{AxisSearch, AxisSettings};
+use translation::Translation;
+
+pub use rotation::EXTRAPOLATION_LIMIT;
 
 /// Settings of a dimer search.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -83,11 +85,13 @@ pub enum DimerTranslation {
     /// Plain descent-ascent steps `-a G` with `G = (g - (g . N) N) rate_across / a - (g . N)
     /// N rate_along / a` (mopt-rs, experimental).
     Plain,
-    /// Optimistic steps `-(2 G_k - G_k-1)` (Popov 1980; Daskalakis et al. 2018; no extra
-    /// gradient; mopt-rs, experimental).
+    /// Optimistic steps `-(2 G_k - G_k-1)` (L. D. Popov, Math. Notes 1980, 28, 845;
+    /// C. Daskalakis, A. Ilyas, V. Syrgkanis, H. Zeng, arXiv:1711.00141; no extra gradient;
+    /// mopt-rs, experimental).
     Optimistic,
     /// Extragradient steps: `G` at the point a step ahead, one extra gradient per step
-    /// (Korpelevich 1976; mopt-rs, experimental).
+    /// (G. M. Korpelevich, Ekonomika i Matematicheskie Metody 1976, 12, 747; mopt-rs,
+    /// experimental).
     Extragradient,
 }
 
@@ -134,26 +138,14 @@ pub enum DimerEnd {
     IterationLimit,
 }
 
-/// After a rotation by more than this multiple of the trial angle the gradient at the new
-/// end point is evaluated instead of extrapolated: the extrapolation multiplies the error of
-/// the one-sided difference by up to `sin(phi) / sin(phi_t)` (measured on HCN with GFN0-xTB:
-/// three rotations of about 85 degrees each turned a curvature of 0.10 into -1.6).
-pub const EXTRAPOLATION_LIMIT: f64 = 3.0;
-
 #[derive(Debug, Clone)]
 enum Phase {
     /// Centre and end point.
     Pair,
-    /// The end point after a large rotation.
-    EndPoint,
+    /// The rotations at the centre.
+    Turning(Box<AxisSearch>),
     /// The point a step ahead of the centre (extragradient).
     LookAhead(Col<f64>),
-    /// A trial rotation; `direction` is the plane of the rotation.
-    Trial {
-        direction: Col<f64>,
-        force: f64,
-        trial: Col<f64>,
-    },
     Done(DimerEnd),
 }
 
@@ -190,12 +182,9 @@ pub struct Dimer {
     frozen: Vec<usize>,
     energy: f64,
     g0: Col<f64>,
-    g1: Col<f64>,
     curvature: f64,
-    rotations: usize,
     iteration: usize,
-    memory: VecDeque<(Col<f64>, Col<f64>)>,
-    last: Option<(Col<f64>, Col<f64>, bool)>,
+    memory: Translation,
     phase: Phase,
     rigid_body: Option<MolecularSystem>,
     /// The scaled effective gradient of the last translation (optimistic steps).
@@ -269,12 +258,9 @@ impl Dimer {
             frozen: Vec::new(),
             energy: f64::NAN,
             g0: Col::zeros(n),
-            g1: Col::zeros(n),
             curvature: f64::NAN,
-            rotations: 0,
             iteration: 0,
-            memory: VecDeque::new(),
-            last: None,
+            memory: Translation::default(),
             phase: Phase::Pair,
             rigid_body: None,
             previous: None,
@@ -353,11 +339,9 @@ impl Dimer {
                 PointRequest::gradient(self.x.clone()),
                 PointRequest::gradient(self.end_point(&self.axis)),
             ]),
-            Phase::Trial { trial, .. } => {
-                SearchAction::Evaluate(vec![PointRequest::gradient(self.end_point(trial))])
-            }
-            Phase::EndPoint => {
-                SearchAction::Evaluate(vec![PointRequest::gradient(self.end_point(&self.axis))])
+            Phase::Turning(search) => {
+                let axis = search.asked().unwrap_or(&self.axis);
+                SearchAction::Evaluate(vec![PointRequest::gradient(self.end_point(axis))])
             }
             Phase::LookAhead(x) => SearchAction::Evaluate(vec![PointRequest::gradient(x.clone())]),
             Phase::Done(_) => SearchAction::Finished,
@@ -375,49 +359,25 @@ impl Dimer {
             }
         };
         check_values("dimer", &asked, &values, self.x.nrows())?;
-        let mut rotation = None;
-        match std::mem::replace(&mut self.phase, Phase::Pair) {
+        let (rotation, search) = match std::mem::replace(&mut self.phase, Phase::Pair) {
             Phase::Pair => {
                 self.energy = values[0].energy;
                 self.g0 = self.masked(&gradient_of("dimer", &values[0])?);
-                self.g1 = self.masked(&gradient_of("dimer", &values[1])?);
-                self.rotations = 0;
-                let (c, _) =
-                    curvature_and_force(&self.g0, &self.g1, &self.axis, self.settings.separation);
-                self.curvature = c;
+                let settings = AxisSettings {
+                    separation: self.settings.separation,
+                    trial_angle: self.settings.trial_angle,
+                    max_rotations: self.settings.max_rotations,
+                    rotation_tolerance: self.settings.rotation_tolerance,
+                    force_tolerance: self.settings.rotational_force_tolerance,
+                    subspace: false,
+                };
+                let mut search = AxisSearch::new(settings, self.g0.clone(), self.axis.clone());
+                let g1 = self.masked(&gradient_of("dimer", &values[1])?);
+                (search.tell(g1), Box::new(search))
             }
-            Phase::Trial {
-                direction,
-                force,
-                trial,
-            } => {
-                let g_trial = self.masked(&gradient_of("dimer", &values[0])?);
-                let (c_trial, _) =
-                    curvature_and_force(&self.g0, &g_trial, &trial, self.settings.separation);
-                let r = rotate(
-                    &self.axis,
-                    &direction,
-                    &self.g0,
-                    self.curvature,
-                    &self.g1,
-                    force,
-                    c_trial,
-                    &g_trial,
-                    self.settings.trial_angle,
-                );
-                self.axis = r.axis;
-                self.g1 = r.end_gradient;
-                self.rotations += 1;
-                rotation = Some(r.angle);
-                if r.angle.abs() > EXTRAPOLATION_LIMIT * self.settings.trial_angle {
-                    self.curvature = r.curvature;
-                    self.phase = Phase::EndPoint;
-                    return Ok(self.report(rotation, None));
-                }
-                // The curvature of the extrapolated end point (the fit's for a quadratic
-                // surface), so that the next rotation starts from consistent values.
-                self.curvature =
-                    curvature_and_force(&self.g0, &self.g1, &self.axis, self.settings.separation).0;
+            Phase::Turning(mut search) => {
+                let g1 = self.masked(&gradient_of("dimer", &values[0])?);
+                (search.tell(g1), search)
             }
             Phase::LookAhead(_) => {
                 // The extragradient step: the scaled effective gradient a step ahead, with the
@@ -433,33 +393,18 @@ impl Dimer {
                 };
                 return Ok(self.report(None, Some(col_norm(&step))));
             }
-            Phase::EndPoint => {
-                self.g1 = self.masked(&gradient_of("dimer", &values[0])?);
-                self.curvature =
-                    curvature_and_force(&self.g0, &self.g1, &self.axis, self.settings.separation).0;
-            }
             Phase::Done(end) => {
                 self.phase = Phase::Done(end);
                 return Err(MoptError::config(
                     "tell() called after the dimer search ended",
                 ));
             }
-        }
-        let rotated_enough = rotation.is_some_and(|a| a.abs() < self.settings.rotation_tolerance);
-        if !rotated_enough && self.rotations < self.settings.max_rotations {
-            let (_, force) =
-                curvature_and_force(&self.g0, &self.g1, &self.axis, self.settings.separation);
-            let size = col_norm(&force);
-            if size > self.settings.rotational_force_tolerance {
-                let direction = &force * (1.0 / size);
-                let trial = trial_axis(&self.axis, &direction, self.settings.trial_angle);
-                self.phase = Phase::Trial {
-                    direction,
-                    force: size,
-                    trial,
-                };
-                return Ok(self.report(rotation, None));
-            }
+        };
+        self.axis = search.axis().clone();
+        self.curvature = search.curvature();
+        if search.asked().is_some() {
+            self.phase = Phase::Turning(search);
+            return Ok(self.report(rotation, None));
         }
         // The rotations are done: test the centre, then translate.
         let c = &self.settings.criteria;
@@ -504,15 +449,14 @@ impl Dimer {
 
     /// The step of the centre.
     fn translation(&mut self) -> Col<f64> {
-        let along = col_dot(&self.g0, &self.axis);
         let negative = self.curvature < 0.0;
         if !negative {
             // Uphill along the axis by the largest step.
-            self.memory.clear();
-            self.last = None;
             self.previous = None;
-            let sign = if along < 0.0 { -1.0 } else { 1.0 };
-            return self.masked(&(&self.axis * (sign * self.settings.max_step)));
+            let step = self
+                .memory
+                .climb(&self.g0, &self.axis, self.settings.max_step);
+            return self.masked(&step);
         }
         match self.settings.translation {
             DimerTranslation::Plain | DimerTranslation::Extragradient => {
@@ -530,34 +474,16 @@ impl Dimer {
             }
             DimerTranslation::Lbfgs => {}
         }
-        let effective = &self.g0 - &self.axis * (2.0 * along);
-        if let Some((x_old, g_old, was_negative)) = self.last.take() {
-            if was_negative {
-                let s = &self.x - &x_old;
-                let y = &effective - &g_old;
-                if col_dot(&s, &y) > 1e-12 {
-                    self.memory.push_back((s, y));
-                    while self.memory.len() > self.settings.memory {
-                        self.memory.pop_front();
-                    }
-                }
-            } else {
-                self.memory.clear();
-            }
-        }
-        let mut step = lbfgs(&self.memory, &effective);
-        if col_dot(&step, &effective) >= 0.0 {
-            self.memory.clear();
-            step = &effective * -1.0;
-        }
-        let step = self.masked(&step);
-        let length = col_norm(&step);
-        let step = if length > self.settings.max_step {
-            step * (self.settings.max_step / length)
-        } else {
-            step
-        };
-        self.last = Some((self.x.clone(), effective, true));
+        let mut memory = std::mem::take(&mut self.memory);
+        let step = memory.lbfgs(
+            &self.x,
+            &self.g0,
+            &self.axis,
+            self.settings.memory,
+            self.settings.max_step,
+            &|v| self.masked(v),
+        );
+        self.memory = memory;
         step
     }
 }
@@ -583,27 +509,6 @@ impl Dimer {
             step
         }
     }
-}
-
-/// The L-BFGS step `-H g` (two-loop recursion; the unit matrix without pairs).
-fn lbfgs(memory: &VecDeque<(Col<f64>, Col<f64>)>, g: &Col<f64>) -> Col<f64> {
-    let Some((s_last, y_last)) = memory.back() else {
-        return g * -1.0;
-    };
-    let k = memory.len();
-    let rho: Vec<f64> = memory.iter().map(|(s, y)| 1.0 / col_dot(y, s)).collect();
-    let mut alpha = vec![0.0; k];
-    let mut q = g.clone();
-    for i in (0..k).rev() {
-        alpha[i] = rho[i] * col_dot(&memory[i].0, &q);
-        q -= &memory[i].1 * alpha[i];
-    }
-    let mut r = q * (col_dot(s_last, y_last) / col_dot(y_last, y_last));
-    for i in 0..k {
-        let b = rho[i] * col_dot(&memory[i].1, &r);
-        r += &memory[i].0 * (alpha[i] - b);
-    }
-    r * -1.0
 }
 
 #[cfg(test)]

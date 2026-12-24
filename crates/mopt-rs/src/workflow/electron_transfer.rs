@@ -139,7 +139,14 @@ impl MullikenHushCoupling {
             self.states.complex_without.charge - 1,
             self.multiplicity,
         );
-        let Some(transitions) = calc.transitions(&sys, self.count)? else {
+        // A structure the calculator has no transitions for (fractional occupations) is refused as
+        // one thing with a calculator that has none for these settings: `auto` takes EDEEL's
+        // coupling then.
+        let transitions = match calc.transitions(&sys, self.count) {
+            Err(MoptError::Calculator(why)) => return Err(MoptError::unsupported(why)),
+            other => other?,
+        };
+        let Some(transitions) = transitions else {
             return Ok(None);
         };
         let positions: Vec<[f64; 3]> = sys.atoms().map(|a| sys.position(a).value()).collect();
@@ -386,7 +393,7 @@ pub enum CrossingSearch {
     /// Gradient projection (Bearpark, Robb, Schlegel) from the start.
     Projection,
     /// First the minimum of the seam model function `(V11 + V22) / 2 + w (V11 - V22)^2`
-    /// (Sato et al., J. Phys. Chem. A 2009, 113, 1704; a surface with an energy, on which the
+    /// (S. Maeda, K. Ohno, K. Morokuma, J. Phys. Chem. A 2009, 113, 1704; an energy, on which the
     /// quasi-Newton steps hold), then gradient projection from there to the seam.
     PenaltyThenProjection {
         /// `w` (1/Hartree).
@@ -395,7 +402,7 @@ pub enum CrossingSearch {
 }
 
 impl CrossingSearch {
-    /// `projection`, or `penalty` (with `w` = 20/Hartree, Sato's `alpha` = 0.05 Hartree) or
+    /// `projection`, or `penalty` (with `w` = 20/Hartree, their `alpha` = 0.05 Hartree) or
     /// `penalty:W`.
     pub fn parse(text: &str) -> MoptResult<Self> {
         let t = text.trim().to_ascii_lowercase();
@@ -514,7 +521,7 @@ pub fn evaluate(
 }
 
 /// The energy, gradient, and Hessian of the surface `expr` at `sys`.
-fn with_hessian(
+pub(crate) fn with_hessian(
     expr: &mut PesExpr,
     sys: &MolecularSystem,
     calcs: &CalculatorSet<'_>,
@@ -566,7 +573,7 @@ fn crossing_free_energy(
 }
 
 /// The energy of the leaf `label` of an evaluation.
-fn component(eval: &SurfaceEvaluation, label: &str) -> MoptResult<f64> {
+pub(crate) fn component(eval: &SurfaceEvaluation, label: &str) -> MoptResult<f64> {
     eval.components
         .iter()
         .find(|(l, _)| l == label)
@@ -605,7 +612,7 @@ fn diabatic(
 }
 
 /// The mass-weighted gradient: each component over the square root of its atom's mass (amu).
-fn mass_weighted(sys: &MolecularSystem, g: &Col<f64>) -> Vec<f64> {
+pub(crate) fn mass_weighted(sys: &MolecularSystem, g: &Col<f64>) -> Vec<f64> {
     let root = sys.sqrt_masses_3n();
     (0..g.nrows()).map(|k| g[k] / root[k]).collect()
 }
@@ -644,10 +651,9 @@ pub fn run_transfer(
     }
     if !layout.is_bridged() {
         return Err(MoptError::unsupported(
-            "electron transfer between separate molecules: the procedure of thesis chapter 3 \
-             (the initial and final states as the isolated molecules, the crossings at fixed \
-             donor-acceptor distances) is not built yet; this takes a molecule of donor, \
-             bridge, and acceptor",
+            "electron transfer between separate molecules: workflow::electron_transfer_pair \
+             (the initial and final states as the isolated molecules); this takes a molecule of \
+             donor, bridge, and acceptor",
         ));
     }
     let kt = Units::BOLTZMANN_HARTREE_PER_K * settings.temperature;

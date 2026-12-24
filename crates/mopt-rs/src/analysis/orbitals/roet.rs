@@ -1,7 +1,7 @@
 //! Orbital energies along a reaction path: which orbitals change most, and how fast.
 //!
 //! The reactive orbital energy theory of Tsuneda and coworkers (Tsuneda, Singh, J. Comput.
-//! Chem. 2014, doi:10.1002/jcc.23599; Tsuneda, Singh, Chattaraj, Phys. Chem. Chem. Phys.
+//! Chem. 2014, 35, 1093; Tsuneda, Singh, Chattaraj, Phys. Chem. Chem. Phys.
 //! 2018, 20, 14211) reads a reaction from the energies of the orbitals along its path: the reactive
 //! orbitals are the occupied and the empty orbital whose energies vary most. As Tsuneda
 //! and Taketsugu state it (arXiv:2412.11361), the occupied reactive orbital is the most

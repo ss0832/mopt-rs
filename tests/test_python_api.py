@@ -6,6 +6,8 @@ This file is part of mopt-py (the Python interface of mopt-rs).
 from __future__ import annotations
 
 import contextlib
+import subprocess
+import sys
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -109,17 +111,22 @@ def test_afir_and_ccqn_through_the_bindings() -> None:
         dissociation_distance_angstrom=None,
     )
     assert run(ts, NativeCalculator("lj")).iterations > 0
-    # Without an axis and without the order: the lowest mode, toward a saddle of first order.
-    alone = Optimizer(
-        ["Ar"] * 7,
-        result.positions_bohr.ravel().tolist(),
-        methods=["ccqn"],
-        max_iterations=300,
-        dissociation_distance_angstrom=None,
-    )
-    found = run(alone, NativeCalculator("lj"))
-    assert found.iterations > 0
-    assert any("CCQN axis" in note for r in found.reports for note in r["notes"])
+    # Without an axis and without the order: from a minimum along the lowest mode, and from the
+    # structure of the push, whose Hessian has a negative eigenvalue, at once toward the saddle.
+    free = Optimizer(["Ar"] * 7, (AR7 * ANG).ravel().tolist(), methods=["rsirfo_bfgs"])
+    minimum = run(free, NativeCalculator("lj"))
+    assert minimum.converged
+    for start, said in [(minimum, "CCQN axis"), (result, "CCQN: starts in the saddle phase")]:
+        alone = Optimizer(
+            ["Ar"] * 7,
+            start.positions_bohr.ravel().tolist(),
+            methods=["ccqn"],
+            max_iterations=300,
+            dissociation_distance_angstrom=None,
+        )
+        found = run(alone, NativeCalculator("lj"))
+        assert found.iterations > 0
+        assert any(said in note for r in found.reports for note in r["notes"]), said
 
 
 def test_bias_options_from_python() -> None:
@@ -285,10 +292,13 @@ def test_constraints_from_python() -> None:
     other = run(within, NativeCalculator("lj"))
     assert other.converged
     assert abs(other.energies[-1] - result.energies[-1]) < 1e-8
-    # The same structure as far as the default criteria place it on this soft cluster: the two
-    # ends were 9.4e-4 Bohr apart at most (2.5.0), with the energies the same to 1e-8.
-    assert np.allclose(other.positions_bohr, x, atol=2e-3)
+    # The same structure up to a rotation about the one fixed atom, which costs no energy: the
+    # distances between the atoms are compared, not the positions.
     y = other.positions_bohr
+    for i in range(4):
+        for j in range(i):
+            apart = [float(np.linalg.norm(p[i] - p[j])) for p in (x, y)]
+            assert abs(apart[0] - apart[1]) < 5e-3, (i, j, apart)
     assert abs(float(np.linalg.norm(y[0] - y[1])) - 4.0 * ANG) < 1e-6
     assert np.allclose(y[3], np.asarray(pos[9:12]), atol=1e-9)
     with pytest.raises(ValueError, match="neither projection nor nullspace"):
@@ -441,3 +451,35 @@ def test_run_counted_reports_the_evaluations_of_a_command(tmp_path, monkeypatch)
     # With the exact Hessian at every iteration every evaluation has one.
     code, exact = run_counted("optmain", ["a.xyz", "-os", "lj", "-opt", "rsirfo_bfgs", "-fc", "1"])
     assert code == 0 and exact.hessians == exact.gradients > 0
+
+
+@pytest.mark.parametrize("name", ["mopt_rs", "mopt_rs.cli"])
+def test_the_module_of_the_commands_runs_them(tmp_path: Any, name: str) -> None:
+    """``python -m mopt_rs COMMAND`` runs the command, and fails for one that is not there; so does
+    ``python -m mopt_rs.cli``."""
+
+    def module(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", name, *args],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    (tmp_path / "a.xyz").write_text("2\n0 1\nAr 0 0 0\nAr 4.2 0 0\n", encoding="utf-8")
+    good = module("optmain", "a.xyz", "-os", "lj")
+    assert good.returncode == 0, good.stderr
+    assert "All calculations were completed." in good.stdout
+    assert module("no_such_command").returncode != 0
+
+
+def test_a_minimization_starts_from_a_model_hessian_as_optmain_does() -> None:
+    pos = [0.0, 0.0, 0.0, 7.6, 0.0, 0.0, 3.5, 6.9, 0.0]
+
+    def end(**given: str) -> list[float]:
+        opt = Optimizer(["Ar"] * 3, pos, methods=["rsirfo_bfgs"], max_iterations=2, **given)  # type: ignore[arg-type]
+        return run(opt, NativeCalculator("lj")).positions_bohr.ravel().tolist()
+
+    assert end() == end(model_hessian="lindh2007d3")
+    assert end() != end(model_hessian="identity")

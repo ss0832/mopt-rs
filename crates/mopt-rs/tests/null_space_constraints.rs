@@ -9,8 +9,8 @@
 //!   the projection with a held distance;
 //! - a linear molecule (five rigid motions), a redundant set, a set that leaves nothing free;
 //! - a bias potential with a constraint;
-//! - what refuses the method: a method with a Hessian of its own across steps (`mnewton`)
-//!   and a variable cell;
+//! - what refuses the method: a method with a Hessian of its own across steps (`mnewton`), in
+//!   a fixed and in a variable cell;
 //! - the defects found in the debugging of 2.5.0: RS-P-RFO following its mode across a basis
 //!   that turns from step to step, a frozen atom in a periodic cell, a term in the frame of the
 //!   laboratory with a frozen atom, the HiSD that continues a mode kill, and vibrations without
@@ -478,7 +478,7 @@ fn the_null_space_is_the_default_and_falls_back_where_it_does_not_apply() {
         1,
         "{log}"
     );
-    // A variable cell keeps its constraints as before.
+    // The default with a variable cell is the projection.
     let cell = dir.join("cell.xyz");
     std::fs::write(
         &cell,
@@ -519,7 +519,7 @@ fn what_cannot_take_the_null_space_says_so() {
         err.contains("mnewton") && err.contains("cannot take it"),
         "{err}"
     );
-    // A variable cell keeps its constraints in the variables of the atoms and the cell.
+    // The same in the variables of the atoms and the cell.
     let cell = dir.join("cell.xyz");
     std::fs::write(
         &cell,
@@ -536,13 +536,18 @@ fn what_cannot_take_the_null_space_says_so() {
             "-vc",
             "-fix",
             "1",
+            "-opt",
+            "mnewton_bfgs",
             "-constraint_method",
             "nullspace",
         ],
     )
     .expect_err("refused")
     .to_string();
-    assert!(err.contains("variable cell"), "{err}");
+    assert!(
+        err.contains("mnewton") && err.contains("cannot take it"),
+        "{err}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

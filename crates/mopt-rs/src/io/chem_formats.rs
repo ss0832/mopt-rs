@@ -319,7 +319,7 @@ pub fn parse_mol_str(
         })
         .ok_or_else(|| MoptError::parse("Failed to parse atom count in MDL MOL counts line"))?;
 
-    if lines.len() < 4 + n_atoms {
+    if lines.len() - 4 < n_atoms {
         return Err(MoptError::parse("Truncated atom block in MDL MOL file"));
     }
 

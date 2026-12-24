@@ -1607,7 +1607,9 @@ impl Calculator for JournaledCalculator<'_> {
                     // A calculator that relaxes an environment goes on from the recorded one.
                     self.inner.recall_environment(sys, env);
                 }
-                return Ok(rec.output(req));
+                let out = rec.output(req);
+                self.inner.recall_evaluation(sys, req, &out);
+                return Ok(out);
             }
         }
         let identity = self.inner.description();
@@ -1638,6 +1640,7 @@ impl Calculator for JournaledCalculator<'_> {
                 .map_err(|_| MoptError::calc("journal lock poisoned"))?;
             st.append(&rec)?;
             st.replayed += 1;
+            self.inner.recall_evaluation(sys, req, &r.output);
             return Ok(r.output);
         }
         crate::pes::hessian_cache::take_cached();
@@ -1707,6 +1710,10 @@ impl Calculator for JournaledCalculator<'_> {
         self.inner.followed_state(sys, label)
     }
 
+    fn recall_evaluation(&self, sys: &MolecularSystem, req: &EvalRequest, out: &EvalOutput) {
+        self.inner.recall_evaluation(sys, req, out);
+    }
+
     fn recall_state(&self, sys: &MolecularSystem, label: usize, root: usize) {
         self.inner.recall_state(sys, label, root);
     }
@@ -1721,6 +1728,21 @@ impl Calculator for JournaledCalculator<'_> {
 
     fn orbitals(&self, sys: &MolecularSystem) -> MoptResult<Option<Orbitals>> {
         self.inner.orbitals(sys)
+    }
+
+    fn interaction_terms(
+        &self,
+        sys: &MolecularSystem,
+        fragments: &[crate::pes::fragments::Fragment],
+    ) -> MoptResult<Option<crate::pes::fragments::InteractionTerms>> {
+        self.inner.interaction_terms(sys, fragments)
+    }
+
+    fn parameter_derivatives(
+        &self,
+        sys: &MolecularSystem,
+    ) -> MoptResult<Vec<crate::pes::calculator::ParameterDerivative>> {
+        self.inner.parameter_derivatives(sys)
     }
 
     fn orbital_basis(&self) -> bool {

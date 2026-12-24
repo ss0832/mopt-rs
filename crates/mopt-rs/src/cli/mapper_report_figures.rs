@@ -256,6 +256,8 @@ fn scatter(view: &View<'_>, places: &[[f64; 2]], map: bool) -> String {
         };
         let class = if l.kind == LinkKind::Crossing {
             "edge crossing"
+        } else if view.is_bound(l.node) {
+            "edge bound"
         } else {
             "edge"
         };

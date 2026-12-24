@@ -4,7 +4,8 @@
 //! thermal conductivity of a reverse non-equilibrium run (Muller-Plathe, J. Chem. Phys.
 //! 1997, 106, 6082).
 //!
-//! A Green-Kubo coefficient is `L = A int_0^inf <X(0) X(t)> dt`, the correlation averaged
+//! A Green-Kubo coefficient (M. S. Green, J. Chem. Phys. 1954, 22, 398; R. Kubo, J. Phys. Soc.
+//! Jpn. 1957, 12, 570) is `L = A int_0^inf <X(0) X(t)> dt`, the correlation averaged
 //! over the given components (the three Cartesian components of a flux, the three
 //! off-diagonal elements of the pressure, the `3N` velocity components):
 //!

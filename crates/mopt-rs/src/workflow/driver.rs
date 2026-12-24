@@ -141,7 +141,8 @@ impl<'a> CalculatorSet<'a> {
         };
         let in_order = self.entries.iter().any(|(_, c)| c.evaluates_in_order());
         if tasks.len() > 1 && !in_order {
-            tasks.par_iter().map(run).collect()
+            let batch = crate::core_infra::batch::Batch::new();
+            tasks.par_iter().map(|t| batch.run(|| run(t))).collect()
         } else {
             tasks.iter().map(run).collect()
         }
@@ -163,6 +164,18 @@ pub fn run_optimization_with(
     calcs: &CalculatorSet<'_>,
     observers: &mut [&mut dyn Observer],
 ) -> MoptResult<Outcome> {
+    run_optimization_sent_on(opt, calcs, observers, &mut |_, _| Ok(false))
+}
+
+/// [`run_optimization_with`] that hands every converged structure (the report of its iteration)
+/// to `look`, which can send the optimizer on from another one
+/// ([`GeometryOptimizer::go_on_from`]) and then returns `true`.
+pub fn run_optimization_sent_on(
+    opt: &mut GeometryOptimizer,
+    calcs: &CalculatorSet<'_>,
+    observers: &mut [&mut dyn Observer],
+    look: &mut dyn FnMut(&mut GeometryOptimizer, &IterationReport) -> MoptResult<bool>,
+) -> MoptResult<Outcome> {
     let mut last: Option<IterationReport> = None;
     let mut stopped = false;
     loop {
@@ -171,6 +184,10 @@ pub fn run_optimization_with(
             break;
         }
         match opt.ask() {
+            Action::Finished(Termination::Converged) => match &last {
+                Some(report) if look(opt, report)? => {}
+                _ => break,
+            },
             Action::Finished(_) => break,
             Action::Evaluate(tasks) => {
                 let results = calcs.evaluate(&tasks)?;
@@ -185,6 +202,11 @@ pub fn run_optimization_with(
                     }
                 }
                 let report = opt.tell(results)?;
+                // The gradients that turn a dimer belong to the iteration they come before.
+                if opt.turning_axis() {
+                    last.get_or_insert(report);
+                    continue;
+                }
                 for o in observers.iter_mut() {
                     o.on_iteration_with_hessian(&report, opt.updated_hessian())?;
                 }
@@ -255,6 +277,14 @@ pub fn run_vector_optimization_until(
             .evaluate(&x, need_hessian)
             .map_err(|e| e.context(format!("objective '{}'", objective.name())))?;
         let report = opt.tell(v.value, v.gradient, v.hessian)?;
+        // The gradients that turn a dimer belong to the iteration they come before.
+        if opt.turning_axis() {
+            last.get_or_insert(report);
+            if should_stop() {
+                break;
+            }
+            continue;
+        }
         on_iteration(&report)?;
         last = Some(report);
         if opt.termination().is_none() && should_stop() {

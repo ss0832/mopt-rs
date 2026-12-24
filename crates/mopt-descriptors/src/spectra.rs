@@ -1,5 +1,5 @@
-//! Spectra drawn from the numbers a program wrote (mopt-rs computes no intensities and no
-//! shieldings): IR and Raman spectra from the wavenumbers and intensities (or activities) of
+//! Spectra drawn from the numbers a program wrote (mopt-rs itself computes IR intensities, no
+//! Raman activities and no shieldings): IR and Raman spectra from the wavenumbers and intensities (or activities) of
 //! normal modes, NMR spectra from isotropic shieldings; sticks broadened into a curve, and the
 //! curve and sticks as CSV and SVG.
 //!

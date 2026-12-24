@@ -23,6 +23,9 @@ pub enum PointRole {
     FirstStep,
     /// The last structure of ModeKill, for its Hessian.
     FinalHessian,
+    /// A structure displaced from the start, for its lowest curvature from gradients
+    /// ([`super::start_curvature`]).
+    StartCurvature,
 }
 
 /// A point to evaluate.

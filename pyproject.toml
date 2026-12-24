@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "mopt-py"
-version = "2.5.0"
+version = "2.6.0"
 description = "Geometry optimization, saddle points, reaction paths, IRC, reaction-network mapping and kinetics for molecules and periodic systems, in Rust with a Python interface"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -69,6 +69,12 @@ docs = [
     "sphinx-autoapi>=3.3",
 ]
 
+[project.urls]
+Documentation = "https://mopt-rs.readthedocs.io/en/stable/"
+Repository = "https://github.com/ss0832/mopt-rs"
+Changelog = "https://mopt-rs.readthedocs.io/en/stable/changelog.html"
+DOI = "https://doi.org/10.5281/zenodo.25033971"
+
 [project.scripts]
 mopt-py = "mopt_rs.cli:main"
 optmain = "mopt_rs.cli:optmain"
@@ -96,6 +102,7 @@ run_descriptors = "mopt_rs.cli:run_descriptors"
 run-descriptors = "mopt_rs.cli:run_descriptors"
 moledit = "mopt_rs.cli:moledit"
 freqmain = "mopt_rs.cli:freqmain"
+edamain = "mopt_rs.cli:edamain"
 etmain = "mopt_rs.cli:etmain"
 ircmain = "mopt_rs.cli:ircmain"
 mopt-mcp = "mopt_rs.mcp:main"
@@ -107,9 +114,8 @@ module-name = "mopt_rs._core"
 bindings = "pyo3"
 features = ["extension-module"]
 strip = true
-# Files of the source distribution that lie outside the two crates and the Python package: the
-# licence, and the pages of docs/source, which the stand-alone `mopt` binary embeds at compile time
-# (crates/mopt-rs/src/bin/mopt.rs).
+# Files of the source distribution that lie outside the crates and the Python package: the licence,
+# the changelog and the sources of the documentation.
 include = [
     { path = "LICENSE", format = "sdist" },
     { path = "CHANGELOG.md", format = "sdist" },

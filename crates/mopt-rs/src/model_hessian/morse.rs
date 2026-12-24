@@ -2,6 +2,8 @@
 //! derivative of `De (1 - exp(-a (r - r_eq)))^2` along its bond, `r_eq` the sum of the GNB
 //! radii.
 //!
+//! Reference: P. M. Morse, Phys. Rev. 1929, 34, 57 (the potential).
+//!
 //! MultiOptPy: `ModelHessian/morse.py:MorseApproxHessian`.
 //!
 //! This file is part of mopt-rs.

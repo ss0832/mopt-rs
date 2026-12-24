@@ -226,11 +226,7 @@
   function record() {
     return JSON.stringify({ steps: steps, calls: calls, canvases: drawn, errors: errors, canvas: canvas, svg: svg, text: text });
   }
-  function partial() {
-    var out = document.getElementById('mopt-page-check-partial');
-    if (!out) { out = document.createElement('pre'); out.id = 'mopt-page-check-partial'; out.hidden = true; document.body.appendChild(out); }
-    out.textContent = record();
-  }
+  function partial() { window.moptSend(JSON.parse(record()), false); }
   function finish() {
     STEP = 'end';
     checkSvg(); checkText();
@@ -245,10 +241,7 @@
     } catch (e) {
       errors.push({ step: 'checkKinetics', message: 'thrown: ' + (e && e.message ? e.message : String(e)) });
     }
-    var out = document.createElement('pre');
-    out.id = 'mopt-page-check'; out.hidden = true;
-    out.textContent = JSON.stringify({ steps: steps, calls: calls, canvases: drawn, selfCheck: selfCheck && { ok: selfCheck.ok, ms: selfCheck.ms, note: selfCheck.note }, errors: errors, canvas: canvas, svg: svg, text: text });
-    document.body.appendChild(out);
+    window.moptSend({ steps: steps, calls: calls, canvases: drawn, selfCheck: selfCheck && { ok: selfCheck.ok, ms: selfCheck.ms, note: selfCheck.note }, errors: errors, canvas: canvas, svg: svg, text: text }, true);
   }
   window.addEventListener('load', function () {
     document.documentElement.setAttribute('data-mopt-check', 'loaded');

@@ -66,10 +66,14 @@ def species(path: str | Path) -> dict[str, dict[str, float]]:
 
 
 def ranking(directory: str | Path) -> list[tuple[str, float]]:
-    """The species of ``species_ranking.csv`` in ``directory`` with their distances, nearest
-    first."""
-    rows = _rows(Path(directory) / "species_ranking.csv")
-    return [(row["species"], float(row["distance"])) for row in rows]
+    """The species of ``species_ranking.csv`` in ``directory`` with their distances (or with the
+    objective, for ``"by": "objective"``), the best first. A species without a rank (no value of the
+    objective, or left out for its expected error) is not among them."""
+    rows = [row for row in _rows(Path(directory) / "species_ranking.csv") if row.get("rank", "1")]
+    return [
+        (row["species"], float(row["distance"] if "distance" in row else row["objective"]))
+        for row in rows
+    ]
 
 
 def run(

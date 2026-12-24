@@ -110,6 +110,13 @@ fn c6_of<T: Scalar>(za: usize, zb: usize, ca: T, cb: T) -> T {
     c6
 }
 
+/// The `C6` coefficient of two free atoms of `el` (Hartree Bohr^6), from the D3 references without
+/// neighbours; the heaviest element of the table stands for those beyond it.
+pub fn free_atom_c6(el: Element) -> f64 {
+    let z = usize::from(el.atomic_number()).clamp(1, D3_MAX_ELEM);
+    c6_of(z, z, 0.0, 0.0)
+}
+
 /// The largest number of D3 references of an element.
 const MAX_REF: usize = 7;
 

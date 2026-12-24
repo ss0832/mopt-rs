@@ -22,6 +22,9 @@
 //! largest eigenvalue is degenerate the superposition is not unique and the RMSD has no
 //! second derivative; the Hessian is then refused.
 //!
+//! Reference: the superposition, Kabsch, Acta Crystallogr. A 1976, 32, 922,
+//! doi:10.1107/S0567739476001873.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs); MultiOptPy's metadynamics
 //!  (`Potential/gaussian_potential.py:GaussianPotential`) biases geometric variables only.
 //!

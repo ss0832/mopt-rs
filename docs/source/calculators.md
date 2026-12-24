@@ -393,7 +393,8 @@ converges without this is computed as before, also where it ends at another poin
 
 ### The charges of the basis
 
-The basis of g-xTB depends on charges of an electronegativity-equilibration model (EEQ-BC). The model
+The basis of g-xTB depends on charges of an electronegativity-equilibration model (EEQ-BC; Froitzheim, Müller,
+Hansen, Grimme, J. Chem. Phys. 2025, 162, 214109). The model
 of the official program lets charge flow between fragments at any distance, so that its energy is not
 size consistent. `eeqbc=switching`, the default, is size consistent: it gives the energies of the
 official model to 1e-8 Hartree for connected molecules and complexes, and differs where fragments are
@@ -402,6 +403,32 @@ more than about 12 to 20 Bohr apart (CH2 + H2: 8.7e-5 Hartree at any distance th
 fixed. A charged system that separates into fragments needs `eeqbc_fragments` and
 `eeqbc_fragment_charges`: without them a separated fragment takes its share of the total charge by its
 number of atoms (Na+ and water: an error of 2e-2 Hartree), and the log warns.
+
+**Molecules side by side: a false attraction at 6 to 10 Angstrom.** Up to the distance where
+`switching` closes the charges, some charge still flows between molecules that do not touch, as in the
+official program. The energy of two molecules side by side is then too low, most of all with small
+closed-shell partners. PMe3 and one probe, kcal/mol:
+
+| probe | distance | `switching` (default) | `fragment` | GFN2-xTB |
+|---|---|---|---|---|
+| He | 7 Angstrom | -0.185 | -0.010 | -0.010 |
+| Ne | 7 Angstrom | -0.164 | -0.018 | -0.022 |
+| Ar | 9 Angstrom | -0.270 | -0.014 | -0.016 |
+| N2 | 9 Angstrom | -0.303 | -0.032 | -0.037 |
+| Kr | 9 Angstrom | -0.030 | -0.018 | -0.024 |
+| CH4 | 9 Angstrom | +0.041 | -0.021 | -0.017 |
+
+It is no basis set superposition error: the orbital part of the interaction is 0.007 kcal/mol for Ar, and no
+charge moves in the density. gxtb-rs 0.5.2 gives the same values at 7 Angstrom, and keeps -0.268 kcal/mol
+for Ar at any distance. The error grows with the size of the other molecule. What to do:
+
+- interaction energies of molecules that stay apart (He, Ne, Ar, N2, ... as a probe, a matrix or a solvent):
+  `-calc_opt eeqbc=fragment eeqbc_fragments=1-13/14 eeqbc_fragment_charges=0,0`;
+- a reaction in which such a molecule is the substrate (N2 that binds to a metal, for example): `fragment`
+  does not fit, since the charge has to flow once the bond forms. Take the energy of the separated
+  reactants from two separate calculations, not from one structure with both at 6 to 10 Angstrom, and do
+  not read a shallow minimum at these distances as a precursor complex without a check with another
+  method.
 
 ### Several solutions: the spins of G
 
@@ -479,6 +506,42 @@ spin), and so is the transfer integral of charge hopping. In Rust: `Gxtb::orbita
   instability.
 - Two atoms on top of each other (below about 0.02 Angstrom) end with an error that names the pair.
 
+## Solvents (`-cpcm`, `-alpb`)
+
+`-cpcm` and `-alpb` put a solvent into the self-consistent field of the calculators of this table; every other
+one refuses them, as it would run in the gas phase:
+
+| Calculator | `-cpcm` | `-alpb` |
+|---|---|---|
+| `-os gxtb_rs` (g-xTB of `gxtb-rs-python`) | the electrostatic part of its CPCM: a name of its list or a dielectric constant (`-cpcm acetonitrile`, `-cpcm 35.688`) | its ALPB: a name |
+| tblite (`-xtb GFN2-xTB`) | a name or a dielectric constant | a name |
+| PySCF (`-pyscf`) | its C-PCM: a name of the table of solvents it has for SMD (Minnesota Solvent Descriptor Database), or a dielectric constant | refused: it has no such model |
+
+The names, the dielectric constants behind them and the other parameters are those of these packages.
+
+**With PySCF** it is the C-PCM of the density functional or Hartree-Fock calculation, the electrostatics alone, as
+PySCF sets it up (`with_solvent.method = "C-PCM"`, its own radii and grid; `-calc_opt scf.with_solvent.ATTRIBUTE=VALUE` changes
+them). Gradients agree with differences of the energy for restricted, unrestricted and restricted
+open-shell references, Hessians for the first two (test). Generalized references are refused, and so are excited states in
+any solvent model of PySCF (TDA): it leaves the solvent out of their gradient. Up to
+2.5.0 PySCF got `-cpcm` and ignored it: such energies are those of the gas phase. The terms beyond the
+electrostatics are in SMD: `-calc_opt apply=SMD scf.with_solvent.solvent=water`.
+
+**The others are not the C-PCM of a density functional program**, and energies with them are not to be
+expected to agree with it:
+
+- `-cpcm` of `gxtb_rs` is, in the words of the package, "the CPCM-X electrostatic core": the conductor-like
+  screening of the charge distribution of g-xTB, a tight-binding method, not of an electron density
+  of density functional theory.
+- Cavitation, dispersion and repulsion with the solvent are not in it, nor is any explicit solvent molecule or
+  hydrogen bond. The CPCM-X of the package adds terms beyond the electrostatics; it states that none of their
+  constants was fitted to g-xTB.
+- A name and the same dielectric constant give nearly the same energy (2 meV apart for H3O+ in water).
+- How the cavities and the radii differ from those of other programs has not been compared here.
+
+`-calc_opt cpcmx=NAME` of `gxtb_rs` alone, without `-cpcm`, is its CPCM-X with the terms beyond the electrostatics.
+Programs with solvent models of their own take them with `-calc_opt`, below.
+
 ## g-xTB in periodic cells through `gxtb-rs-python` (`-os gxtb_rs`)
 
 The built-in g-xTB (`-os gxtb`) has molecules only. The package `gxtb-rs-python` (tested with
@@ -499,6 +562,16 @@ optmain crystal.xyz -os gxtb_rs -vc -calc_opt kpts=2,2,2
 | Hessian | analytic at the Gamma point; with a k-point grid there is none, and it comes from differences of the forces (the log says so) |
 | excited states (`-es N`) | 3D cells at the Gamma point, `td_method=tda` or `rpa`: the package has their energies only, so the gradient of the excitation energy is a central difference (`6 N` calculations of the states per structure; the log says so). Not with k-points or `mrsf` |
 | not there | solvents, an applied field, `roks`, third derivatives in a cell |
+
+What it costs, for two layers of MgO(100) with water and CO in a cell of 5.95 x 5.95 x 16
+Angstrom (21 atoms, Gamma point, 8 threads): about 12 s for a gradient, and more than 28 minutes
+for the analytic Hessian, which was stopped then; from differences of the forces
+(`-calc_opt hessian=numerical`, with `hessian_differences=o1numhess`) it took 20 minutes. An
+optimization of such a surface is practical, a search of reactions on it hardly. On this
+surface GFN1-xTB (`-xtb GFN1-xTB`) is fast but binds CO as a carbonate by about 14 eV, where g-xTB
+has it on a magnesium atom, bound by 0.4 eV; and the SCF of GFN2-xTB does not converge with the
+molecules on it. A cluster cut from the surface with its lower layer fixed runs with the built-in
+g-xTB (`docs/source/quickstart.md`, the water-gas shift on MgO).
 
 The Gamma point alone is poor for a small cell: a hydrogen molecule in a cell of 3 Angstrom falls
 together with it. Converge the cell or the grid of k-points.
@@ -658,7 +731,7 @@ with `-calc_opt scf_stability=report|follow`.
 Because every R, U and RO solution is a special solution of the general reference G (complex
 two-component spinors), one orbital Hessian, that of G at the solution, contains every second
 variation of the energy. It falls into classes that do not couple, and the lowest eigenvalue of
-each is found by Davidson's method (Seeger and Pople, J. Chem. Phys. 1977, 66, 3045; Fukutome,
+each is found by Davidson's method (J. Comput. Phys. 1975, 17, 87; Seeger and Pople, J. Chem. Phys. 1977, 66, 3045; Fukutome,
 Int. J. Quantum Chem. 1981, 20, 955):
 
 | reference | within its kind | towards another kind |
@@ -1018,6 +1091,10 @@ Python; `-calc_opt workers=N` says the same for the calculator alone). What to k
 - programs that work in a directory with fixed file names ("Programs run through files")
   work in `mopt_worker_<k>/` of their directory, one per copy;
 - `-stability N` counts the evaluations of each copy;
+- the copies and the command exchange named fields of fixed types (text, numbers, arrays of
+  numbers with their type and shape), checked on both sides, and no Python objects: what
+  comes from a copy cannot run code. An option of a calculator that is none of these (an
+  object, a function) cannot be given to a copy; the error names it;
 - a copy that ends in the middle of a calculation (a program that crashes) is an error of
   that structure, which a chain treats like any failed image, and a new copy takes its
   place.
@@ -1078,7 +1155,8 @@ program is the better choice where the SCC of a structure does not converge.
 
 ## Hessians from a few gradients (O1NumHess)
 
-Central differences take 6N gradients. O1NumHess (Wang, Luo, Wang, Liu 2025) differentiates
+Central differences take 6N gradients. O1NumHess (Wang, Luo, Wang, Liu, J. Chem. Theory
+Comput. 2025, 21, 10893) differentiates
 the gradient along directions that excite all neighbourhoods of the molecule at once and fits
 the Hessian to the result, so the number of gradients is that of the coordinates in the
 largest neighbourhood (some tens for organic molecules) whatever the size of the system; the

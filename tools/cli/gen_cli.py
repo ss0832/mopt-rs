@@ -17,6 +17,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -44,6 +45,9 @@ COMMANDS = {
     "solvers)",
     # Not in MultiOptPy: the counterpart of run_autots for crossing points of two states.
     "run_automecp": "automated search for minimum-energy crossing points (MECP, MECI)",
+    # Not in MultiOptPy: distortion/interaction analysis and the parts of the interaction.
+    "edamain": "energy decomposition of the fragments of a structure or a path (distortion and "
+    "interaction; with g-xTB its electrostatic, exchange-repulsion, orbital and dispersion parts)",
     # Not in MultiOptPy: the rate constant of an electron transfer by EDEEL.
     "etmain": "electron-transfer rate constants (EDEEL diabatic states, SAES, Marcus with "
     "Scher-Holstein tunnelling, Zhu-Nakamura)",
@@ -79,6 +83,8 @@ IMPLEMENTED_COMMANDS |= {"run_rcmc", "run_kinetics"}
 IMPLEMENTED_COMMANDS |= {"run_automecp"}
 # Electron-transfer rate constants.
 IMPLEMENTED_COMMANDS |= {"etmain"}
+# Energy decomposition of the fragments of a structure or a path.
+IMPLEMENTED_COMMANDS |= {"edamain"}
 # The constants of bias potentials as parameters.
 IMPLEMENTED_COMMANDS |= {"run_biasopt"}
 # The viewer and editor of structures.
@@ -104,6 +110,7 @@ EXTENDS_OPTMAIN = {
     "freqmain",
     "ircmain",
     "etmain",
+    "edamain",
     "run_bde",
     "run_descriptors",
 }
@@ -264,8 +271,12 @@ EXTRA_OPTMAIN = [
         "steps either way) or projection (the gradient and the Hessian projected onto their "
         "surface, with a stiff curvature across it; the default up to 2.4.1). ircmain: the "
         "steps of LQA within the null space (HPC takes those of the projection); freqmain and -freq: "
-        "only the vibrations within it are listed. Where the null space does not apply (-vc, "
-        "mnewton_<updater>, hisd or ggad at an order, a crossing search in other than "
+        "only the vibrations within it are listed. A search for a "
+        "crossing point (-mf opt_mesx, opt_meci) steps within the seam also without hard "
+        "constraints (2.6.0). With -vc the default is projection, and "
+        "nullspace given explicitly takes the steps in the null space of the constraints of "
+        "the atoms and the cell (2.6.0). Where the null space does not apply "
+        "(mnewton_<updater>, hisd or ggad at an order, a crossing search in other than "
         "Cartesian coordinates) the default keeps the constraints by projection and says so; "
         "nullspace given explicitly is refused there",
     },
@@ -371,6 +382,7 @@ EXTRA_OPTMAIN = [
         "help": "xyz file of displacements (any length): a transition-state search (-order 1) "
         "takes the Hessian mode closest to it uphill and then tracks that mode by overlap, "
         "instead of the lowest mode (RS-I-RFO becomes its mode-following variant mf_rsirfo_*); "
+        "with -opt dimer it is the axis the first rotations start from; "
         "for example the tangent of a chain at the image it starts from; Cartesian coordinates",
     },
     {
@@ -438,6 +450,29 @@ EXTRA_OPTMAIN = [
         "constant force F (nN; positive pulls apart, negative presses together) between the "
         "atoms or the centroids of the groups A and B, -F |c_A - c_B| (EFEI); 1 nN = 1000 pN "
         "of -lmefp and -lmefpv2, which stay; see the bias documentation",
+    },
+    {
+        "names": ["-softbody", "--soft_body"],
+        "nargs": "*",
+        "type": "str",
+        "default": [],
+        "help": "EXPERIMENTAL: the bulk of a substituent that a model atom stands for, a soft body on "
+        "the axis of a bond: [attraction (carbon atoms)] [repulsion (kJ/mol)] [attraction to a "
+        "vacant site (kJ/mol)] [crowding of two ligands (kJ/mol)^(1/2)] [distance from the root (ang.)] [ratio of the axes along and across the bond] [ratio of the two axes across the bond; 1 and 1: a sphere] [root,axis atoms] [atoms that do not "
+        "feel it, 0: none] [metal atoms that may have a vacant site, 0: none] ...",
+    },
+    {
+        "names": ["-mlig", "--model_ligand"],
+        "nargs": "*",
+        "type": "str",
+        "default": [],
+        "help": "EXPERIMENTAL: a model ligand of the built-in g-xTB (-os gxtb) by its name: its model "
+        "atoms and their soft bodies with the parameters of a table, NAME DONOR,MODEL_ATOMS "
+        "[metal=ATOMS] [own=ATOMS] ..., e.g. PMe3 2,3-5 (atom 2 is P, 3 to 5 are the hydrogen atoms that stand "
+        "for its substituents). NAME: one of the built-in table (builtin:phosphines), or "
+        "TABLE.csv:NAME of a table that run_biasopt wrote; metal: atoms that may have a vacant "
+        "site; two names with the same donor are mixed substituents; see the documentation "
+        "model_ligands",
     },
     {
         "names": ["-unpaired", "--unpaired_electrons"],
@@ -554,6 +589,21 @@ EXTRA_OPTMAIN = [
         "default": None,
         "help": "imaginary frequencies up to this magnitude (cm^-1) enter the "
         "thermochemistry as real ones",
+    },
+    {
+        "names": ["-save_hessian", "--save_hessian"],
+        "action": "store_true",
+        "default": False,
+        "help": "write the Hessian of the vibrational analysis (Hartree/Bohr^2) to hessian.npy, "
+        "which -ih reads",
+    },
+    {
+        "names": ["-ir", "--infrared"],
+        "action": "store_true",
+        "default": False,
+        "help": "infrared intensities (km/mol) of the normal modes from central differences of "
+        "the dipole moment (6N calculations of the density; built-in g-xTB and GFN methods); in "
+        "optmain with the vibrational analysis (-freq)",
     },
     {
         "names": ["-freq_bav", "--frequency_rotor_moment"],
@@ -796,6 +846,10 @@ NOTES = {
     ): "used in Bohr, as MultiOptPy does (its help text says Angstrom); without it, an RS-I-RFO "
     "search on a gradient projection of two states (`-mf opt_mesx`, `-mf opt_meci`) has 0.1 "
     "Angstrom (0.189 Bohr) as its largest trust radius",
+    (
+        "optmain",
+        "min_trust_radius",
+    ): "used in Bohr, as MultiOptPy does (its help text says Angstrom)",
     ("optmain", "dissociate_check"): "Angstrom",
     ("optmain", "no_symmetry_analyzer"): "the point-group analysis itself is not implemented yet",
     ("optmain", "N_THREAD"): "threads of the calculator and of the native thread pool",
@@ -946,7 +1000,7 @@ def arity(o: dict[str, Any]) -> str:
     if nargs == "+":
         return "ArgArity::OneOrMore"
     if nargs == "?":
-        implicit = {"ModelhessAction": "fischerd3old", "CGAction": "PR"}
+        implicit = {"ModelhessAction": "lindh2007d3", "CGAction": "PR"}
         a = action["expr"] if isinstance(action, dict) else ""
         return f'ArgArity::Optional("{implicit.get(a, "")}")'
     if isinstance(nargs, int) and nargs > 1:
@@ -985,6 +1039,32 @@ def rust_str(s: str) -> str:
 
 # Help texts that mopt-rs changes for every command (by destination).
 HELP_OVERRIDES = {
+    "cpcm_solv_model": "a solvent as a conductor-like continuum (CPCM) in the self-consistent field of "
+    "tblite (-xtb METHOD) or gxtb_rs (-os gxtb_rs), or the C-PCM of PySCF (-pyscf): a name (water, "
+    "acetonitrile) or a dielectric constant (35.688). Other calculators refuse it",
+    "alpb_solv_model": "a solvent by the ALPB model of tblite (-xtb METHOD) or gxtb_rs (-os gxtb_rs): a "
+    "name (water, acetonitrile). Other calculators refuse it",
+    "OM": "a band after the Onsager-Machlup action (D. Mandelli, M. Parrinello, J. Chem. Phys. "
+    "2021, 155, 074103, doi:10.1063/5.0059593)",
+    "LUP": "locally updated planes (A. Ulitsky, R. Elber, J. Chem. Phys. 1990, 92, 1510, "
+    "doi:10.1063/1.458112)",
+    "DNEB": "the doubly nudged elastic band (S. A. Trygubenko, D. J. Wales, J. Chem. Phys. 2004, "
+    "120, 2082, doi:10.1063/1.1636455)",
+    "NESB": "the nudged elastic stiffness band (Y. Mitsuta, T. Asada, J. Comput. Chem. 2023, 44, "
+    "1884, doi:10.1002/jcc.27169)",
+    "QSM": "quadratic string method (S. K. Burger, W. Yang, J. Chem. Phys. 2006, 124, 054109, "
+    "doi:10.1063/1.2163875)",
+    "QSMv2": "quadratic string method, second form of MultiOptPy (S. K. Burger, W. Yang, J. Chem. "
+    "Phys. 2006, 124, 054109, doi:10.1063/1.2163875)",
+    "ANEB": "adaptive NEB (P. Maragakis, S. A. Andreev, Y. Brumer, D. R. Reichman, E. Kaxiras, "
+    "J. Chem. Phys. 2002, 117, 4651, doi:10.1063/1.1495401): -aneb [images added (ex. 2)] "
+    "[every so many iterations (ex. 5)]; not applied by default",
+    "use_image_dependent_pair_potential": "the first path on the image dependent pair potential "
+    "(IDPP; S. Smidstrup, A. Pedersen, K. Stokbro, H. Jonsson, J. Chem. Phys. 2014, 140, 214106, "
+    "doi:10.1063/1.4878664)",
+    "use_correlated_flat_bottom_elastic_network_model": "the first path on the correlated "
+    "flat-bottom elastic network model (CFB-ENM; S.-I. Koda, S. Saito, J. Chem. Theory Comput. "
+    "2025, 21, 3513, doi:10.1021/acs.jctc.4c01549)",
     "node_distance_bernstein": "the first chain on the Bezier curve of its images (Bernstein "
     "polynomials; the curve keeps the two ends and passes near the images between them): as "
     "many images as the distance (Angstrom) holds in the length of the chain. The distance of "
@@ -1021,6 +1101,13 @@ HELP_OVERRIDES = {
 
 # Model Hessians of mopt-rs added to the examples in MultiOptPy's help of -modelhess.
 MODEL_HESSIAN_EXAMPLES = ("gfn0xtb, fischer,", "gfn0xtb, gfn1xtb, fischer,")
+# The unit matrix as the first Hessian, in the commands that minimize.
+MODEL_HESSIAN_DEFAULT = (
+    r"\(Default: not using model hessian If you specify only option, .*? is used\.\)",
+    "(Default, also of the option without a name: lindh2007d3 for searches of a minimum with optmain "
+    "and what is built on it, lindh for crossing points. identity: the unit matrix, as MultiOptPy; its model without a name: "
+    "fischerd3old.)",
+)
 
 
 def help_of(o: dict[str, Any]) -> str:
@@ -1033,6 +1120,10 @@ def help_of(o: dict[str, Any]) -> str:
         if old not in text:
             raise SystemExit(f"the help of -modelhess no longer lists '{old}': {text}")
         text = text.replace(old, new)
+        old, new = MODEL_HESSIAN_DEFAULT
+        text, n = re.subn(old, new, text)
+        if n != 1:
+            raise SystemExit(f"the help of -modelhess no longer says its default: {text}")
     return text
 
 
@@ -1050,7 +1141,9 @@ EXTRA_COMMAND_OPTIONS = {
             "default": "edeel",
             "help": "edeel: the transfer within one molecule of donor, bridge, and acceptor by "
             "EDEEL's diabatic states, the crossings along the solvent coordinate of SAES, and "
-            "the Marcus, Zhu-Nakamura, and Marcus-Levich-Jortner rates; hopping: the hop of a "
+            "the Marcus, Zhu-Nakamura, and Marcus-Levich-Jortner rates, or between two separate "
+            "molecules, the crossings at given donor-acceptor distances and the bimolecular rate "
+            "constant; hopping: the hop of a "
             "charge between two molecules (-et_donor, the molecule it starts on, and "
             "-et_acceptor), the transfer integral of the projection method at the input "
             "structure, the four-point reorganization energy from the equilibria of both "
@@ -1132,7 +1225,9 @@ EXTRA_COMMAND_OPTIONS = {
             "Voityuk and Rosch with that state, on the donor and the acceptor atoms), edeel (V11 "
             "less the energy of the structure with the moving electron), a value in eV, or auto "
             "(mulliken_hush when the calculator gives the transitions of its excited states, "
-            "else edeel)",
+            "else edeel). For two separate molecules also projection (the orbitals of the moving "
+            "electron on both molecules in the Fock matrix of the pair); there auto is edeel with "
+            "-et_rate edeel and projection with the others",
         },
         {
             "names": ["-et_temperature", "--et_temperature"],
@@ -1166,6 +1261,80 @@ EXTRA_COMMAND_OPTIONS = {
             "penalty:W",
         },
         {
+            "names": ["-et_distance", "--et_distance"],
+            "nargs": "*",
+            "type": "float",
+            "default": [],
+            "help": "two separate molecules: the donor-acceptor distances (Angstrom) at which "
+            "the crossing is searched and the rate constant computed; its largest value comes "
+            "from a parabola through three of them (five distances from 0.6 Angstrom below to "
+            "0.6 above that of the input when not given)",
+        },
+        {
+            "names": ["-et_centers", "--et_centers"],
+            "nargs": "*",
+            "type": "str",
+            "default": [],
+            "help": "two separate molecules: the atoms of the donor and those of the acceptor "
+            "whose centroids the distance is measured between (the one metal atom of each when "
+            "it has one, else all atoms of the molecule)",
+        },
+        {
+            "names": ["-et_medium", "--et_medium"],
+            "type": "str",
+            "default": "gas",
+            "help": "two separate molecules with -et_rate encounter or pair: gas, a solvent by name at 25 degrees Celsius (water, acetonitrile, dmf, dmso, methanol, thf, dichloromethane, ...; a name that is not known lists them), or the static and "
+            "the optical dielectric constant EPS,EPS_OPT, or with the viscosity in mPa s "
+            "(for the limit of the diffusion) EPS,EPS_OPT,VISCOSITY. In a solvent the barrier is the work "
+            "of bringing the screened charges together, the distortion of the two molecules at "
+            "the crossing, and the outer-sphere part of Marcus for two spheres",
+        },
+        {
+            "names": ["-et_ionic", "--et_ionic"],
+            "type": "float",
+            "default": 0.0,
+            "help": "the ionic strength (mol/L) of -et_medium",
+        },
+        {
+            "names": ["-et_radii", "--et_radii"],
+            "nargs": "*",
+            "type": "float",
+            "default": [],
+            "help": "the radii (Angstrom) of the donor and the acceptor as spheres in "
+            "-et_medium (of their van der Waals volumes, at most half the distance, when not "
+            "given)",
+        },
+        {
+            "names": ["-et_contact", "--et_contact"],
+            "type": "str",
+            "default": "on",
+            "help": "two separate molecules: on: the crossings of the diabatic states of the "
+            "whole pair (EDEEL); off (-et_rate encounter): of the energies of the molecules alone, "
+            "which do not touch (one search serves all distances)",
+        },
+        {
+            "names": ["-et_rate", "--et_rate"],
+            "type": "str",
+            "default": "edeel",
+            "help": "two separate molecules: edeel: the rate constant as in the paper of EDEEL "
+            "(RSC Adv. 2023, 13, 32097): free energies of the molecules alone at 1 atm and of the "
+            "crossing, the coupling V11 - E(n+m+1), the factor R T / p, no tunnelling; the energies are "
+            "those of the calculator, with its solvent model or none. encounter: the constant of the "
+            "precursor complex with the electronic barrier, the tunnelling factor, and -et_medium. "
+            "pair: as edeel, but with the barrier from the pair relaxed at the same distance, so that the "
+            "repulsion of two ions in the gas phase is not in it, the coupling by projection, and the "
+            "constant of the precursor complex with the tunnelling factor and -et_medium",
+        },
+        {
+            "names": ["-et_mult_crossing", "--et_mult_crossing"],
+            "nargs": "*",
+            "type": "int",
+            "default": [],
+            "help": "two separate molecules: the multiplicities at the crossings, in the order of "
+            "-et_mult, where they are not those of the molecules alone (a cobalt couple whose Co(II) is "
+            "high-spin alone and low-spin at the crossing)",
+        },
+        {
             "names": ["-et_states", "--et_states"],
             "type": "int",
             "default": 10,
@@ -1196,7 +1365,12 @@ EXTRA_COMMAND_OPTIONS = {
             "image; off by default), global (on: one quasi-Newton step for all images at "
             "once, experimental; off by default) and global_memory (megabytes of Hessians "
             "of images held in memory during such a step, 256; the others are read from "
-            "their files), failed (what is done with an image whose calculation fails: "
+            "their files), quadratic (on: between two calculations the whole chain is relaxed on "
+            "the quadratic models of its images, each within the distance its model is trusted, "
+            "so that a good Hessian saves calculations; the default with "
+            "exact Hessians, -fc N, unless -rrs, -lup or a setting it does not go with is "
+            "given; off without -fc) and quadratic_trust "
+            "(that distance at the start, Bohr, 0.2), failed (what is done with an image whose calculation fails: "
             "retry, the default: its step is taken again at half and a quarter of its length "
             "and the image is put back where it was calculated before, and it is taken out "
             "of the chain only if that fails; drop: it is taken out at once, as MultiOptPy "
@@ -1753,6 +1927,63 @@ EXTRA_COMMAND_OPTIONS = {
 }
 
 
+# The energy decomposition: edamain, and -eda of optmain and ircmain (the commands that inherit the
+# options of optmain do not take it).
+EDA_OPTIONS: list[dict[str, Any]] = [
+    {
+        "names": ["-eda", "--eda"],
+        "nargs": "+",
+        "default": [],
+        "help": "the fragments of the energy decomposition, one list of atoms each (1-based, "
+        "ranges as 1-6 7-16), or auto: the molecules of the structure (of the first or the last "
+        "structure of a path). The energy is divided into the distortion of the fragments and "
+        "the interaction between them (distortion/interaction model), and with the built-in "
+        "g-xTB the interaction into electrostatic, exchange-repulsion, orbital and dispersion "
+        "parts. optmain: of the optimized structure, ircmain: along the whole path, both in "
+        "eda/ of the run directory (off unless given); edamain: auto by default",
+    },
+    {
+        "names": ["-eda_charges", "--eda_charges"],
+        "nargs": "*",
+        "type": "int",
+        "default": [],
+        "help": "the charges of the fragments of -eda, one each (neutral by default; needed "
+        "for a charged structure)",
+    },
+    {
+        "names": ["-eda_mults", "--eda_mults"],
+        "nargs": "*",
+        "type": "int",
+        "default": [],
+        "help": "the multiplicities of the fragments of -eda, one each, negative for unpaired "
+        "electrons of beta spin (2 -2: two radicals that pair). By default the lowest spins, "
+        "the open shells paired to the spin of the structure",
+    },
+    {
+        "names": ["-eda_reference", "--eda_reference"],
+        "type": "str",
+        "default": "relaxed",
+        "help": "what the distortion is counted from: relaxed (every fragment optimized alone, "
+        "from the structure of the path in which it is lowest), first (the fragments in the "
+        "first structure), or none (the interaction only)",
+    },
+    {
+        "names": ["-eda_dist", "--eda_dist"],
+        "nargs": "*",
+        "default": [],
+        "help": "distances listed in eda.csv with every structure, as pairs of atoms (1,4 3,7)",
+    },
+    {
+        "names": ["-eda_every", "--eda_every"],
+        "type": "int",
+        "default": 1,
+        "help": "analyse every so many structures of a path (the first, the last and the "
+        "highest always)",
+    },
+]
+EXTRA_COMMAND_OPTIONS["edamain"] = EDA_OPTIONS
+EXTRA_COMMAND_OPTIONS["ircmain"] += EDA_OPTIONS
+
 EXTRA_COMMAND_OPTIONS["orientsearch"] = [
     {
         "names": ["-orient_opt", "--orient_options"],
@@ -1866,7 +2097,10 @@ EXTRA_COMMAND_OPTIONS["run_mapper"] = [
         "the default, at temperature_K; tabu, water_filling, water_filling_adaptive, "
         "boltzmann_heated, tabu_heated; rrt, the default with goal, towards the goal: fair "
         "random choices among the groups of minima of one connection pattern alternating with "
-        "choices by the similarity of the local atomic environments to the goal; or a "
+        "choices by the similarity of the local atomic environments to the goal; pareto, the "
+        "minima that no other beats in every one of priority_objectives (energy, visits, untried, "
+        "links; ',' between them; the first three by default), the least tried first; "
+        "python:MODULE:CLASS, a rule of one's own, priority_KEY its settings; or a "
         "registered one), goal (FILE: the goal structure, the first frame of an xyz file or a "
         "variables file, optimized like the inputs and never explored), goal_stop (true, the "
         "default: the exploration ends when the goal is joined to a start; false), goal_match "
@@ -1894,7 +2128,12 @@ EXTRA_COMMAND_OPTIONS["run_mapper"] = [
         "dissociation_scan_tolerance, 0.5 kcal/mol, above the channel is a barrier), "
         "path_peaks (failed, the default: the highest point of a path that gave no "
         "transition state is saved with the minima on its two sides, as a record beside the "
-        "network; all: that of every path; off), ts_conformers (false; true: the conformers "
+        "network; all: that of every path; off), ts_searches (all, the default: a search of a "
+        "transition state and its IRC from every maximum of every path; none: from no maximum, the "
+        "run explores by its paths alone and keeps every maximum as a path peak PP with its path, "
+        "from which --remap can search later; unless_fast: not from a maximum that is low enough "
+        "for the step to be faster than fast_rate, 1e6 1/s, at temperature_K in both directions, "
+        "with fast_margin_kJmol, 10, to spare), ts_conformers (false; true: the conformers "
         "of every transition state are searched with its saddle direction held, the search "
         "of confsearch -tsconf with the settings of the block ts_conformer_settings of the "
         "settings file, and every saddle point found is followed like any guess), "
@@ -1931,6 +2170,9 @@ EXTRA_COMMAND_OPTIONS["run_mapper"] = [
         "journal (remove, the default: the journal of the evaluations of a job, "
         "jobs/job_NNNNNN/evaluations.journal, is removed when the job is kept in "
         "reaction_network.json; keep: it stays), "
+        "job_files (remove, the default: the directory of a job is removed when its results are "
+        "in the network, and its page, its log and the imaginary modes of its transition states "
+        "stay; keep_failed: the directories of failed jobs stay; keep: every directory stays), "
         "html_report (true, the default; false), mirror (false, the default: mirror images are "
         "different minima; true), verify_minima (true, the default: every minimum is verified "
         "by its Hessian, mode kill is opt-in, and its "
@@ -2025,10 +2267,16 @@ EXTRA_COMMAND_OPTIONS["run_mapper"] = [
         "crossing_step (Angstrom, 0.1), crossing_gap (Hartree, 1e-3: the largest gap of the two "
         "states at the end of a converged crossing search; with a larger one the end is no "
         "crossing point, a warning says so, and no meta-IRC runs from it), "
+        "crossing_null_space (on, the default: a crossing search steps within the seam, in the "
+        "null space of the branching plane, and closes the gap by a Newton step; off: down the "
+        "projected gradient in all coordinates), "
         "crossing_seam_check (on, the default: every accepted crossing point is analysed "
         "within the seam with the Hessians of both states, and one with an imaginary mode "
         "there is kept as a saddle point on the seam, not a minimum-energy crossing point; "
-        "off: not checked), crossing_free_energy (on, the default: every crossing point that "
+        "off: not checked), crossing_mode_kill (as mode_kill of the step of the crossing "
+        "searches says, else on in run_automecp and off in run_mapper; on: from a crossing point that is a saddle point on the seam the search goes "
+        "on, displaced along its imaginary modes within the seam, and the saddle point is kept "
+        "beside the crossing point it ends at), crossing_free_energy (on, the default: every crossing point that "
         "the check analysed keeps its vibrations within the seam and gets the free energy of "
         "them, as a transition state, with the smaller multiplicity of its two states as its "
         "electronic degeneracy; that of a conical intersection is an estimate; off: crossing "
@@ -2090,6 +2338,15 @@ EXTRA_COMMAND_OPTIONS["run_mapper"] = [
         "(reaction_network.sqlite of store=sqlite, the page written next to it), with the "
         "settings of the page of the run and those of -report_opt; no input is needed and "
         "nothing is computed; what the files lack is listed on the page instead of stopping it",
+    },
+    {
+        "names": ["--export"],
+        "type": "str",
+        "default": None,
+        "help": "write the minima, the transition states, the other nodes and the IRC paths in "
+        "full of the run directory RUN_DIR (or of the database of a run) as one archive, "
+        "mapper_structures.zip in that directory, with their energies as tables; no input is "
+        "needed and nothing is computed (the button of the report saves what the page holds)",
     },
     {
         "names": ["-remap", "--remap"],
@@ -2573,6 +2830,31 @@ EXTRA_COMMAND_OPTIONS["moledit"] = [
         "hf (the default: spherical Hartree-Fock atoms fitted by mopt-rs for H to Xe, Slater's "
         "rules beyond) or slater (Slater's rules for every element, coarser, to compare with "
         "results made with them)",
+    },
+    {
+        "names": ["-aerp", "--asymmetric_ellipsoidal_repulsive_potential"],
+        "nargs": "*",
+        "help": "the page: draw the asymmetric ellipsoids of this potential as optmain takes them "
+        "(GNB parameters), each turned about its bond to where the potential is lowest: "
+        "[well (kJ/mol)] [six semi-axes x+,x-,y+,y-,z+,z- (ang.)] [distance (ang.)] "
+        "[root,axis atoms] [off-target atoms, 0: none] ...",
+    },
+    {
+        "names": ["-aerpv2", "--asymmetric_ellipsoidal_repulsive_potential_v2"],
+        "nargs": "*",
+        "help": "the page: the same with the UFF parameters of -aerpv2",
+    },
+    {
+        "names": ["-mlig", "--model_ligand"],
+        "nargs": "*",
+        "help": "the page: draw the soft bodies of model ligands that are given by name, as optmain "
+        "takes them (NAME DONOR,MODEL_ATOMS ...)",
+    },
+    {
+        "names": ["-softbody", "--soft_body"],
+        "nargs": "*",
+        "help": "the page: draw the soft bodies of a model ligand as optmain takes them (ten values "
+        "each), as ellipsoids on their bonds",
     },
 ]
 
@@ -3150,6 +3432,8 @@ NEBMAIN_SHARED = [
     ("optmain", "-af"),
     ("optmain", "-orient"),
     ("optmain", "-pull"),
+    ("optmain", "-softbody"),
+    ("optmain", "-mlig"),
     ("optmain", "-calc_opt"),
     ("optmain", "-oniom"),
     ("optmain", "-oniom_middle"),
@@ -3220,6 +3504,8 @@ IEIPMAIN_SHARED = [
     ("optmain", "-af"),
     ("optmain", "-orient"),
     ("optmain", "-pull"),
+    ("optmain", "-softbody"),
+    ("optmain", "-mlig"),
     ("optmain", "-calc_opt"),
     ("optmain", "-oniom"),
     ("optmain", "-oniom_middle"),
@@ -3297,6 +3583,8 @@ MDMAIN_SHARED = [
     ("optmain", "-af"),
     ("optmain", "-orient"),
     ("optmain", "-pull"),
+    ("optmain", "-softbody"),
+    ("optmain", "-mlig"),
     ("optmain", "-calc_opt"),
     ("optmain", "-oniom"),
     ("optmain", "-oniom_middle"),
@@ -3336,7 +3624,7 @@ def mdmain_shared(spec: dict[str, Any]) -> list[dict[str, Any]]:
 WORKFLOW_SHARED = (
     CONSTRAINT_OPTIONS
     + ["variable_cell_fix", "user_bias_expression"]
-    + ["artificial_force", "orientation_bias", "pulling_force"]
+    + ["artificial_force", "orientation_bias", "pulling_force", "soft_body", "model_ligand"]
     + BIAS_OPTIONS
     + ["update_projection", "constraint_method"]
 )
@@ -3394,7 +3682,8 @@ def own_options(spec: dict[str, Any], command: str) -> list[dict[str, Any]]:
 
 def options_of(spec: dict[str, Any], command: str) -> list[dict[str, Any]]:
     if command == "optmain":
-        return optmain_options(spec)
+        eda = [{**o, "origin": "mopt-rs", "line": 0} for o in EDA_OPTIONS]
+        return optmain_options(spec) + eda
     opts = own_options(spec, command)
     if command in EXTENDS_OPTMAIN:
         own = {dest(o) for o in opts}

@@ -8,6 +8,271 @@ otherwise.
 This file is the source; `docs/source/changelog.md` and the copy in the Python package are
 made from it by `tools/docs/sync_package_docs.py`.
 
+## [2.6.0] - 2026-12-24
+
+### Added
+
+- **Mode kill within the seam of two states**: a search for a crossing point that ends at a saddle
+  point on the seam goes on down the seam, and the saddle point is kept. On by default in `run_automecp`
+  (`"mode_kill": false` in `step2_settings` switches it off); off by default in `run_mapper`
+  (`crossing_mode_kill`) and `optmain -mf opt_mesx|opt_meci` (`-modekill`).
+- **Saddle points on the seam have names of their own**: `SSP0`, and `2SSP0`, `3SSP0`, ... by the number
+  of their imaginary modes within the seam, in place of `MECP0` or `MECI0`.
+- **Infrared intensities** (`optmain -ir`, `freqmain -ir`): from central differences of the dipole
+  moment of the density, for the built-in g-xTB and the GFN methods; in `normal_modes.txt`,
+  `infrared.csv` and the section `[INT]` of the Molden file, from which `moledit` draws the spectrum.
+- **The HTML pages carry a Content-Security-Policy**: a page loads nothing from elsewhere and sends
+  nothing out, whatever the text of an input file in it; scripts and styles of the page itself, images
+  in it and downloads from it work as before.
+- **The Hessian of a vibrational analysis as a file** (`-save_hessian`): `hessian.npy`, which `-ih` of
+  `optmain`, `ircmain` and `freqmain` reads.
+- **The Molden files of GFN0-, GFN1- and GFN2-xTB hold the orbitals** beside the normal modes, as
+  those of g-xTB do.
+- MCP server: questions about chemistry. `find_property` takes a question in plain English or Japanese ("How strong is the
+  C-O bond of ethanol?") and answers with the tools to call, their arguments, the files with the numbers, how to read
+  them, and their limits, for 25 properties from geometries to barriers; the prompt `answer_question` leads a client
+  from the question to the answer.
+- `CITATION.cff`, the DOI of the release in the README, and the DOI of all versions
+  (10.5281/zenodo.25033971).
+- The crates can be published on crates.io: `mopt-rs`, `mopt-chem` and `mopt-descriptors` have
+  their metadata, and what the `mopt` program embeds lies in its crate.
+- `deny.toml`: a dependency, direct or not, must have a licence that can be combined with
+  GPL-3.0-or-later. A test of the repository and a workflow (`cargo deny check`, which also looks
+  for known vulnerabilities) refuse any other.
+- Report of `run_mapper`:
+  - "Network: whole" in the kinetics contracts everything that a start reaches (RCMC) and groups
+    the states into the superstates of the contraction, as a table and as colours of the figures;
+  - the temperature of the free energies can be changed again (`G(T) = G(T0) - (T - T0) S`);
+  - "Save all structures and paths (.zip)", and `run_mapper --export RUN_DIR` for the same archive
+    with every path in full;
+  - a warning where the sets of PCCA+ are no metastable states (no clear gap, blurred memberships,
+    negative rates between them).
+- `run_mapper`, fewer searches of transition states (`-map_opt ts_searches=...`, `all` by default):
+  `none` explores by the paths alone and keeps their maxima (path peaks) and paths; `unless_fast`
+  leaves out the transition state of a step whose path shows it to be faster than `fast_rate`.
+  The peaks stand for the transition states, as upper bounds, in the figures and the kinetics, and
+  `-remap RUN_DIR` searches the transition states from them (`method_peaks=all`: from every path peak).
+- `run_mapper`, the choice of the next minimum: `priority=pareto`, and a rule of one's own as a
+  Python class, `priority=python:MODULE:CLASS`.
+- Energy decomposition of the fragments of a structure or a path: `edamain`, and `-eda` of
+  `optmain` and `ircmain` (off unless given). Distortion and interaction with every calculator;
+  with the built-in g-xTB also the electrostatic, exchange-repulsion, orbital and dispersion parts
+  of the interaction (R, U, RO, G). From Python `mopt_rs.eda`.
+- `-constraint_method nullspace` with a variable cell (`-vc`).
+- `run_biasopt`: structures that are held fixed (`"fixed": true`). Experimental: the parameters of
+  model substituents of g-xTB (`caps`) as parameters of the model, a section `model_ligand`
+  that fits them to real ligands, and the ranking of the species by the objective they give
+  (`"match": {"by": "objective"}`) with the error to be expected (`expected_error`, `max_error`).
+  A page of their own describes the use and the specification (`model_ligands`), an example is in
+  the quick start (`model_ligand`), and the parameters of 24 phosphines are built in
+  (`"table": "builtin:phosphines"`).
+- `run_biasopt`: the recommendation (`match`) is a section of `biasopt_report.html`, as a figure
+  and as a table with the parameters and the expected errors, for species of any kind from a table
+  of the user, a built-in one, or the stage `learn`. A run of `optimize` with a `domain` names the
+  species nearest to its result. The page also says what the names mean, what holds the
+  parameters, and when two stationary points have become one structure.
+- `run_biasopt`: barrier functions that keep all parameters together in the part of the parameter
+  space the species of a table fill (`"optimizer": {"domain": FILE}`), so that they cannot run away.
+  The log warns of parameters without a range and names what the barriers hold at the end.
+- `-mlig NAME DONOR,MODEL_ATOMS`: a model ligand by its name in every command with a calculator and in
+  `run_autots` and `run_mapper` (experimental; built-in g-xTB only). The name is one of the built-in table or
+  `TABLE.csv:NAME`.
+- `-mlig` for chelating ligands: `own=ATOMS` names the atoms of the bridge, which do not feel the bodies of
+  their own ligand. A warning says when bodies act on neighbours of a donor atom that are not named.
+- `-softbody`: the bulk of a substituent as one smooth body (experimental; used by the model ligands,
+  with exact derivatives in the positions and in its constants): a sphere, an ellipsoid about its bond, or a
+  flat ellipsoid such as a phenyl group needs, whose turn about the bond is averaged. `moledit` draws it. The model
+  ligands take its attraction from the dispersion between the real substituents and inert probes (krypton, methane)
+  far away, and then its repulsion from the probes nearby and from complexes, not from reactions.
+- The page of `run_bde` shows the molecule: a click on a bond, or on its name in the table, gives its
+  dissociation energies.
+- `calculators.md`: a caution about g-xTB for small closed-shell molecules side by
+  side (He, Ne, Ar, N2), and how to avoid it.
+- The constants of `-aerp` and `-aerpv2` have exact derivatives (`-bias_derivatives`,
+  `run_biasopt`).
+- The dimer method in step 3 of `run_autots` and `run_mapper` and in `optmain` (`-opt dimer`): a
+  search of a transition state with gradients alone. It starts along the path that gave the guess.
+- `-neb_opt quadratic=on|off`: between two calculations a chain is relaxed on the quadratic models
+  of its images, each within a radius of trust, so that good Hessians save calculations. It is the
+  default with `-fc N`; where a setting does not go with it, the log says which.
+- `etmain` between two separate molecules, by the procedure of the paper of EDEEL (RSC Adv. 2023, 13,
+  32097): the crossings of the diabatic states of the pair at given donor-acceptor distances
+  (`-et_distance`), the coupling from their energies, free energies, and the bimolecular rate
+  constant. `-et_mult_crossing` gives other multiplicities at the crossing. `-et_rate pair` counts the
+  barrier from the pair at the same distance, `-et_rate encounter` takes the electronic barrier with
+  a precursor complex and the coupling by projection; both can have a solvent as a continuum (`-et_medium`: 20 solvents by name, with the source of
+  their constants in `electron_transfer.md`, or numbers).
+- `-cpcm` and `-alpb` work with `-os gxtb_rs` too (a name or a dielectric constant), so also in
+  `etmain`. Calculators without a solvent model refuse them; before, some ran in the gas phase in
+  silence.
+- Quick start: four benzene molecules in a cell that changes, and water and carbon monoxide on a
+  cluster of MgO (`run_mapper`).
+- Every command writes its wall-clock time and the time it ended (UTC) at the end of its log and
+  of its output, also when it stops with an error.
+- `moledit`: any number of atoms can be chosen; the chosen atoms, the side of a bond or a whole
+  molecule are moved and turned as one piece, by buttons or by dragging; the asymmetric (ovoid)
+  ellipsoids of `-aerp` and `-aerpv2` are drawn (`moledit mol.xyz -aerp ...` or in the page).
+
+### Changed
+
+- A crossing search without constraints (`-mf opt_meci`, `opt_mesx`) steps within the null space of
+  the seam by default (436 instead of 1054 gradients for seven molecules, both from the unit matrix);
+  `-constraint_method projection` gives the steps of earlier versions.
+- **Searches of a minimum start from a model Hessian** (`optmain`, the commands built on it, the class `Optimizer` of the
+  Python package and `OptimizerSettings` of the Rust library; renewed
+  every 50 iterations). From the unit matrix soft molecules and complexes stopped early, up to 6 kcal/mol above
+  the minimum, or needed several times the iterations. `-modelhess identity` gives the start of earlier versions.
+  Searches for crossing points (`opt_mesx`, `opt_meci`) start from the model `lindh`: a quarter fewer iterations in 65 searches.
+  The model of minima is `lindh2007d3`, also for `-modelhess` without a name (before: `fischerd3old`, still a name to give).
+- PyO3 0.30.1 (before: 0.23.5, in the range of the advisories RUSTSEC-2025-0020, RUSTSEC-2026-0177 and GHSA-36hh-v3qg-5jq4). Building from source needs Rust 1.87 or newer.
+- `run_mapper` removes the directory of a job (`jobs/job_NNNNNN/`) when its results are in the
+  network; the page, the log and the imaginary modes of the job stay. `-map_opt job_files=keep`
+  keeps the directories as before.
+- An IRC whose start has no exact Hessian finds the lowest mode there from gradients (step 4 of
+  `run_autots` and `run_mapper`, `ircmain`) and stops with the reason when the curvature is not
+  negative.
+- `hessian_cache.bin` is no longer written. Within a run, the Hessian of the same structure on the
+  same surface is taken from memory.
+- The settings and reports of `run_autots` name files relative to the run directory.
+- The crossing searches of `run_automecp` and `run_mapper` step within the seam (the null space of
+  the branching plane) and close the gap by a Newton step. `-map_opt crossing_null_space=off` takes
+  the projected gradient as before.
+- The report of `run_mapper` is written once more when every other file of the run is, also after an
+  interruption or an error. With `priority=kinetics` (`--use_rcmc`) its populations are then those of
+  the whole network; they were those of the last choice of a minimum.
+
+### Fixed
+
+- `-modekill` (and `run_biasopt`, which uses it): ten displacements of 0.1 Bohr did not lead off the top of a soft
+  mode such as a methyl rotation, and the run ended with an error. From the third on they grow, up to 0.5 Bohr.
+- `run_mapper`: structure files of saddle points of higher order (`2SP000003.xyz`) that a killed run left
+  behind are removed on a restart like those of the other nodes.
+- **g-xTB: a Hessian no longer fails where the SCF ended at a flat saddle point in the orbitals**, such as
+  the turn of the open p shell of an oxygen atom that has left (curvature -4e-6 Hartree). An SCF that
+  goes on from the structure before can end there; it now goes down to the minimum, or starts
+  anew, and says so. Seen with `run_automecp` on N2O and on FeO+ with H2, whose searches ended there.
+- **`optmain -freq` and `freqmain` with model ligands warn** that the free energy is not that of the real
+  ligand.
+- `run_mapper` and `run_automecp` refuse an excited state of a calculator without excited states before the
+  run directory is made and name calculators that have them; before, the first job stopped the run.
+- `optmain -mf opt_meci`, `run_mapper` and `run_automecp` warn where the ground state is one of the two states of
+  a conical intersection with `gfn0xtb` or `gfn1xtb`, whose Tamm-Dancoff states do not include it.
+- `nebmain` and the paths of `run_autots` and `run_mapper`: structures so far apart that the chain between them would have
+  more than 10000 images (a damaged coordinate, another order of the atoms) are refused; before, images were made
+  without an end, with files that filled the disk.
+- An xyz file that ends one line before its last atom is an error with a message; before, the program stopped with a
+  panic.
+- `run_mapper` and `run_automecp` say so where the way down from a conical intersection cannot converge because the
+  intersection itself is the lowest point of the state.
+- `gfn1xtb`: excited states at a structure with fractional occupations fail the job there; before, they ended the
+  whole run.
+- `run_mapper`: a setting of crossing points without `states` says that the states are missing, also where
+  it is a number or `true`/`false`.
+- `run_mapper` on a slab in a cell that is periodic in three directions kept every new minimum as a
+  structure that came apart, because of the vacuum, and did not explore it. What a structure spans is
+  compared with what the inputs span.
+- The last digits of runs with the built-in GFN1-xTB and GFN2-xTB changed from run to run where structures
+  are calculated at the same time (the images of a path, the states of `etmain`), and so could the end
+  of a relaxation that starts from a symmetric structure: a self-consistent field could start from that of
+  whichever structure was ready first. It starts from the nearest structure of the step before now, as with
+  g-xTB. The jobs of `run_mapper` and the relaxations of `confsearch` that run at the same time no
+  longer start from each other's either, with any built-in calculator.
+- **Security:** the MCP server took `method=python:MODULE:CLASS` of `run_mapper`, which loads code, without
+  `--allow-external` (also 2.5.0). It is refused now, as is the new `priority=python:...`, in options and in settings files.
+  With PySCF it also refuses what PySCF runs as code: a `.pyscf_conf.py` in the directory, a basis set given as
+  a text or a file, and `init_guess=chkfile`.
+- **Security:** PySCF evaluates numbers of basis sets and the molecule of a checkpoint file as Python. mopt-rs
+  switches the former off (`DISABLE_EVAL` of PySCF; numbers of a basis set must be plain numbers) and refuses a
+  checkpoint file (`init_guess=chkfile`) with more than data in it, in every command.
+- **Security:** the worker processes of a calculator (`workers=N`) imported modules from the working directory first,
+  so that a file such as `json.py` there was run. They no longer do.
+- The path of an external program is one word of the shell command that ASE runs (Gaussian on Linux: a path with a
+  space failed), and the setting `label` takes letters, digits and `._+-/` only.
+- **Security:** a text in a structure file with `<!--` and `<script` could break the report pages.
+- `run_kinetics`: a tunnelling correction (`--corrections bell`, `eckart`, ...) was left out without a word when the
+  annotations gave the imaginary wavenumber among `frequencies_cm1` only. It is taken from there, and the log names
+  the steps to which a correction that was asked for is not applied.
+- Values that mean nothing are refused with the name of the option: a trust radius (`-tr`, `-mintr`) that is not above
+  zero (`-tr 0` stood still for all iterations, `-tr nan` ended in a crash) or a smallest one above the largest, negative
+  cutoffs of the thermochemistry, steps, widths, times and temperatures of zero or less of `ieipmain`, `confsearch`,
+  `nebmain`, `freqmain` and `etmain`, `--md-lag 0`, `upward_modes` 0, and a grid level that Psi4 does not have.
+- `run_descriptors -desc dipole quadrupole esp_nucleus` with the built-in GFN0-, GFN1- and GFN2-xTB: the moments come from
+  the density in the basis of the method. They came from point charges on the atoms, as the log said: 1.26 instead of
+  2.27 debye for water with GFN2-xTB. The orbitals that these methods hand out have the order of functions of Molden files now.
+- `-modelhess NAME` on molecules that lie apart: the model has no curvature between them, the step took these motions
+  for rigid ones and left them out, and nothing moved whatever the force. A model Hessian has a curvature of at
+  least 1e-3 Hartree/Bohr^2 along every inner motion now (`legacy_` models and `ts` stay as they are).
+- `optmain` with an eigenvector constraint next to other constraints: started from a minimum, the run ended at its first
+  iteration as converged with the targets of the other constraints unmet.
+- `run_mapper` with ONIOM microiterations: the warning about a transition state that is given up because its gradient is
+  above the limits at the start of the IRC names the setting that helps, `micro_tolerance_factor=0.1`.
+- The prompt `optimize_structure` of the MCP server takes g-xTB unless a calculator is given (before: `lj`).
+- `run_descriptors -desc NAME`: the log says where a descriptor is that is written in any case (`mulliken_charge`), and
+  names those that the structure has nothing to compute on (a ring descriptor of water); both were passed over in silence.
+- `nebmain -notsopt` says that it has no effect. The help of `-mintr` says that it is in Bohr, as `-tr`.
+- `-cpcm` with PySCF (`-pyscf`) was ignored, so that the energy was that of the gas phase. It is the C-PCM of
+  PySCF now, with a name or a dielectric constant; what it cannot do (`-alpb`, generalized references)
+  is refused, and so are excited states in a solvent, whose gradients did not belong to the energy.
+- `confsearch` dropped candidates whose optimization did not converge with a line in the log alone. The lowest
+  is kept (`not_converged_lowest.xyz`), and a warning says so where it lies below every conformer.
+- Report of `run_mapper`: the temperature could not be changed where only some of the minima had free
+  energies.
+- `python -m mopt_rs.cli COMMAND` did nothing and ended without an error; it runs the command, and
+  `python -m mopt_rs COMMAND` does too.
+- `run_biasopt`: a strength of a bias option that is zero and may not be negative is a parameter like
+  any other; a minimum that became a saddle point at new parameters is left along its negative
+  curvature instead of being refused.
+- Report of `run_mapper`: on free energies a path was drawn as straight lines between its
+  minima and transition states; it follows the IRC again. In a page with more paths than its budget
+  of points, the paths beyond it had no curve; all of them are now thinned alike.
+- `moledit`: a fifth atom chosen let the first one go.
+- The built-in g-xTB starts the images of a chain from their own last states, so that the same run
+  gives the same chain; before, the start depended on which image was ready first.
+- A chain with a linear end structure is no longer turned about the axis of that structure.
+- `run_mapper`, `run_automecp`: a meta-IRC that fails no longer costs the crossing point it starts from.
+- `run_mapper`: an IRC that passes near another transition state on its way to a minimum was taken
+  to end at that transition state (a TS–TS link). Networks made before have such links until they
+  are made again with `-remap`.
+- `-bias_derivatives`, `run_biasopt`: where an optimization ended with a gradient near its limit,
+  the rotations of the molecule could stay in the response of the structure, and a minimum could be
+  refused as having a negative curvature.
+- Figures of a line whose points lie closer than the radius of their marks leave the marks out: the
+  report of `run_autots` on a surface of two variables had 9 MB of them.
+- `moledit`, `run_bde` and `run_descriptors` name the file that they cannot read.
+- `nebmain` with constraints or fixed atoms (`-pc`, `-fix`): the tangents and the models of the images had
+  parts along what is held, so that such a chain hardly ever came to rest. They are taken out, with
+  the rotations about the fixed atoms.
+- `nebmain` with fixed atoms: structures that came in different orientations are laid onto each other
+  about the fixed atoms before the chain is built.
+- `nebmain`: an end of the chain at rest in its minimum no longer leaves it on Hessian updates that are made
+  of the noise of the calculator (a change of the gradient that the model predicts to 1e-4 Hartree/Bohr
+  teaches nothing); and a chain whose ends have become the same
+  structure is reported.
+- Searches for conical intersections with the null-space method: where the two states met exactly, the
+  step that closes the gap could be the quotient of two vanishing numbers, and the search left the
+  seam and came back until its iterations were used up.
+- `optmain`: a mode to follow whose number the structure does not have is reported,
+  not silently replaced.
+- `run_biasopt`: `optimize` with a domain ends with the known species nearest to its result, also when it
+  runs alone; and a parameter was twice in the table of the course when a species table named it.
+- `-xtb`: after a calculation whose diagonalization failed, the next one ended the whole program
+  inside tblite 0.4.0, so that a `confsearch` stopped at a sample it would have left out.
+
+### Security
+
+- MCP servers: the settings in a copied file are checked whatever the name of the file and also behind a byte order
+  mark; a `.json` file that is not valid JSON is not copied. Before, settings in a file with another ending, and
+  in the Python server also those that Python could not read but the program could, went to the job
+  unchecked.
+- JSON files nested deeper than 128 levels, and bias expressions nested deeper than 200, are errors; before, they used up
+  the stack and ended the program, also the MCP server. A damaged row number in a Hessian file or atom number in a `.mol`
+  file no longer decides how much memory is taken.
+- The worker processes of the calculators (`-parallel N`, `-calc_opt workers=N`) no longer
+  exchange pickled objects, whose reading can run code. They exchange messages of named fields
+  with fixed types, checked for type, shape and size on both sides; anything else is refused. An
+  option that is an object or a function cannot be given to a copy of a calculator; the error
+  names it.
+
 ## [2.5.0] - 2026-12-09
 
 ### Added

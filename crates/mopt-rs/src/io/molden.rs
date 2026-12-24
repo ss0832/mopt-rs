@@ -27,7 +27,8 @@
 //!   (real, `Ene= 0`, occupations 0 to 2 summing to the electrons), and the spinors go to
 //!   `<stem>_spinors.json` ([`spinors_json`]).
 //! - `[FREQ]` (cm^-1, imaginary ones negative), `[FR-COORD]` (Bohr) and `[FR-NORM-COORD]`
-//!   (`vibration k` and the Cartesian displacements of every atom).
+//!   (`vibration k` and the Cartesian displacements of every atom); `[INT]`: the infrared
+//!   intensity of every mode (km/mol), where it was computed.
 //!
 //! The reader takes these sections (coordinates in AU or Angstrom, spherical d and f functions
 //! only, coefficients with `E` or `D` exponents) and returns the orbitals in mopt-rs's order
@@ -70,6 +71,8 @@ pub struct MoldenModes {
     pub wavenumbers: Vec<f64>,
     /// Cartesian displacements of every mode (length `3N`).
     pub displacements: Vec<Vec<f64>>,
+    /// Infrared intensities (km/mol) where they are known (`[INT]`, one number per mode).
+    pub infrared: Option<Vec<f64>>,
 }
 
 /// One molecular orbital as a Molden file holds it.
@@ -277,6 +280,17 @@ fn write_modes(out: &mut String, sys: &MolecularSystem, m: &MoldenModes) -> Mopt
     for w in &m.wavenumbers {
         let _ = writeln!(out, "{w:>14.4}");
     }
+    if let Some(intensities) = &m.infrared {
+        if intensities.len() != m.wavenumbers.len() {
+            return Err(MoptError::config(
+                "Molden file: infrared intensities of another number of modes",
+            ));
+        }
+        out.push_str("[INT]\n");
+        for v in intensities {
+            let _ = writeln!(out, "{v:>14.6}");
+        }
+    }
     out.push_str("[FR-COORD]\n");
     let x = sys.coords_flat_bohr();
     for (a, e) in sys.elements.iter().enumerate() {
@@ -314,6 +328,7 @@ pub fn molden_modes(modes: &crate::vib::NormalModes, indices: &[usize]) -> Molde
             .iter()
             .map(|&k| disp(&modes.displacements[k]))
             .collect(),
+        infrared: None,
     }
 }
 
@@ -486,7 +501,13 @@ pub fn read_molden(text: &str) -> MoptResult<MoldenFile> {
         _ => Vec::new(),
     };
     let modes = match (find("freq"), find("fr-norm-coord")) {
-        (Some((_, _, f)), Some((_, _, d))) => Some(read_modes(f, d, elements.len())?),
+        (Some((_, _, f)), Some((_, _, d))) => {
+            let mut modes = read_modes(f, d, elements.len())?;
+            if let Some((_, _, lines)) = find("int") {
+                modes.infrared = Some(read_intensities(lines, modes.wavenumbers.len())?);
+            }
+            Some(modes)
+        }
         _ => None,
     };
     Ok(MoldenFile {
@@ -662,6 +683,22 @@ fn read_orbitals(lines: &[&str], basis: &GaussianBasis) -> MoptResult<Vec<Molden
     Ok(out)
 }
 
+/// The infrared intensities of `[INT]`: the first number of every line, one line per mode.
+fn read_intensities(lines: &[&str], modes: usize) -> MoptResult<Vec<f64>> {
+    let values = lines
+        .iter()
+        .filter_map(|l| l.split_whitespace().next())
+        .map(parse_number)
+        .collect::<MoptResult<Vec<f64>>>()?;
+    if values.len() != modes {
+        return Err(MoptError::parse(format!(
+            "Molden file: {} intensities of {modes} modes",
+            values.len()
+        )));
+    }
+    Ok(values)
+}
+
 fn read_modes(freq: &[&str], disp: &[&str], atoms: usize) -> MoptResult<MoldenModes> {
     let wavenumbers: Vec<f64> = freq
         .iter()
@@ -697,6 +734,7 @@ fn read_modes(freq: &[&str], disp: &[&str], atoms: usize) -> MoptResult<MoldenMo
     Ok(MoldenModes {
         wavenumbers,
         displacements,
+        infrared: None,
     })
 }
 
@@ -819,6 +857,7 @@ mod tests {
         let modes = MoldenModes {
             wavenumbers: vec![-321.5, 1600.25],
             displacements: vec![(0..9).map(|k| k as f64 * 0.1).collect(), vec![0.5; 9]],
+            infrared: Some(vec![12.5, 0.0]),
         };
         let text = molden_text(&sys, Some(&o), Some(&modes), &["a test".to_string()]).unwrap();
         assert!(text.contains("[5D7F]") && text.contains("Spin= Beta"));

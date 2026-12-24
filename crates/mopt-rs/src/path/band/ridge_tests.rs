@@ -281,6 +281,7 @@ fn the_hessian_form_on_the_chain_relaxation_of_nebmain() {
                         } else {
                             None
                         },
+                        held: None,
                     }
                 })
                 .collect();

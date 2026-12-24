@@ -274,14 +274,22 @@ fn the_network_of_a_batch_does_not_depend_on_the_number_of_workers() {
     let start = std::time::Instant::now();
     let one = run(
         &dir,
-        &config(&dir, "one", &["-map_opt", "workers=1", "batch_size=3"]),
+        &config(
+            &dir,
+            "one",
+            &["-map_opt", "workers=1", "batch_size=3", "job_files=keep"],
+        ),
         &native,
     );
     let t1 = start.elapsed().as_secs_f64();
     let start = std::time::Instant::now();
     let three = run(
         &dir,
-        &config(&dir, "three", &["--max_workers", "3"]),
+        &config(
+            &dir,
+            "three",
+            &["--max_workers", "3", "-map_opt", "job_files=keep"],
+        ),
         &native,
     );
     let t3 = start.elapsed().as_secs_f64();
@@ -648,7 +656,11 @@ fn a_calculator_that_evaluates_in_order_is_never_shared_between_jobs() {
     // 50 microseconds per evaluation, so that the jobs overlap.
     let three = run(
         &dir,
-        &config(&dir, "three", &["--max_workers", "3"]),
+        &config(
+            &dir,
+            "three",
+            &["--max_workers", "3", "-map_opt", "job_files=keep"],
+        ),
         &standin(&seen, None, dir.join("unused"), true, 50),
     );
     assert!(!three.interrupted);
@@ -672,7 +684,11 @@ fn a_calculator_that_evaluates_in_order_is_never_shared_between_jobs() {
     // network.
     let one = run(
         &dir,
-        &config(&dir, "one", &["-map_opt", "workers=1", "batch_size=3"]),
+        &config(
+            &dir,
+            "one",
+            &["-map_opt", "workers=1", "batch_size=3", "job_files=keep"],
+        ),
         &standin(&Seen::default(), None, dir.join("unused"), true, 0),
     );
     assert_same(

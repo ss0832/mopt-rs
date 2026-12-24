@@ -39,6 +39,7 @@ pub const NETWORK_STYLE: &str = r##"
 .netfig .lbl { font-size: 10px; pointer-events: none; }
 .netfig .edge { fill: none; stroke: var(--muted); stroke-width: 1.1; opacity: .6; }
 .netfig .edge.crossing { stroke-dasharray: 4 3; }
+.netfig .edge.bound { stroke-dasharray: 1 3; }
 button.get { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; }
 button.get:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .is-full { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 1000; background: var(--bg); }
@@ -171,7 +172,11 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
   function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   function pad6(n) { var s = String(n); while (s.length < 6) s = '0' + s; return s; }
   // Labels and files by the number of a node within its kind (EQ0, EQ1, ... and TS0, TS1, ...).
-  function label(i) { return KIND[D.kind[i]] + D.num[i]; }
+  // A path peak that stands for a transition state keeps its own name.
+  function isPeak(i) { return !!D.pp && D.pp[i] >= 0; }
+  function label(i) { return isPeak(i) ? 'PP' + D.pp[i] : (seamTag(i) || KIND[D.kind[i]]) + D.num[i]; }
+  // The tag of a saddle point on the seam of two states (SSP, 2SSP, ...).
+  function seamTag(i) { return D.seam && D.seam[i] || ''; }
   var EXT = D.ext || 'xyz';
   // What the page holds (a structure, the frames of a path) is saved from it by a button; the
   // page has no links to the files of the run directory, so that it can be moved on its own.
@@ -322,6 +327,73 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
   }
+  // ---- One ZIP archive of the structures and paths (the .ZIP application note of PKWARE) ----------
+  var CRC = new Uint32Array(256);
+  for (var cn = 0; cn < 256; cn++) { var cv = cn; for (var ck = 0; ck < 8; ck++) cv = cv & 1 ? 0xEDB88320 ^ (cv >>> 1) : cv >>> 1; CRC[cn] = cv >>> 0; }
+  function crc32(bytes) { var c = 0xFFFFFFFF; for (var j = 0; j < bytes.length; j++) c = CRC[(c ^ bytes[j]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+  function deflated(bytes) {
+    if (!window.CompressionStream) return Promise.resolve(null);
+    return new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer().then(function (b) { return new Uint8Array(b); }, function () { return null; });
+  }
+  // `files`: [name, text]; a promise of the archive.
+  function zipOf(files) {
+    var parts = [], central = [], offset = 0, size = 0, chain = Promise.resolve();
+    function words(list) { var n = 0; list.forEach(function (x) { n += x[0]; }); var b = new Uint8Array(n), v = new DataView(b.buffer), p = 0; list.forEach(function (x) { if (x[0] === 2) v.setUint16(p, x[1], true); else v.setUint32(p, x[1], true); p += x[0]; }); return b; }
+    files.forEach(function (file) {
+      chain = chain.then(function () {
+        var name = new TextEncoder().encode(file[0]), data = new TextEncoder().encode(file[1]);
+        return deflated(data).then(function (packed) {
+          var body = packed && packed.length < data.length ? packed : data;
+          var common = [[2, 20], [2, 2048], [2, body === data ? 0 : 8], [2, 0], [2, 33], [4, crc32(data)], [4, body.length], [4, data.length], [2, name.length], [2, 0]];
+          parts.push(words([[4, 0x04034B50]].concat(common)), name, body);
+          var head = words([[4, 0x02014B50], [2, 20]].concat(common, [[2, 0], [2, 0], [2, 0], [4, 0], [4, offset]]));
+          central.push(head, name); size += head.length + name.length;
+          offset += 30 + name.length + body.length;
+        });
+      });
+    });
+    return chain.then(function () { return new Blob(parts.concat(central, [words([[4, 0x06054B50], [2, 0], [2, 0], [2, files.length], [2, files.length], [4, size], [4, offset], [2, 0]])]), { type: 'application/zip' }); });
+  }
+  // What the page holds: EQ/, TS/, other/, IRC/, the energies, and a list of what it does not hold.
+  function exportFiles() {
+    var files = [], missing = [], all = { EQ: '', TS: '' }, nodes = ['label,energy_' + D.unit.replace(/[^A-Za-z]+/g, '_') + (D.g ? ',free_energy' : '') + ',file'], edges = ['saddle,end_1,end_2,path'], wait1 = [], held1 = [], paths = {};
+    function add(i, id, tag) {
+      var place = i === undefined ? 'other' : i < M ? 'EQ' : isPeak(i) ? 'PP' : D.kind[i] === 1 ? 'TS' : 'other', slot = held1.length;
+      var text = modelText(id), file = text ? place + '/' + tag + '.' + EXT : '';
+      if (text) { held1.push(null); wait1.push(text.then(function (t) { held1[slot] = [file, t, place]; })); } else missing.push(tag + ' (structure)');
+      if (i !== undefined) nodes.push([tag, D.e[i]].concat(D.g ? [G0 && isFinite(G0[i]) ? G0[i] : ''] : [], [file]).join(','));
+    }
+    for (var i = 0; i < N; i++) add(i, D.id[i], label(i));
+    if (D.hs) D.hs.id.forEach(function (id, k) { add(undefined, id, D.hs.tag[k]); });
+    for (var k = 0; k < L; k++) {
+      var h = held('irc:' + k), file = '';
+      if (h) {
+        file = 'IRC/' + h.name;
+        // A saddle of two links has one path; two paths of one saddle get two names.
+        if (paths[file] !== undefined) file = 'IRC/' + h.name.replace(/(\.[a-z]+)$/, '_link' + k + '$1');
+        paths[file] = k;
+        (function (name, slot) { held1.push(null); wait1.push(ircText(k).then(function (t) { held1[slot] = [name, t, 'IRC']; })); })(file, held1.length);
+      } else if (E.irc[k]) missing.push(label(eN[k]) + ' (path)');
+      edges.push([label(eN[k]), label(eA[k]), label(eB[k]), file].join(','));
+    }
+    return Promise.all(wait1).then(function () {
+      held1.forEach(function (h) { if (!h) return; files.push([h[0], h[1]]); if (all[h[2]] !== undefined && EXT === 'xyz') all[h[2]] += h[1].replace(/\n*$/, '\n'); });
+      if (all.EQ) files.push(['all_EQ.xyz', all.EQ]);
+      if (all.TS) files.push(['all_TS.xyz', all.TS]);
+      files.push(['nodes.csv', nodes.join('\n') + '\n'], ['edges.csv', edges.join('\n') + '\n']);
+      files.push(['README.txt', 'Structures and paths of a network of run_mapper, saved from its report.\n\nEQ/ minima, TS/ transition states, ' + (D.pp ? 'PP/ path peaks that stand for transition states (upper bounds), ' : '') + 'other/ crossing points and other nodes, IRC/ paths.\nnodes.csv: energies in ' + D.unit + ' above the lowest minimum; edges.csv: what each transition state joins.\nThe paths are those of the page (at most 30 frames each): run_mapper --export RUN_DIR writes every\npath in full from the files of the run.\n' + (missing.length ? '\nNot in the page, so not in this archive (' + missing.length + '):\n' + missing.join('\n') + '\n' : '')]);
+      return { files: files, missing: missing };
+    });
+  }
+  function exportZip() { return exportFiles().then(function (r) { return zipOf(r.files).then(function (blob) { return { blob: blob, files: r.files, missing: r.missing }; }); }); }
+  document.querySelectorAll('[data-export-zip]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var said = b.textContent;
+      b.disabled = true; b.textContent = 'Packing…';
+      exportZip().then(function (r) { save('mapper_structures.zip', r.blob, 'application/zip'); b.textContent = 'Saved: ' + r.files.length + ' files' + (r.missing.length ? ' (' + r.missing.length + ' not in the page: README.txt)' : ''); },
+        function (e) { b.textContent = 'Not saved: ' + e.message; }).then(function () { b.disabled = false; setTimeout(function () { b.textContent = said; }, 6000); });
+    });
+  });
   var eTop = 1e-12;
   for (var i2 = 0; i2 < N; i2++) if (isFinite(D.e[i2]) && D.e[i2] > eTop) eTop = D.e[i2];
 
@@ -1154,6 +1226,7 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     series.forEach(function (sr) { sr.points.forEach(function (p) {
       x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]);
     }); });
+    marks.forEach(function (m) { if (isFinite(m.e)) { y0 = Math.min(y0, m.e); y1 = Math.max(y1, m.e); } });
     if (!(x1 > x0)) return '';
     var pad = 0.08 * Math.max(y1 - y0, 1e-9); y0 -= pad; y1 += 2 * pad;
     function X(v) { return (Lm + pw * (v - x0) / (x1 - x0)).toFixed(1); }
@@ -1173,7 +1246,10 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
       svg += '<polyline class="curve' + (sr.dashed ? ' guess' : '') + '" points="' + sr.points.map(function (p) { return X(p[0]) + ',' + Y(p[1]); }).join(' ') + '"/>';
     });
     marks.forEach(function (m) {
-      svg += '<circle class="end" cx="' + X(m.s) + '" cy="' + Y(m.e) + '" r="3.5"/>';
+      if (!isFinite(m.e)) return;
+      // A free energy beside the curve of the electronic energies: a level at its place.
+      if (m.level) svg += '<line class="level" x1="' + (+X(m.s) - 11) + '" x2="' + (+X(m.s) + 11) + '" y1="' + Y(m.e) + '" y2="' + Y(m.e) + '" style="stroke:currentColor;stroke-width:2"/>';
+      else svg += '<circle class="end" cx="' + X(m.s) + '" cy="' + Y(m.e) + '" r="3.5"/>';
       if (m.text) svg += '<text class="lbl" x="' + X(m.s) + '" y="' + (+Y(m.e) - 7) + '" text-anchor="middle">' + esc(m.text) + '</text>';
     });
     return svg + '</svg>';
@@ -1183,6 +1259,7 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
   // The chosen node.
   var box = document.getElementById('details');
   var NAMES = ['minimum', 'transition state', 'crossing point (MECP)', 'conical intersection (MECI)'];
+  function kindName(i) { return seamTag(i) ? 'saddle point on the seam (' + KIND[D.kind[i]] + ' type)' : NAMES[D.kind[i]]; }
   function fact(name, value) { return '<dt>' + name + '</dt><dd>' + value + '</dd>'; }
   // The structure `model` of a node in `slot`: a viewer, or the values of plain variables.
   function showModel(slot, model, name) {
@@ -1237,10 +1314,13 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
   function details(i) {
     var id = D.id[i];
     box.querySelectorAll('.viewer').forEach(function (old) { if (old.moptViewer) old.moptViewer.remove(); });
-    var html = '<h3>' + esc(label(i)) + ' <span class="pill">' + NAMES[D.kind[i]] + '</span></h3><dl class="facts">';
+    var html = '<h3>' + esc(label(i)) + ' <span class="pill">' + kindName(i) + '</span></h3><dl class="facts">';
     html += fact(AXIS === 'g' ? 'Free energy' : 'Energy', f(D.e[i]) + ' ' + esc(unit) + (i === LOW && M > 0 ? ' (the lowest minimum)' : (M > 0 ? ' above ' + esc(label(LOW)) : '')));
     html += fact(D.variables ? 'Value of the objective' : 'Energy (Hartree)', D.abs[i].toFixed(8));
-    if (D.g && isFinite(D.g[i])) html += fact('Free energy', f(D.g[i]) + ' ' + esc(unit) + ' above the lowest of the minima shown');
+    if (D.g && D.g[i] !== null && isFinite(D.g[i])) {
+      html += fact('Free energy' + (FREE_T ? ' (' + FREE_T + ' K)' : ''), f(D.g[i]) + ' ' + esc(unit) + ' above the lowest of the minima shown');
+      if (D.s && D.free_conditions && D.s[i] !== null) html += fact('Entropy (' + D.free_conditions.temperature + ' K)', (D.s[i] * (unit === 'eV' || unit === 'Hartree' ? 1e6 : 1e3)).toFixed(2) + ' ' + esc({ 'kcal/mol': 'cal/(mol K)', 'kJ/mol': 'J/(mol K)', eV: 'µeV/K', Hartree: 'µHartree/K' }[unit] || '10⁻³ ' + unit + '/K'));
+    }
     if (i < M) {
       // The population shown with its source; beside that of a kinetics the Boltzmann one.
       html += fact('Population (' + esc(D.pop_label || ('Boltzmann, T = ' + D.temperature + ' K')) + ')', pct(D.pop[i]) + (D.boltz ? '' : ' (' + (D.free ? 'free energies' : 'energies') + ' of the minima shown)'));
@@ -1911,23 +1991,25 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     lastPath = { start: a, end: b, steps: steps };
     pathList = { nodes: [], edges: [] };
     var high = D.e[a], highAt = a, series = [], marks = [], s = 0, guessed = false, rows = '', few = steps.length <= 8;
+    var free = AXIS === 'g', up = free ? D.e[a] - E0.e[a] : 0;
     pathList.nodes.push(a);
-    marks.push({ s: 0, e: D.e[a], text: label(a) });
+    marks.push({ s: 0, e: D.e[a], text: label(a), level: free });
     steps.forEach(function (st, n) {
-      // The energies along an IRC are electronic: on the free energies every step is drawn
-      // from its three free energies.
-      var k = st.k, forward = st.from === eA[k], prof = AXIS === 'g' ? [] : profile(k), irc = prof.length > 1;
+      // The energies along an IRC are electronic: on the free energies the curve is that of the
+      // electronic energies, from the free energy of the start, and the free energies stand as
+      // levels at the minima and transition states.
+      var k = st.k, forward = st.from === eA[k], prof = profile(k), irc = prof.length > 1;
       pathList.nodes.push(eN[k], st.to); pathList.edges.push(k);
       if (E.top[k] > high) { high = E.top[k]; highAt = eN[k]; }
       var pts = irc ? (forward ? prof : prof.map(function (q) { return [-q[0], q[1]]; }).reverse())
-        : [[0, D.e[st.from]], [1, E.top[k]], [2, D.e[st.to]]];
+        : [[0, E0.e[st.from]], [1, E0.top[k]], [2, E0.e[st.to]]];
       if (!irc) guessed = true;
       var shift = s - pts[0][0];
-      pts = pts.map(function (q) { return [q[0] + shift, q[1]]; });
+      pts = pts.map(function (q) { return [q[0] + shift, q[1] + up]; }).filter(function (q) { return isFinite(q[1]); });
       series.push({ points: pts, dashed: !irc });
-      marks.push({ s: (irc ? 0 : 1) + shift, e: E.top[k], text: few ? label(eN[k]) : '', ts: eN[k] });
+      marks.push({ s: (irc ? 0 : 1) + shift, e: E.top[k], text: few ? label(eN[k]) : '', ts: eN[k], level: free });
       s = pts[pts.length - 1][0];
-      marks.push({ s: s, e: D.e[st.to], text: few || n === steps.length - 1 ? label(st.to) : '' });
+      marks.push({ s: s, e: D.e[st.to], text: few || n === steps.length - 1 ? label(st.to) : '', level: free });
       if (n < 200) rows += '<li>' + chip(st.from) + ' → ' + chip(eN[k]) + ' → ' + chip(st.to) + ' · barrier ' + f(forward ? E.b0[k] : E.b1[k]) + ', then ' + f(D.e[st.to] - D.e[st.from]) + ' ' + esc(unit) + '</li>';
     });
     if (!few) marks.forEach(function (m) { if (m.ts === highAt) m.text = label(highAt); });
@@ -1947,7 +2029,8 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     html += '<h4>The minima and transition states along the path</h4><div class="pstrip" aria-label="Structures along the path"></div>';
     html += '<h4>Energy profile</h4><div class="path-levels"><div class="toolrow profilebar"><label>Zero <select data-level-zero aria-label="The zero of the energies"><option value="start">the start</option><option value="lowest">the lowest of the path</option><option value="network">the lowest of the network</option></select></label>' + (D.variables ? '' : '<label><input type="checkbox" data-level-pics> structures</label>') + (found.length > 1 ? '<label><input type="checkbox" data-level-all> all paths in the figure</label>' : '') + '<button type="button" class="dl" data-level-kinetics>Into the kinetics</button><button type="button" class="dl" data-level-save="svg">SVG</button><button type="button" class="dl" data-level-save="png">PNG</button><button type="button" class="dl" data-level-save="csv">CSV</button>' + (D.variables ? '' : '<button type="button" class="dl" data-level-save="xyz">Structures (xyz)</button>') + '</div><p class="path-levels-note"></p><figure class="profile-figure"><div class="table-wrap path-levels-figure"></div></figure></div>';
     html += '<ol class="steps">' + rows + '</ol>' + (steps.length > 200 ? '<p class="more">The first 200 steps.</p>' : '') + chart(series, marks, ARC);
-    if (guessed) html += '<p class="note">' + (AXIS === 'g' ? 'Dashed: every step from the free energies of its minima and saddle point, drawn one unit long (the energies along an IRC are electronic; "Energies: electronic" draws them).' : 'Dashed: a link without the energies of its IRC in this page, drawn one unit long.') + '</p>';
+    if (free) html += '<p class="note" data-path-free>Levels: the free energies of the minima and transition states' + (FREE_T ? ' at ' + FREE_T + ' K' : '') + '. Curve: the electronic energies along the IRCs, drawn from the free energy of ' + esc(label(a)) + ' (between the levels no free energy is known).</p>';
+    if (guessed) html += '<p class="note">Dashed: a link without the energies of its IRC in this page (no IRC file, or one without energies), drawn one unit long.</p>';
     out.innerHTML = html;
     out.querySelectorAll('[data-alt]').forEach(function (btn) {
       btn.addEventListener('click', function () { showPath(a, b, +btn.dataset.alt); });
@@ -2303,7 +2386,7 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     if (kind === 'csv') {
       var rows = ['position,kind,species,smiles,node,energy_hartree,relative_' + unit.replace(/[^A-Za-z]+/g, '_') + ',relative_to,transition_states'];
       pts.forEach(function (p, n) {
-        rows.push([n, NAMES[D.kind[p.node]], p.s === undefined ? '' : speciesName(p.s), p.sub ? '"' + p.sub.replace(/"/g, '""') + '"' : '', label(p.node), isFinite(D.abs[p.node]) ? D.abs[p.node].toFixed(10) : '', (p.e - ref.e).toFixed(digits + 2), '"' + ref.text + '"', p.count === undefined ? '' : p.count].join(','));
+        rows.push([n, kindName(p.node), p.s === undefined ? '' : speciesName(p.s), p.sub ? '"' + p.sub.replace(/"/g, '""') + '"' : '', label(p.node), isFinite(D.abs[p.node]) ? D.abs[p.node].toFixed(10) : '', (p.e - ref.e).toFixed(digits + 2), '"' + ref.text + '"', p.count === undefined ? '' : p.count].join(','));
       });
       save(name + '.csv', rows.join('\n') + '\n');
       return;
@@ -2312,7 +2395,7 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
       var made = [];
       inTurn(pts.map(function (p) { return p.node; }), function () { return true; }, function (n, atoms, comment) {
         var p = pts[n], cell = /Lattice="[^"]*"( *pbc="[^"]*")?/i.exec(comment || '');
-        made.push({ atoms: atoms, comment: p.short + (p.ts ? ' ' + NAMES[D.kind[p.node]] : p.sub ? ' ' + p.sub : '') + ' energy=' + D.abs[p.node] + ' relative=' + (p.e - ref.e).toFixed(digits) + ' ' + unit + (cell ? ' ' + cell[0] : '') });
+        made.push({ atoms: atoms, comment: p.short + (p.ts ? ' ' + kindName(p.node) : p.sub ? ' ' + p.sub : '') + ' energy=' + D.abs[p.node] + ' relative=' + (p.e - ref.e).toFixed(digits) + ' ' + unit + (cell ? ' ' + cell[0] : '') });
       }, function () { if (made.length) save(name + '.xyz', xyzText(made)); });
       return;
     }
@@ -2335,7 +2418,9 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
   // rate constant matrix contraction (RCMC) of that network alone.
   var kLevel = document.getElementById('kpaths-level'), kStart = document.getElementById('kpaths-start'), kEnd = document.getElementById('kpaths-end');
   var kCount = document.getElementById('kpaths-count'), kMode = document.getElementById('kpaths-mode'), kTemp = document.getElementById('kpaths-temperature'), kTime = document.getElementById('kpaths-time');
-  var kOut = document.getElementById('kpaths-result'), kLast = null;
+  var kOut = document.getElementById('kpaths-result'), kLast = null, kNet = document.getElementById('kpaths-network'), superstatesNow = null;
+  // The most states that the page contracts (the work grows with the third power).
+  var RCMC_MOST = 800;
   // R in the unit of the energies of the page (per K), and k_B / h (1/(s K)).
   var GAS = { 'kcal/mol': 1.987204259e-3, 'kJ/mol': 8.314462618e-3, 'eV': 8.617333262e-5, 'Hartree': 3.166811563e-6 }, KB_H = 2.083661912e10;
   // The rate constant matrix contraction of `n` states with the rates `w` (`w[i * n + j]`: from
@@ -2343,7 +2428,7 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
   // state of the shortest lifetime first), the reference time of every step that of the bounds of
   // Gershgorin, `ln 2 / sqrt(sigma_hat rho_hat)`, and at a time `t` the contraction before the first
   // step whose reference time exceeds `t` (as `run_kinetics -solver rcmc` and the kinetic priority
-  // of `run_mapper` do). `at(t)` gives the populations from `p0`; `final(p0)` those after every
+  // of `run_mapper` do, but for the last step: see rcmcAt). `at(t)` gives the populations from `p0`; `final(p0)` those after every
   // state that has a way out was eliminated (with absorbing states: where the population ends).
   function Contraction(n, w) {
     var d = Float64Array.from(w), alive = new Uint8Array(n).fill(1), order = [], c = new Float64Array(n * n), b = new Float64Array(n * n), rows = [], cols = [], outs = [];
@@ -2409,14 +2494,34 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
       order.forEach(function (s) { var v = 0; kept.forEach(function (a) { v += c[s * n + a] * p[a]; }); p[s] = v; });
       return p;
     }
-    return { pivot: pivot, eliminate: eliminate, sigmaHat: sigmaHat, rhoHat: rhoHat, populations: populations, order: order };
+    // The superstates as the contraction stands: a state that is left stands for its superstate, and an
+    // eliminated state belongs to those it reaches first, with the probabilities `b` (columns that
+    // sum to one); `of[i]` is the largest of them and `share[i]` its probability. The rates between the
+    // superstates: `d` over the weight `1^T M` of the superstate they leave (its eliminated states are
+    // in the steady state with it).
+    function superstates() {
+      var kept = [], of = new Int32Array(n).fill(-1), share = new Float64Array(n), weight = new Float64Array(n);
+      for (var i = 0; i < n; i++) if (alive[i]) { kept.push(i); of[i] = i; share[i] = 1; weight[i] = 1; }
+      order.forEach(function (s) {
+        var sum = 0;
+        kept.forEach(function (a) { var v = b[a * n + s]; sum += v; if (of[s] < 0 || v > share[s]) { of[s] = a; share[s] = v; } });
+        kept.forEach(function (a) { weight[a] += sum * c[s * n + a]; });
+      });
+      var rates = [];
+      kept.forEach(function (a) { kept.forEach(function (i) { if (i !== a && d[i * n + a] > 0) rates.push([a, i, d[i * n + a] / weight[a]]); }); });
+      return { kept: kept, of: of, share: share, rates: rates };
+    }
+    return { pivot: pivot, eliminate: eliminate, sigmaHat: sigmaHat, rhoHat: rhoHat, populations: populations, superstates: superstates, order: order };
   }
   function rcmcAt(n, w, p0, times) {
     var first = Contraction(n, w), refs = [];
     for (var j = first.pivot(); j >= 0; j = first.pivot()) {
       first.eliminate(j);
       var sg = first.sigmaHat(), rh = first.rhoHat();
-      refs.push({ state: j, t: rh > 0 && sg > 0 ? Math.LN2 / Math.sqrt(sg * rh) : (sg > 0 ? Infinity : 0) });
+      // A step after which nothing is left to react has no rho_hat. The published rule never takes it
+      // (as run_kinetics -solver rcmc), so that the last two states of a connected network would never
+      // reach their equilibrium; the page takes it at the relaxation of what it eliminates, ln 2 / sigma_hat.
+      refs.push({ state: j, t: sg > 0 ? Math.LN2 / (rh > 0 ? Math.sqrt(sg * rh) : sg) : 0 });
     }
     var sorted = times.map(function (t, i) { return [t, i]; }).sort(function (x, y) { return x[0] - y[0]; }), out = [], second = Contraction(n, w), done = 0;
     sorted.forEach(function (ti) {
@@ -2425,14 +2530,15 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
       while (done < steps) { second.eliminate(refs[done].state); done++; }
       out[ti[1]] = second.populations(p0);
     });
-    return { populations: out, steps: refs };
+    // `last`: the contraction at the largest of the times.
+    return { populations: out, steps: refs, last: second };
   }
   function rcmcFinal(n, w, p0) {
     var e = Contraction(n, w);
     for (var j = e.pivot(); j >= 0; j = e.pivot()) e.eliminate(j);
     return e.populations(p0);
   }
-  window.moptRcmc = { at: rcmcAt, final: rcmcFinal };
+  window.moptRcmc = { at: rcmcAt, final: rcmcFinal, contraction: Contraction };
   // The states of the chosen level that `text` names, with their weights: `EQ3, EQ7` (equal
   // shares) or `EQ3=0.7, EQ7=0.3`; species as `S2`.
   function namedStates(text, species, net) {
@@ -2453,9 +2559,11 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     var starts = namedStates(kStart.value, species, net), ends = namedStates(kEnd.value, species, net);
     var warn = function (t) { kOut.innerHTML = '<p class="warn">' + esc(t) + '</p>'; };
     if (starts.bad.length || ends.bad.length) { warn('Not ' + (species ? 'a species shown' : 'a minimum shown') + ': ' + starts.bad.concat(ends.bad).join(', ') + (species ? ' (give S1, S4, ...)' : ' (give EQ12 or 12)')); return; }
-    if (!starts.states.length || !ends.states.length) { warn('Give at least one start and one end.'); return; }
+    var whole = !!kNet && kNet.value === 'whole';
+    if (!starts.states.length || (!ends.states.length && !whole)) { warn(whole ? 'Give at least one start.' : 'Give at least one start and one end.'); return; }
     var T = +kTemp.value, t = +kTime.value;
     if (!(T > 0) || !(t > 0)) { warn('The temperature and the time must be positive.'); return; }
+    if (AXIS === 'g' && T !== FREE_T && !setFreeTemperature(T)) { warn('The free energies of this page are those of ' + FREE_T + ' K.'); return; }
     var count = Math.max(1, +kCount.value || 1), mode = kMode ? kMode.value : 'any';
     // The lowest paths from every start to every end, and the states and links on them.
     var inNet = {}, linkSet = {}, missing = [], paths = 0;
@@ -2473,6 +2581,15 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
         });
       });
     });
+    if (whole) {
+      // Everything that a start reaches: all the states of the parts of the network that hold one.
+      var queue = starts.states.map(function (a) { return a.k; });
+      for (var qh = 0; qh < queue.length; qh++) (net.links[queue[qh]] || []).forEach(function (st) {
+        linkSet[st[1]] = 1;
+        if (!inNet[st[0]]) { inNet[st[0]] = 1; queue.push(st[0]); }
+      });
+      if (Object.keys(inNet).length > RCMC_MOST) { warn('The network of these starts has ' + Object.keys(inNet).length + ' states, more than the page contracts (' + RCMC_MOST + '): choose the level of the species or the chosen paths, or use run_kinetics -solver rcmc.'); return; }
+    }
     var states = Object.keys(inNet).map(Number).sort(function (x, y) { return x - y; }), n = states.length, index = {};
     states.forEach(function (k, i) { index[k] = i; });
     var energy = function (k) { return species ? D.e[net.low[k]] : D.e[k]; };
@@ -2481,7 +2598,7 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     // directions; parallel links between two states add up. The transition state is taken no lower
     // than either end (the clamp of run_kinetics).
     var between = species ? function (k) { return [speciesOf(eA[k]), speciesOf(eB[k])]; } : function (k) { return [eA[k], eB[k]]; };
-    if (!species) {
+    if (!species && !whole) {
       // Every link between two minima of the network of the paths, not only those on the paths.
       for (var k = 0; k < L; k++) if (index[eA[k]] !== undefined && index[eB[k]] !== undefined && eA[k] !== eB[k] && isFinite(E.top[k])) linkSet[k] = 1;
     }
@@ -2503,7 +2620,7 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     // With the ends absorbing: no way out of them.
     var absorbing = Float64Array.from(w);
     Object.keys(endSet).forEach(function (e) { for (var i = 0; i < n; i++) absorbing[i * n + +e] = 0; });
-    var reversible = rcmcAt(n, w, p0, [t]).populations[0], kinetic = rcmcAt(n, absorbing, p0, [t]).populations[0], branching = rcmcFinal(n, absorbing, p0);
+    var contracted = rcmcAt(n, w, p0, [t]), reversible = contracted.populations[0], groups = contracted.last.superstates(), kinetic = rcmcAt(n, absorbing, p0, [t]).populations[0], branching = rcmcFinal(n, absorbing, p0);
     // Populations against log10(t), from a picosecond to a hundred times t.
     var times = [], lo = -12, hi = Math.log10(t) + 2;
     for (var x = lo; x <= hi + 1e-9; x += (hi - lo) / 60) times.push(Math.pow(10, x));
@@ -2511,18 +2628,21 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     kLast = { species: species, states: states, n: n, p0: p0, reversible: reversible, kinetic: kinetic, branching: branching, endSet: endSet, times: times, evolution: evolution, T: T, t: t, energy: energy };
     var name = function (k) { return species ? speciesName(k) + ' (' + chip(net.low[k]) + ')' : chip(k); };
     var plain = function (k) { return species ? speciesName(k) + ' (' + label(net.low[k]) + ')' : label(k); };
-    var html = '<p>' + n + ' ' + (species ? 'species' : 'minima') + ' and ' + Object.keys(linkSet).length + ' link(s) from ' + paths + ' path(s) at ' + T + ' K' + (missing.length ? '; nothing joins ' + esc(missing.join(', ')) : '') + '. Rate constants of Eyring from the energies of the page (' + esc(unit) + (AXIS === 'g' ? ', free energies' : '') + '); the starts hold ' + starts.states.map(function (a) { return esc(plain(a.k)) + ' ' + pct(p0[index[a.k]]); }).join(', ') + ' at the beginning.</p>';
+    var html = '<p>' + n + ' ' + (species ? 'species' : 'minima') + ' and ' + Object.keys(linkSet).length + ' link(s) ' + (whole ? '(the whole network of the starts)' : 'from ' + paths + ' path(s)') + ' at ' + T + ' K' + (missing.length ? '; nothing joins ' + esc(missing.join(', ')) : '') + '. Rate constants of Eyring from the energies of the page (' + esc(unit) + (AXIS === 'g' ? ', free energies' : '') + '); the starts hold ' + starts.states.map(function (a) { return esc(plain(a.k)) + ' ' + pct(p0[index[a.k]]); }).join(', ') + ' at the beginning.</p>';
     var sumEnds = 0;
     Object.keys(endSet).forEach(function (e) { sumEnds += branching[+e]; });
+    if (ends.states.length) {
     html += '<div class="table-wrap"><table><thead><tr><th>end</th><th>relative (' + esc(unit) + ')</th><th>kinetic branching ratio</th><th>reached when the ends absorb</th><th>at ' + esc(t.toExponential(2)) + ' s, the ends absorbing</th><th>at ' + esc(t.toExponential(2)) + ' s, reversible</th></tr></thead><tbody>';
     ends.states.forEach(function (bb) {
       var i = index[bb.k];
       if (i === undefined) return;
       html += '<tr><td>' + name(bb.k) + '</td><td class="num">' + f(energy(bb.k)) + '</td><td class="num">' + (sumEnds > 0 ? pct(branching[i] / sumEnds) : '—') + '</td><td class="num">' + pct(branching[i]) + '</td><td class="num">' + pct(kinetic[i]) + '</td><td class="num">' + pct(reversible[i]) + '</td></tr>';
     });
-    html += '</tbody></table></div><p class="note">The kinetic branching ratio is the share of the population that reaches each end first when the ends absorb (the splitting probabilities of the network of the paths: the ratio of the products under kinetic control), and the column beside it the same of the whole population (the rest never reaches an end: a state without a way to one). The populations at the time are those of RCMC, with the ends absorbing and as they are (the reverse reactions out of the ends allowed).' + (ends.states.length < 2 ? ' With one end the ratio is 100 %: name several ends to compare them.' : '') + '</p>';
+    html += '</tbody></table></div><p class="note">The kinetic branching ratio is the share of the population that reaches each end first when the ends absorb (the splitting probabilities of the network used: the ratio of the products under kinetic control), and the column beside it the same of the whole population (the rest never reaches an end: a state without a way to one). The populations at the time are those of RCMC, with the ends absorbing and as they are (the reverse reactions out of the ends allowed).' + (ends.states.length < 2 ? ' With one end the ratio is 100 %: name several ends to compare them.' : '') + '</p>';
+    }
+    html += superstateTable(groups, { n: n, states: states, p0: p0, now: reversible, name: name, energy: energy, t: t, species: species });
     var order = states.map(function (k, i) { return i; }).sort(function (x, y) { return reversible[y] - reversible[x]; });
-    html += '<details><summary>Every ' + (species ? 'species' : 'minimum') + ' of the network of the paths (' + n + ')</summary><div class="table-wrap"><table><thead><tr><th>' + (species ? 'species' : 'minimum') + '</th><th>relative (' + esc(unit) + ')</th><th>at the start</th><th>at ' + esc(t.toExponential(2)) + ' s, reversible</th><th>at ' + esc(t.toExponential(2)) + ' s, the ends absorbing</th></tr></thead><tbody>' + order.map(function (i) {
+    html += '<details><summary>Every ' + (species ? 'species' : 'minimum') + ' of the network used (' + n + ')</summary><div class="table-wrap"><table><thead><tr><th>' + (species ? 'species' : 'minimum') + '</th><th>relative (' + esc(unit) + ')</th><th>at the start</th><th>at ' + esc(t.toExponential(2)) + ' s, reversible</th><th>at ' + esc(t.toExponential(2)) + ' s, the ends absorbing</th></tr></thead><tbody>' + order.map(function (i) {
       return '<tr><td>' + name(states[i]) + (endSet[i] ? ' <span class="muted">end</span>' : '') + '</td><td class="num">' + f(energy(states[i])) + '</td><td class="num">' + pct(p0[i]) + '</td><td class="num">' + pct(reversible[i]) + '</td><td class="num">' + pct(kinetic[i]) + '</td></tr>';
     }).join('') + '</tbody></table></div></details>';
     // The populations of the starts, the ends, and the largest others against log10(t).
@@ -2540,6 +2660,30 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
       rows.push('# reached when the ends absorb: ' + Array.from(branching).map(function (v) { return v.toExponential(6); }).join(','));
       save('kinetics_of_paths.csv', rows.join('\n') + '\n');
     });
+  }
+  // The superstates of the contraction at the time: the states that change into each other faster
+  // than that are one, named by the state that is left of it.
+  function superstateTable(g, r) {
+    var members = {}, total = {}, start = {}, slowest = {}, to = {};
+    g.kept.forEach(function (a) { members[a] = []; total[a] = 0; start[a] = 0; slowest[a] = 0; });
+    for (var i = 0; i < r.n; i++) { var a1 = g.of[i]; if (a1 < 0) continue; members[a1].push(i); total[a1] += r.now[i]; start[a1] += r.p0[i]; }
+    g.rates.forEach(function (x) { slowest[x[0]] += x[2]; if (!to[x[0]] || x[2] > to[x[0]][1]) to[x[0]] = [x[1], x[2]]; });
+    var order = g.kept.slice().sort(function (x, y) { return total[y] - total[x] || x - y; }), shared = 0;
+    for (var j = 0; j < r.n; j++) if (g.share[j] < 0.9) shared++;
+    var html = '<h4>Superstates at ' + esc(r.t.toExponential(2)) + ' s</h4><p class="note">' + g.kept.length + ' superstate(s) of ' + r.n + ' ' + (r.species ? 'species' : 'minima') + ': the contraction joins the states that change into each other within about this time. Each superstate is named by the state that is left of it; an eliminated state is listed where it goes first with the largest probability' + (shared ? ' (for ' + shared + ' of them this is below 90 %: they stand between superstates)' : '') + '. A longer time joins more.' + (r.species ? '' : ' “Colour: superstates (RCMC)” above the figures shows them.') + '</p>';
+    html += '<div class="table-wrap"><table data-superstates><thead><tr><th>superstate</th><th>states</th><th>lowest (' + esc(unit) + ')</th><th>at the start</th><th>at the time</th><th>leaves with (1/s)</th><th>mostly to</th><th>its states</th></tr></thead><tbody>';
+    order.slice(0, 60).forEach(function (a) {
+      var list = members[a].slice().sort(function (x, y) { return r.energy(r.states[x]) - r.energy(r.states[y]); });
+      html += '<tr><td>' + r.name(r.states[a]) + '</td><td class="num">' + list.length + '</td><td class="num">' + f(r.energy(r.states[list[0]])) + '</td><td class="num">' + pct(start[a]) + '</td><td class="num">' + pct(total[a]) + '</td><td class="num">' + (slowest[a] > 0 ? slowest[a].toExponential(2) : '—') + '</td><td>' + (to[a] ? r.name(r.states[to[a][0]]) : '—') + '</td><td>' + list.slice(0, 8).map(function (x) { return r.name(r.states[x]); }).join(' ') + (list.length > 8 ? ' … ' + (list.length - 8) + ' more' : '') + '</td></tr>';
+    });
+    html += '</tbody></table></div>' + (order.length > 60 ? '<p class="more">The 60 most populated superstates.</p>' : '');
+    if (!r.species) {
+      var of = {};
+      order.forEach(function (a, q) { members[a].forEach(function (x) { of[r.states[x]] = q; }); });
+      superstatesNow = { of: of, names: order.map(function (a) { return label(r.states[a]); }), sizes: order.map(function (a) { return members[a].length; }), time: r.t };
+      document.dispatchEvent(new CustomEvent('mopt-superstates'));
+    }
+    return html;
   }
   // Lines of populations against log10(t) with a legend.
   function populationChart(series) {
@@ -2560,6 +2704,11 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
   if (kOut && kStart && kEnd) {
     document.getElementById('kpaths-compute').addEventListener('click', computeKinetics);
     [kStart, kEnd, kTemp, kTime].forEach(function (el) { el.addEventListener('keydown', function (e) { if (e.key === 'Enter') computeKinetics(); }); });
+    if (kNet) kNet.addEventListener('change', function () {
+      // The whole network needs a start alone: by default the lowest minimum or species.
+      if (kNet.value === 'whole' && !kStart.value.trim()) kStart.value = kLevel && kLevel.value === 'species' ? 'S1' : label(LOW);
+      [kCount, kMode].forEach(function (el) { if (el) el.disabled = kNet.value === 'whole'; });
+    });
     if (kLevel) kLevel.addEventListener('change', function () { kStart.value = ''; kEnd.value = ''; kOut.innerHTML = ''; });
   }
   // From the path and the profile: their start and end into the kinetics.
@@ -3118,27 +3267,62 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
       (links[eB[k]] = links[eB[k]] || []).push([eA[k], k]);
     }
   }
-  // The free energies were computed at the temperature and standard state of the run: on them
-  // the temperatures of the page are those (the times stay free); on the electronic energies
-  // they can be changed.
-  function lockTemperature() {
-    var c = D.free_conditions, fixed = AXIS === 'g' && !!c;
-    var words = c ? 'Fixed at ' + c.temperature + ' K: the free energies were computed at ' + c.temperature + ' K and ' + (c.concentration ? c.concentration + ' mol/L' : c.pressure + ' Pa') + ' (temperature_K and pressure_Pa of the run); on the electronic energies the temperature can be changed.' : '';
+  // The free energies are those of the run at its temperature T0. With the entropies of the nodes
+  // the page has them at any temperature, G(T) = G(T0) - (T - T0) S, H and S taken as they are at T0:
+  // one temperature for the whole page, which the fields of the kinetics share with the bar. Without
+  // the entropies (free energies of other conditions) the temperature stays that of the run.
+  var FREE_T = D.free_conditions && D.g ? D.free_conditions.temperature : 0, G0 = D.g ? Array.from(D.g) : null;
+  function setFreeTemperature(T) {
+    var c = D.free_conditions;
+    if (!c || !D.g || !D.s || !(T > 0) || !isFinite(T)) return false;
+    if (T === FREE_T) return true;
+    FREE_T = T;
+    var low = Infinity, i;
+    for (i = 0; i < N; i++) {
+      var known = G0[i] !== null && isFinite(G0[i]) && D.s[i] !== null;
+      D.g[i] = known ? G0[i] - (T - c.temperature) * D.s[i] : null;
+      if (i < M && known && D.g[i] < low) low = D.g[i];
+    }
+    for (i = 0; i < N; i++) if (D.g[i] !== null) D.g[i] = T === c.temperature ? G0[i] : D.g[i] - low;
+    if (AXIS === 'g') {
+      // The path shown is searched again: another may be the lowest at this temperature.
+      var shown = lastPath;
+      applyAxis('g');
+      if (shown) document.getElementById('path-find').click();
+    } else { if (chosen >= 0) details(chosen); temperatureFields(); }
+    return true;
+  }
+  function temperatureFields() {
+    var c = D.free_conditions, on = AXIS === 'g' && !!c, box = document.querySelector('[data-energy-choice]');
+    var state = c ? (c.concentration ? c.concentration + ' mol/L' : c.pressure + ' Pa') : '';
+    var words = !on ? '' : D.s ? 'The temperature of the free energies, for the whole page.' : 'Fixed at ' + c.temperature + ' K: the entropies of the free energies of this run are not known; on the electronic energies the temperature can be changed.';
     ['kpaths-temperature', 'tpt-temperature'].forEach(function (id) {
       var el = document.getElementById(id);
       if (!el) return;
-      if (fixed) { el.value = String(c.temperature); el.readOnly = true; el.title = words; el.setAttribute('aria-readonly', 'true'); }
-      else if (el.readOnly) { el.readOnly = false; el.title = ''; el.removeAttribute('aria-readonly'); }
+      if (on) el.value = String(FREE_T);
+      el.readOnly = on && !D.s; el.title = words;
+      if (el.readOnly) el.setAttribute('aria-readonly', 'true'); else el.removeAttribute('aria-readonly');
     });
-    var note = document.querySelector('[data-free-conditions]');
-    if (!note) {
-      var box = document.querySelector('[data-energy-choice]');
-      if (box) { note = document.createElement('span'); note.className = 'note'; note.setAttribute('data-free-conditions', ''); box.appendChild(note); }
-    }
-    if (note) note.textContent = fixed ? ' at ' + c.temperature + ' K, ' + (c.concentration ? c.concentration + ' mol/L' : c.pressure + ' Pa') + ' (the run)' : '';
+    if (!box) return;
+    var field = box.querySelector('[data-free-temperature]'), back = box.querySelector('[data-free-reset]'), note = box.querySelector('[data-free-conditions]');
+    if (field) { field.hidden = !on || !D.s; field.querySelector('input').value = String(FREE_T); }
+    if (back) back.hidden = !on || FREE_T === c.temperature;
+    if (note) note.textContent = !on ? '' : (D.s ? ' ' + state : ' at ' + c.temperature + ' K, ' + state + ' (the run)') + (FREE_T === c.temperature ? '' : '; from the enthalpies and entropies at ' + c.temperature + ' K, taken as constant (the tables written with the page keep ' + c.temperature + ' K)');
   }
+  (function () {
+    var box = document.querySelector('[data-energy-choice]'), input = box && box.querySelector('[data-free-temperature] input'), back = box && box.querySelector('[data-free-reset]');
+    if (input) input.addEventListener('change', function () { if (!setFreeTemperature(+input.value)) input.value = String(FREE_T); });
+    if (back) back.addEventListener('click', function () { setFreeTemperature(D.free_conditions.temperature); });
+    ['kpaths-temperature', 'tpt-temperature'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('change', function () { if (AXIS === 'g' && !setFreeTemperature(+el.value)) el.value = String(FREE_T); });
+    });
+  })();
   function setAxis(ax) {
     if (ax === AXIS || (ax === 'g' && !D.g)) return;
+    applyAxis(ax);
+  }
+  function applyAxis(ax) {
     AXIS = ax;
     var i, k;
     for (i = 0; i < N; i++) D.e[i] = ax === 'g' ? freeOf(i) : E0.e[i];
@@ -3184,7 +3368,7 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     if (out) out.innerHTML = '';
     refresh();
     if (chosen >= 0) details(chosen);
-    lockTemperature();
+    temperatureFields();
   }
   // What the analyses of the page use: the data, the links, the figures, and ways to choose and
   // colour (`window.moptReportCore`, read by the script of the analyses).
@@ -3197,6 +3381,10 @@ pub const NETWORK_SCRIPT: &str = r##"<script>
     select: function (i) { select(i, true); },
     colour: function (fn) { COLOUR = fn; figures.forEach(function (fig) { fig.schedule(); }); },
     axis: function () { return AXIS; }, setAxis: setAxis,
+    // The temperature of the free energies of the page (0 without them), and another one.
+    exportZip: exportZip,
+    superstates: function () { return superstatesNow; },
+    freeTemperature: function () { return FREE_T; }, setFreeTemperature: setFreeTemperature,
     // The energies of the nodes and the tops of the links of an axis as the data have them.
     values: function (ax) {
       if (ax !== 'g') return { e: E0.e, top: E0.top };

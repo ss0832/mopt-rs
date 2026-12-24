@@ -265,7 +265,7 @@ impl FreqmainConfig {
                 .collect::<MoptResult<_>>()?,
             phonon_points: p.get_usize("phonon_points", 40)?,
             phonon_mesh: three_counts(p.get_list("phonon_mesh"), "-phonon_mesh")?,
-            phonon_dos_width: p.get_f64("phonon_dos_width", 5.0)?,
+            phonon_dos_width: p.get_positive("phonon_dos_width", "-phonon_dos_width", 5.0)?,
             local_modes: p.get_list("local_modes").to_vec(),
             partial_atoms: match p.get_opt_str("partial_atoms") {
                 Some(list) => parse_atom_list("-partial_atoms", list, None)?,
@@ -288,13 +288,31 @@ impl FreqmainConfig {
             orbitals: OrbitalPathSettings {
                 nro: p.get_bool("natural_reaction_orbitals", false),
                 roet: p.get_bool("reactive_orbital_energies", false),
-                step: p.get_f64("orbital_step", DEFAULT_ORBITAL_STEP)?,
+                step: p.get_positive("orbital_step", "-orbital_step", DEFAULT_ORBITAL_STEP)?,
                 diabatic: states_of(p.get_list("diabatize"))?,
             },
             constraints: super::constraints::parse_constraints(p)?,
         };
         config.check_masses()?;
+        config.check_infrared()?;
         Ok(config)
+    }
+
+    /// Refuse `-ir` with an analysis that has no table of the normal modes of the molecule.
+    fn check_infrared(&self) -> MoptResult<()> {
+        let other = [
+            (!self.partial_atoms.is_empty(), "-partial_atoms"),
+            (self.phonon_supercell.is_some(), "-phonon_supercell"),
+            (self.path, "-path"),
+            (self.orbitals.any(), "-nro and -roet"),
+        ];
+        match other.iter().find(|(given, _)| *given) {
+            Some((_, name)) if self.frequency.infrared => Err(MoptError::unsupported(format!(
+                "-ir: infrared intensities are those of the normal modes of the whole molecule, \
+                 not with {name}"
+            ))),
+            _ => Ok(()),
+        }
     }
 
     /// Refuse the analyses that weight with the standard atomic weights only when other masses
@@ -488,17 +506,20 @@ impl<'a> ModeFile<'a> {
 
 /// Write the modes of `modes` beyond `settings.animation_cutoff` (imaginary ones as negative
 /// wavenumbers) to `<dir>/<file.stem>.molden`, with the orbitals of `sys` (the structure of the
-/// Hessian) where the calculator of `file` has them in a Gaussian basis.
+/// Hessian) where the calculator of `file` has them in a Gaussian basis and the intensities
+/// `infrared` (km/mol, of all modes) where they were computed.
 pub fn write_mode_file(
     sys: &MolecularSystem,
     modes: &NormalModes,
     settings: &FrequencySettings,
     dir: &Path,
     file: ModeFile<'_>,
+    infrared: Option<&[f64]>,
     log: &Logger,
 ) -> MoptResult<()> {
     let indices = modes.vibrations(settings.animation_cutoff, true);
-    let written = crate::io::molden::molden_modes(modes, &indices);
+    let mut written = crate::io::molden::molden_modes(modes, &indices);
+    written.infrared = infrared.map(|all| indices.iter().map(|&k| all[k]).collect());
     let orbitals = match file.calc.filter(|c| c.orbital_basis()) {
         Some(calc) => match calc.orbitals(sys) {
             Ok(Some(o))
@@ -549,6 +570,12 @@ pub fn write_mode_file(
     Ok(())
 }
 
+/// Why the thermochemistry of a structure with model atoms is not that of the real ligand.
+pub const MODEL_ATOMS_NOTE: &str =
+    "The structure has model atoms in place of substituents: they have the mass of hydrogen, and the \
+     vibrations, rotations and conformers of the real substituents are missing. The enthalpy, entropy \
+     and free energy above are not those of the real ligand; compare electronic energies.";
+
 /// Write the reports of a vibrational analysis of `sys` into `dir` and the log:
 /// `normal_modes.txt`, the Molden file `file` ([`write_mode_file`]), and, for a molecule,
 /// `thermochemistry.txt`. `directions` are projected out with the rigid-body motions.
@@ -565,6 +592,10 @@ pub fn write_reports(
 ) -> MoptResult<(Option<VibrationalAnalysis>, Vec<f64>)> {
     let mut settings = *settings;
     settings.thermo.multiplicity = sys.spin_charge.multiplicity.max(1);
+    if settings.save_hessian {
+        crate::io::npy::write_npy_matrix(dir.join("hessian.npy"), hessian)?;
+        log.info("The Hessian (Hartree/Bohr^2, for -ih): hessian.npy");
+    }
     log.info(settings.thermo.masses.describe());
     let (modes, analysis, thermo) = if sys.has_pbc() {
         let masses = settings.thermo.masses.masses(sys)?;
@@ -596,13 +627,61 @@ pub fn write_reports(
         std::fs::write(dir.join("thermochemistry.txt"), &text)?;
         (analysis.modes.clone(), Some(analysis), text)
     };
-    let table = vib::normal_modes_text(sys, &modes, settings.table_cutoff);
+    let infrared = match file.calc.filter(|_| settings.infrared) {
+        Some(calc) => Some(infrared_spectrum(calc, sys, &modes, &settings, dir, log)?),
+        None => None,
+    };
+    let table = vib::normal_modes_table(sys, &modes, settings.table_cutoff, infrared.as_deref());
     std::fs::write(dir.join("normal_modes.txt"), &table)?;
-    write_mode_file(sys, &modes, &settings, dir, file, log)?;
+    write_mode_file(sys, &modes, &settings, dir, file, infrared.as_deref(), log)?;
     for line in thermo.lines().chain(table.lines()) {
         log.info(line);
     }
+    if settings.model_atoms && analysis.is_some() {
+        log.warn(MODEL_ATOMS_NOTE);
+    }
     Ok((analysis, modes.wavenumbers))
+}
+
+/// The infrared intensities (km/mol) of all `modes` of `sys` from the dipole moments of `calc`
+/// ([`vib::dipole_derivatives`]), and the table `infrared.csv` of the vibrations.
+fn infrared_spectrum(
+    calc: &dyn Calculator,
+    sys: &MolecularSystem,
+    modes: &NormalModes,
+    settings: &FrequencySettings,
+    dir: &Path,
+    log: &Logger,
+) -> MoptResult<Vec<f64>> {
+    log.info(&format!(
+        "Infrared intensities: {} dipole moments at displaced structures...",
+        6 * sys.n_atoms()
+    ));
+    let derivatives = vib::dipole_derivatives(calc, sys)?;
+    let intensities = vib::infrared_intensities(&derivatives, modes);
+    let report = format!(
+        "Infrared intensities (harmonic, gas phase) from central differences of the dipole moment \
+         of the density; the derivatives add up to the charge of the molecule within {:.1e} e.",
+        derivatives.charge_error
+    );
+    if derivatives.charge_error > 1e-2 {
+        log.warn(&report);
+    } else {
+        log.info(&report);
+    }
+    let mut table = String::from("mode,wavenumber_cm-1,intensity_km_per_mol\n");
+    for (number, k) in modes
+        .vibrations(settings.table_cutoff, true)
+        .into_iter()
+        .enumerate()
+    {
+        table += &format!(
+            "{number},{:.4},{:.6}\n",
+            modes.wavenumbers[k], intensities[k]
+        );
+    }
+    std::fs::write(dir.join("infrared.csv"), table)?;
+    Ok(intensities)
 }
 
 /// The vibrational problem on the surface of the constraints `set` at the constrained
@@ -919,6 +998,7 @@ pub fn write_seam_reports(
         settings,
         dir,
         ModeFile::modes_only(stem),
+        None,
         log,
     )?;
     for line in lines.iter().map(String::as_str).chain(table.lines()) {
@@ -1023,12 +1103,15 @@ fn run_one(
     if calc.uses_electrons() {
         start.spin_charge.check_electrons(&start.elements)?;
     }
+    if config.frequency.infrared {
+        vib::check_dipole(calc.as_ref(), &start)?;
+    }
     let dir = match &config.restart_dir {
         Some(d) => d.clone(),
         None => {
             let now = DateTime::now_utc();
-            let stem = input.with_extension("");
-            base.join(now.date_dir()).join(format!(
+            let stem = crate::core_infra::paths::run_stem(base, &now.date_dir(), input);
+            PathBuf::from(format!(
                 "{}_FREQ_{}",
                 stem.to_string_lossy(),
                 now.timestamp()
@@ -1960,6 +2043,7 @@ fn partial_analysis(
         frequency,
         &out,
         ModeFile::modes_only("partial"),
+        None,
         log,
     )?;
     Ok((partial, modes))

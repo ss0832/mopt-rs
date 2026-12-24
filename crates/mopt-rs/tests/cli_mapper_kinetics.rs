@@ -334,13 +334,15 @@ fn the_report_shows_the_populations_of_the_rcmc_queue() {
         })
         .collect();
     shows_kinetic_populations(&run.directory, &want, "RCMC, t = 1e-14 s");
-    // The choice was made before the last job: the page says the kinetics is older.
-    let jobs = doc.get("jobs").and_then(JsonValue::as_usize).unwrap();
-    let page = std::fs::read_to_string(run.directory.join("mapper_report.html")).unwrap();
+    // The last page has the kinetics of the network it shows, not of the last choice.
     assert_eq!(
-        page.contains("data-stale-kinetics"),
-        jobs != run.network.jobs.len()
+        doc.get("jobs").and_then(JsonValue::as_usize),
+        Some(run.network.jobs.len())
     );
+    assert_eq!(doc.get("at_end").and_then(JsonValue::as_bool), Some(true));
+    let page = std::fs::read_to_string(run.directory.join("mapper_report.html")).unwrap();
+    assert!(!page.contains("data-stale-kinetics"));
+    assert!(page.contains("at the end of the exploration"));
     std::fs::remove_file(run.directory.join("mapper_report.html")).unwrap();
     mopt_rs::cli::mapper_report::rewrite(&run.directory, &[]).unwrap();
     shows_kinetic_populations(&run.directory, &want, "RCMC, t = 1e-14 s");

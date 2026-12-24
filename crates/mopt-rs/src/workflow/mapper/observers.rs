@@ -234,6 +234,8 @@ pub struct TrajectoryFiles {
     atoms: Option<Vec<crate::domain::AtomId>>,
     jobs: BTreeMap<usize, StageTrajectory>,
     save_jobs: bool,
+    /// Whether the files of a job stay when the job is kept: only then the network names them.
+    kept: bool,
     variables: bool,
 }
 
@@ -247,8 +249,16 @@ impl TrajectoryFiles {
             atoms: None,
             jobs: BTreeMap::new(),
             save_jobs: true,
+            kept: true,
             variables,
         }
+    }
+
+    /// Whether the directories of the jobs stay when the jobs are kept; the records of the
+    /// jobs name no trajectory otherwise.
+    pub fn with_kept_files(mut self, kept: bool) -> Self {
+        self.kept = kept;
+        self
     }
 
     /// Enable job trajectories independently of the input optimization.
@@ -337,7 +347,7 @@ impl MapperObserver for TrajectoryFiles {
     }
 
     fn trajectory(&self, source: &Source<'_>) -> Option<String> {
-        (self.save_jobs || matches!(source, Source::Input(_)))
+        ((self.save_jobs && self.kept) || matches!(source, Source::Input(_)))
             .then(|| trajectory_file(source, self.variables))
     }
 
@@ -483,7 +493,11 @@ impl MapperObserver for PathFiles {
                     frame(s, *e, &first.side.name);
                 }
             }
-            frame(&c.point.system, c.point.energy, c.kind.tag());
+            let order = match &c.seam {
+                Some(super::network::SeamCheck::Checked(n)) => u8::try_from(*n).unwrap_or(u8::MAX),
+                _ => 0,
+            };
+            frame(&c.point.system, c.point.energy, c.kind.tag_of_order(order));
             if let Some(second) = &c.paths[1] {
                 for (s, e) in second.frames.iter().zip(&second.side.energies) {
                     frame(s, *e, &second.side.name);

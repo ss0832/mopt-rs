@@ -2,6 +2,9 @@
 //!
 //! Rigid-body mode projectors live in `math::projection`.
 //!
+//! References: W. Kabsch, Acta Crystallogr. A 1976, 32, 922; W. Kabsch, Acta Crystallogr. A 1978,
+//! 34, 827.
+//!
 //! MultiOptPy: `Utils/calc_tools.py:Calculationtools.kabsch_algorithm`, `calc_center`,
 //!  `calc_center_of_mass`.
 //!
@@ -137,6 +140,45 @@ pub fn kabsch_align_bohr(
 
     let rmsd = libm::sqrt(sq_sum / (n as f64));
     Ok((aligned, rmsd))
+}
+
+/// The points `mobile` (three components each) laid onto `reference` by the rotation and shift
+/// that minimize the mean square distance with the weights `weights` (one per point).
+pub fn superposed(
+    mobile: &faer::Col<f64>,
+    reference: &faer::Col<f64>,
+    weights: &[f64],
+) -> faer::Col<f64> {
+    let total: f64 = weights.iter().sum();
+    if total <= 0.0 {
+        return mobile.clone();
+    }
+    let centre = |x: &faer::Col<f64>, c: usize| {
+        weights
+            .iter()
+            .enumerate()
+            .map(|(a, w)| w * x[3 * a + c])
+            .sum::<f64>()
+            / total
+    };
+    let cp = [0, 1, 2].map(|c| centre(mobile, c));
+    let cq = [0, 1, 2].map(|c| centre(reference, c));
+    let mut cov = Mat::<f64>::zeros(3, 3);
+    for (a, w) in weights.iter().enumerate() {
+        for r in 0..3 {
+            for c in 0..3 {
+                cov[(r, c)] += w * (mobile[3 * a + r] - cp[r]) * (reference[3 * a + c] - cq[c]);
+            }
+        }
+    }
+    let rot = proper_rotation_from_covariance(&cov);
+    faer::Col::from_fn(mobile.nrows(), |i| {
+        let (a, r) = (i / 3, i % 3);
+        cq[r]
+            + (0..3)
+                .map(|c| rot[(r, c)] * (mobile[3 * a + c] - cp[c]))
+                .sum::<f64>()
+    })
 }
 
 /// MultiOptPy's `kabsch_algorithm` as applied to every new geometry: both structures are

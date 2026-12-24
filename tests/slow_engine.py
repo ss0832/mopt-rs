@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import os
 import time
+from typing import Any
 
 import numpy as np
 
 from mopt_rs.calculators import ASE_UNITS, Capabilities, Engine, EngineResult, Structure
+from mopt_rs.calculators.base import ATOMIC_UNITS
 
 
 class Slow(Engine):
@@ -51,6 +53,32 @@ class Slow(Engine):
             forces[i] += pull
             forces[i + 1] -= pull
         if self.log:
-            with open(self.log, "a", encoding="utf-8") as file:
+            # A file for each process: Windows loses lines that several processes append at once.
+            with open(f"{self.log}.{os.getpid()}", "a", encoding="utf-8") as file:
                 file.write(f"{os.getpid()} {start:.6f} {time.time():.6f}\n")
         return EngineResult(energy, forces=forces)
+
+
+class Charged(Engine):
+    """Atoms of charge 1 in the field of point charges (Hartree and Bohr), nothing else."""
+
+    name = "charged"
+    units = ATOMIC_UNITS
+    capabilities = Capabilities(electrons=False, point_charges=True)
+
+    def compute(self, structure: Structure, hessian: bool) -> EngineResult:
+        return EngineResult(0.0, gradient=np.zeros_like(structure.positions_bohr))
+
+    def compute_embedded(
+        self,
+        structure: Structure,
+        positions_bohr: Any,
+        charges: Any,
+        elements: list[str | None],
+        hessian: bool,
+    ) -> tuple[EngineResult, Any]:
+        d = structure.positions_bohr[:, None, :] - positions_bohr[None, :, :]
+        r = np.linalg.norm(d, axis=2)
+        pull = -(charges[None, :] / r**3)[:, :, None] * d
+        energy = float(np.sum(charges[None, :] / r))
+        return EngineResult(energy, gradient=pull.sum(axis=1)), -pull.sum(axis=0)

@@ -268,6 +268,21 @@ impl IrcOutput {
                 report.imaginary, report.max_gradient, report.rms_gradient
             ));
         }
+        if let Some(m) = &report.measured {
+            let text = format!(
+                "The transition vector was measured from gradients: {}; {} gradient(s) at \
+                 displaced structures give a lowest curvature of {:.8} (residual {:.1e})",
+                m.reason, m.gradients, m.lowest, m.residual
+            );
+            if m.converged {
+                self.log.info(&format!("{text}."));
+            } else {
+                self.log.warn(&format!(
+                    "{text}, which is not converged: check the transition state with its exact \
+                     Hessian (freqmain)."
+                ));
+            }
+        }
         self.log.info(report.kind.message());
         self.log.info("IRC carry out...");
         Ok(())

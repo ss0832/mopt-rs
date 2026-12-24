@@ -137,8 +137,10 @@ impl InternalModel {
         }
     }
 
-    /// Lindh 2007 tables with the 2007 force constants (`0.45`, `0.10`, `0.0025`, out-of-plane
-    /// `0.16`, van der Waals `0.05`) and the given dispersion term.
+    /// The tables that xtb calls Lindh 2007 (the name is xtb's; the model is that of R. Lindh,
+    /// A. Bernhardsson, G. Karlström, P.-Å. Malmqvist, Chem. Phys. Lett. 1995, 241, 423) with the
+    /// 2007 force constants (`0.45`, `0.10`, `0.0025`, out-of-plane `0.16`, van der Waals `0.05`)
+    /// and the given dispersion term.
     pub fn lindh_2007(dispersion: Dispersion) -> Self {
         Self {
             name: "lindh2007",

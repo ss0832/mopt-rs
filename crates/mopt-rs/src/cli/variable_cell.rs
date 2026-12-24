@@ -212,18 +212,10 @@ pub(super) fn run(
 ) -> MoptResult<OptmainResult> {
     let s = &config.settings;
     let map = cell.coordinates(start)?;
-    // The default null space does not apply here: the constraints are kept in the variables
-    // of the atoms and the cell, as before 2.5.0; given explicitly, it is refused.
-    if !constraints.is_empty()
-        && s.constraint_method == crate::pes::constraint::ConstraintMethod::NullSpace
-        && s.constraint_method_given
-    {
-        return Err(MoptError::unsupported(
-            "-constraint_method nullspace with a variable cell (-vc): the constraints of the \
-             atoms and the cell are kept by projection in its variables; use \
-             -constraint_method projection",
-        ));
-    }
+    // Steps within the null space of the constraints of the atoms and the cell where it is
+    // asked for; the default with a variable cell is the projection, as before 2.6.0.
+    let null_space = s.constraint_method_given
+        && s.constraint_method == crate::pes::constraint::ConstraintMethod::NullSpace;
     if !constraints.is_empty() && config.irc.is_some() {
         return Err(MoptError::unsupported(
             "-irc after a constrained -vc: the IRC of the atoms and the cell follows the \
@@ -288,6 +280,9 @@ pub(super) fn run(
             log.info(&note);
         }
         opt.set_constraints(held)?;
+        if null_space {
+            opt.step_in_null_space()?;
+        }
     }
     // The rigid motions of the Hessian: the translations of the atoms only when nothing pins
     // them (frozen atoms keep their fractional coordinates), the rotations of the lattice
@@ -461,6 +456,10 @@ pub(super) fn run(
             None => None,
         };
         let r = opt.tell(enthalpy, gradient, hessian)?;
+        // The gradients that turn a dimer belong to the iteration they come before.
+        if opt.turning_axis() {
+            continue;
+        }
         // The states of the point the optimizer took, for a combiner with a history.
         if let (Some(states), Some(values)) = (&states, &value.states) {
             states.commit(&value.system, values);
@@ -632,6 +631,7 @@ pub(super) fn run(
         converged,
         interrupted: stop.stopped(),
         summary: Some(JobSummary {
+            eda: None,
             input: input.to_path_buf(),
             trajectory: files.trajectory_path(),
             system,

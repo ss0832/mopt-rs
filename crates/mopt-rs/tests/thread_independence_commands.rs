@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use mopt_rs::cli::option::parser;
 use mopt_rs::cli::{
-    autots, confsearch, freqmain, ieipmain, ircmain, mapper, mdmain, nebmain, optmain,
+    autots, confsearch, etmain, freqmain, ieipmain, ircmain, mapper, mdmain, nebmain, optmain,
     orientsearch, relaxedscan, spec,
 };
 use mopt_rs::domain::Units;
@@ -104,6 +104,7 @@ fn is_about_time(line: &str) -> bool {
         "ms)",
         "started at",
         "finished at",
+        "ended at",
     ]
     .iter()
     .any(|w| lower.contains(w))
@@ -115,7 +116,9 @@ fn without_numbers(line: &str) -> String {
     line.split(|c: char| c.is_whitespace() || c == ',' || c == '(' || c == ')')
         .filter(|w| {
             let w = w.trim_end_matches(['s', ';', '.', ':']);
-            w.parse::<f64>().is_err()
+            // A date or a time of day (`2026-12-22`, `03:53:42`) is one as well.
+            let clock = w.len() > 4 && w.chars().all(|c| c.is_ascii_digit() || "-:".contains(c));
+            w.parse::<f64>().is_err() && !clock
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -157,6 +160,9 @@ fn normalized(text: &str, base: &Path) -> String {
     let base_text = base.to_string_lossy();
     let replaced = text.replace(base_text.as_ref(), "<base>");
     let replaced = replaced.replace(&base_text.replace('\\', "/"), "<base>");
+    // Logs show the home directory as `~`.
+    let shown = mopt_rs::core_infra::paths::hide_home(&base_text);
+    let replaced = replaced.replace(&shown, "<base>");
     let replaced = without_dates(&replaced);
     let replaced = without_value_of(&replaced, "N_THREAD");
     let replaced = without_value_of(&replaced, "threads:");
@@ -204,17 +210,6 @@ fn collect(dir: &Path, base: &Path, out: &mut BTreeMap<String, Vec<u8>>) -> Mopt
             let mut lines: Vec<String> = records.iter().map(|r| format!("{r:?}")).collect();
             lines.sort();
             out.insert(without_dates(&relative), lines.join("\n").into_bytes());
-            continue;
-        }
-        if path
-            .file_name()
-            .is_some_and(|f| f == mopt_rs::pes::hessian_cache::CACHE_FILE)
-        {
-            // The Hessians kept by jobs that run at the same time are appended as they end:
-            // compared as a set as well.
-            let mut records = mopt_rs::pes::hessian_cache::record_bytes(&path)?;
-            records.sort();
-            out.insert(without_dates(&relative), records.concat());
             continue;
         }
         let bytes = std::fs::read(&path).map_err(failure)?;
@@ -459,25 +454,85 @@ fn ircmain_of_a_model_surface() -> MoptResult<()> {
     })
 }
 
+/// With a calculator that keeps nothing, and with those that start their self-consistent field from
+/// the structures before.
 #[test]
 fn nebmain_with_images_in_parallel() -> MoptResult<()> {
-    same_across_threads("neb", |base, threads| {
-        let input = write(base, "path.xyz", HCN_PATH)?;
-        let config = nebmain::config_from_cli(&[
+    for calculator in ["gfn0xtb", "gfn1xtb", "gfn2xtb", "gxtb"] {
+        same_across_threads(&format!("neb_{calculator}"), |base, threads| {
+            let input = write(base, "path.xyz", HCN_PATH)?;
+            let config = nebmain::config_from_cli(&[
+                &input,
+                "-os",
+                calculator,
+                "-ns",
+                "6",
+                "-p",
+                "5",
+                "-parallel",
+                "4",
+                "-core",
+                threads,
+            ])?;
+            let registry = CalculatorRegistry::native();
+            let out = nebmain::run_with(&config, base, None, &registry)?;
+            Ok(format!("{out:?}\n{:?}", registry.counts()))
+        })?;
+    }
+    Ok(())
+}
+
+/// Two equal molecules, whose states are calculated at the same time: from a symmetric structure
+/// the last digit decides where the relaxation goes.
+#[test]
+fn etmain_of_two_equal_molecules() -> MoptResult<()> {
+    let mut dimer = String::from("12\nethylene dimer\n");
+    for (y, sign) in [(0.0, 1.0), (4.2, -1.0)] {
+        for (symbol, x, z) in [
+            ("C", 0.0, 0.0),
+            ("C", 1.332, 0.0),
+            ("H", -0.574, -0.929),
+            ("H", -0.574, 0.929),
+            ("H", 1.906, 0.929),
+            ("H", 1.906, -0.929),
+        ] {
+            dimer.push_str(&format!("{symbol} {x} {y} {}\n", sign * z));
+        }
+    }
+    same_across_threads("et_pair", |base, threads| {
+        let input = write(base, "dimer.xyz", &dimer)?;
+        let config = etmain::config_from_cli(&[
             &input,
             "-os",
-            "gfn0xtb",
-            "-ns",
-            "6",
-            "-p",
-            "5",
-            "-parallel",
-            "4",
+            "gfn1xtb",
+            "-elec",
+            "1",
+            "-spin",
+            "2",
+            "-et_donor",
+            "1-6",
+            "-et_acceptor",
+            "7-12",
+            "-et_charges",
+            "1",
+            "1",
+            "-et_mult",
+            "3",
+            "2",
+            "1",
+            "2",
+            "1",
+            "-et_rate",
+            "pair",
+            "-et_distance",
+            "4.2",
+            "-et_free_energy",
+            "off",
             "-core",
             threads,
         ])?;
         let registry = CalculatorRegistry::native();
-        let out = nebmain::run_with(&config, base, None, &registry)?;
+        let out = etmain::run_with(&config, base, None, &registry)?;
         Ok(format!("{out:?}\n{:?}", registry.counts()))
     })
 }

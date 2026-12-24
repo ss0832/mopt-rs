@@ -386,7 +386,8 @@ more). It is therefore off by default. What was not tried and may change the pic
 a model of the difference from the quadratic models of the images (their Hessians as
 the prior), a kernel in internal coordinates, leaving the Hessians of the images alone
 in model iterations, and calculating one image per iteration instead of all (the way of
-Koistinen et al. and of Garrido Torres et al., whose savings are against chains relaxed
+Koistinen et al., J. Chem. Phys. 2017, 147, 152720, and of Garrido Torres et al., Phys. Rev.
+Lett. 2019, 122, 156001, whose savings are against chains relaxed
 by steps along the forces alone, which take many more iterations than the chains here).
 
 ### The direct MaxFlux method

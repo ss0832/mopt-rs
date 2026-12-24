@@ -1,9 +1,9 @@
 //! Restricted-step partitioned rational function optimization (RS-P-RFO) for saddle points.
 //!
 //! Banerjee, Adams, Simons, Shepard, J. Phys. Chem. 1985, 89, 52 (P-RFO); restricted-step form
-//! and trust-radius control as described by Wu and Wang, J. Chem. Theory Comput. 2025 (CCQN),
-//! eqn (11)-(17) and (19), which follow Sella (Hermes et al., J. Chem. Theory Comput. 2019, 15,
-//! 6536; 2022, 18, 6974).
+//! and trust-radius control as described by Y. Wu, H. Wang, J. Chem. Theory Comput. 2025, 21,
+//! 9054 (CCQN), eqn (11)-(17) and (19), which follow Sella (Hermes et al., J. Chem. Theory
+//! Comput. 2019, 15, 6536; 2022, 18, 6974).
 //!
 //! The Hessian is diagonalized; the `mu` lowest modes are maximized and the others minimized by
 //! two rational function problems sharing the scale `a` (eqn (16), (17)). The step length grows

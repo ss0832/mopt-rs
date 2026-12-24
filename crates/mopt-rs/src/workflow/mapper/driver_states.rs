@@ -11,7 +11,7 @@
 use super::super::configuration::Configuration;
 use super::super::method::{Job, JobOutcome};
 use super::super::network::{
-    CrossingEdge, ElectronicState, IrcPath, IrcSide, Level, Node, NodeKind, Origin,
+    CrossingEdge, ElectronicState, IrcPath, IrcSide, Level, Node, NodeKind, Origin, SeamCheck,
 };
 use super::{MapperDriver, Told};
 use crate::error::{MoptError, MoptResult};
@@ -120,6 +120,10 @@ impl MapperDriver {
             let kind = NodeKind::Crossing {
                 kind: c.kind,
                 states,
+                order: match &c.seam {
+                    Some(SeamCheck::Checked(n)) => u8::try_from(*n).unwrap_or(u8::MAX),
+                    _ => 0,
+                },
             };
             let crossing = match self.network.find_same(
                 &kind,

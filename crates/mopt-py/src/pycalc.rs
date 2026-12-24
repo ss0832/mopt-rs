@@ -150,7 +150,7 @@ impl PyEngineCalculator {
     pub fn create(req: &CalculatorRequest<'_>) -> MoptResult<Self> {
         let context = format!("calculator '{}'", req.name);
         let fail = py_err(&context);
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let make = py
                 .import(BRIDGE)
                 .map_err(&fail)?
@@ -170,7 +170,7 @@ impl PyEngineCalculator {
             .import(BRIDGE)?
             .getattr("calculator_info")?
             .call1((calc.bind(py),))?;
-        Self::from_parts("Python calculator", calc, info.downcast::<PyDict>()?).map_err(super::err)
+        Self::from_parts("Python calculator", calc, info.cast::<PyDict>()?).map_err(super::err)
     }
 
     fn from_parts(fallback: &str, calc: Py<PyAny>, info: &Bound<'_, PyDict>) -> MoptResult<Self> {
@@ -249,7 +249,7 @@ impl Calculator for PyEngineCalculator {
             Option<Vec<f64>>,
             Vec<String>,
         );
-        let (e, g, h, spin_square, printed, stress, notes): Evaluated = Python::with_gil(|py| {
+        let (e, g, h, spin_square, printed, stress, notes): Evaluated = Python::attach(|py| {
             let evaluate = py.import(BRIDGE)?.getattr("evaluate")?;
             evaluate
                 .call1((
@@ -327,7 +327,7 @@ impl Calculator for PyEngineCalculator {
         let triples: Vec<(usize, usize, usize)> =
             triples.iter().map(|t| (t[0], t[1], t[2])).collect();
         let wanted = triples.len();
-        let found: Option<Vec<f64>> = Python::with_gil(|py| {
+        let found: Option<Vec<f64>> = Python::attach(|py| {
             py.import(BRIDGE)?
                 .getattr("cubic_contractions")?
                 .call1((
@@ -365,7 +365,7 @@ impl Calculator for PyEngineCalculator {
             .iter()
             .map(|e| e.map(|x| x.symbol()))
             .collect();
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let (e, g, h, q): (f64, Vec<f64>, Option<Vec<f64>>, Vec<[f64; 3]>) = py
                 .import(BRIDGE)?
                 .getattr("evaluate_embedded")?
@@ -419,7 +419,7 @@ impl Calculator for PyEngineCalculator {
             Arrays(Found),
             File(String, String),
         }
-        let got: Got = Python::with_gil(|py| -> PyResult<Got> {
+        let got: Got = Python::attach(|py| -> PyResult<Got> {
             let orbitals = py.import(BRIDGE)?.getattr("orbitals")?;
             let out = orbitals.call1((
                 self.calc.clone_ref(py),
@@ -495,7 +495,7 @@ impl Calculator for PyEngineCalculator {
         let pbc = sys.cell.as_ref().map_or([false; 3], |c| c.periodic_axes);
         // Orbitals (row by row), their number, the occupied ones, energies, amplitudes.
         type Found = Option<(Vec<f64>, usize, usize, Vec<f64>, Vec<f64>)>;
-        let found: Found = Python::with_gil(|py| {
+        let found: Found = Python::attach(|py| {
             let states = py.import(BRIDGE)?.getattr("state_characters")?;
             states
                 .call1((
@@ -547,7 +547,7 @@ impl Calculator for PyEngineCalculator {
             .as_ref()
             .map(|c| (0..3).flat_map(|k| c.lattice_vector(k).value()).collect());
         let pbc = sys.cell.as_ref().map_or([false; 3], |c| c.periodic_axes);
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             py.import(BRIDGE)?
                 .getattr("excitation_energies")?
                 .call1((
@@ -581,7 +581,7 @@ impl Calculator for PyEngineCalculator {
         // the change of the dipole and the transition populations.
         type One = (f64, Vec<f64>, Vec<f64>, Option<Vec<f64>>, Option<Vec<f64>>);
         type Found = Option<Vec<One>>;
-        let found: Found = Python::with_gil(|py| {
+        let found: Found = Python::attach(|py| {
             let transitions = py.import(BRIDGE)?.getattr("transitions")?;
             transitions
                 .call1((
@@ -654,7 +654,7 @@ impl Calculator for PyEngineCalculator {
     /// Asked of the engine every time: an ASE engine whose Hessian method fails goes over to
     /// differences in the middle of a run. A failing question answers `false`.
     fn analytic_hessian(&self) -> bool {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             py.import(BRIDGE)
                 .and_then(|m| m.getattr("analytic_hessian"))
                 .and_then(|f| f.call1((self.calc.clone_ref(py),)))

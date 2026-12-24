@@ -175,5 +175,6 @@ own in `run_automecp`:
 | `step1_settings` | `othersoft` | text | `optmain`'s | the calculator of both states | as `optmain` | every step | no |
 | `step2_settings` | `opt_method` | list | `rsirfo_block_fsb` | the optimizer of the crossing points; without it and `calc_exact_hess` the crossing searches run `rsirfo_block_fsb` without exact Hessians | as `optmain` | step 2 | no |
 | `step2_settings` | `calc_exact_hess` | number | none | exact Hessians of the optimizations of the crossing points | 1 or more | step 2 | no |
+| `step2_settings` | `mode_kill` | true or false | true (false with `crossing_seam_check` off) | from a crossing point that is a saddle point on the seam (`SSP`, `2SSP`, ...) the search goes on down the seam; the saddle point is kept | `true`, `false` | step 2 | no |
 | `step3_settings` | `intrinsic_reaction_coordinates` | list | `["0.1", "300", "lqa"]` | the meta-IRC: the step size, the largest number of steps, the method | as `optmain -irc` | step 3 | no |
 | `step3_settings` | `step4b_opt_method` | list | `["rsirfo_block_fsb"]` | the optimizer of the ends of the meta-IRC | as `opt_method` | step 3 | no |

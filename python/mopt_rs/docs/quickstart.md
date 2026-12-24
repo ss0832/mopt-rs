@@ -32,7 +32,7 @@ platforms the release was tested on).
 
 The distribution is called `mopt-py` and is imported as `mopt_rs` (`import mopt_rs`); it comes
 with the commands `optmain`, `nebmain`, `ieipmain`, `mdmain`, `confsearch`, `relaxedscan`,
-`orientsearch`, `freqmain`, `ircmain`, `etmain`, `run_autots`, `run_automecp`, `run_mapper`,
+`orientsearch`, `freqmain`, `ircmain`, `edamain`, `etmain`, `run_autots`, `run_automecp`, `run_mapper`,
 `run_kinetics`, `run_rcmc`, `run_biasopt`, `run_bde`, `run_descriptors` and `moledit`,
 `mopt-py COMMAND ...` for any of them, and `mopt-mcp` (the MCP server).
 
@@ -73,8 +73,8 @@ uses:
 and the inputs made for this page: `model_surfaces/` (surfaces of two variables),
 `autots_hcn/` (six two-point methods), `mapper_hcn/`, `mapper_lj7/`, `mapper_c8h10/`,
 `mapper_entrance/` and `mapper_states/` (reaction networks), `automecp/` (crossing points),
-`etmain/` (electron transfer), and `biasopt_lj7/`, `biasopt_pd/`, `biasopt_descriptors/`
-(constants of bias potentials); `README.md` in the directory lists them file by file.
+`etmain/` (electron transfer), and `biasopt_lj7/`, `biasopt_pd/`, `biasopt_descriptors/`,
+`model_ligand/` (constants of bias potentials); `README.md` in the directory lists them file by file.
 
 ```bash
 cd examples/quickstart
@@ -340,6 +340,7 @@ window of pairs (0.5 to 0.6 Angstrom) that holds no pair of atoms, so that the e
 are the only tasks; their `gamma` is that of the pairs, 100 kJ/mol (`extended_gamma_kJmol`):
 
 ```bash
+cd examples/quickstart/extended_afir
 run_mapper ammonia.xyz -cfg config_mapper_extended_gxtb.json -map_opt extended_pushes=oop --output_dir map_ammonia
 run_mapper ethane.xyz -cfg config_mapper_extended_gxtb.json -map_opt extended_pushes=dihedral --output_dir map_ethane
 ```
@@ -374,7 +375,7 @@ What the runs did:
 | Settings | Time | Step 3 |
 |---|---|---|
 | `config_autots_run_xtb_test.json` (GFN2-xTB, `QSMv2`) | 1.5 minutes | of three candidates one converged to a transition state with one imaginary frequency; two did not converge |
-| `config_autots_builtin.json` (GFN1-xTB, `QSMv2`) | 17 s | of three candidates two converged, each with one imaginary frequency; one did not converge |
+| `config_autots_builtin.json` (GFN1-xTB, `QSMv2`) | 10 s | three candidates, all converged with one imaginary frequency: two different transition states (the first two candidates end at the same one) |
 
 A candidate that does not converge is reported as such in the summary and in the report.
 With GFN2-xTB and without `QSMv2` in step 2 (the default direction of the chain) the run
@@ -500,20 +501,22 @@ run_mapper mapper_c8h10/cyclooctatriene.xyz mapper_c8h10/bicyclooctadiene.xyz \
 
 Cycloocta-1,3,5-triene and cis-bicyclo[4.2.0]octa-2,4-diene, minima of the built-in g-xTB
 with the same numbering of the atoms (the bicyclic diene 2.7 kcal/mol lower), joined by the
-growing string. In 104 s the 6 jobs (`max_iterations`) gave 8 minima and 6 transition
-states:
+growing string. The 6 jobs (`max_iterations`) gave 11 minima, 8 transition states and one
+dissociation channel in 5.6 minutes (3 threads of a machine with other work; 11991 gradients,
+225 Hessians):
 
 | Transition state | Between | Height |
 |---|---|---|
-| the 6π electrocyclic closure (disrotatory) | the triene and the bicyclic diene | 29.3 kcal/mol above the triene |
-| the inversion of the ring | the two mirror-image conformers of the triene | 7.2 kcal/mol above the triene |
-| a change of conformation | the triene and itself (both ends of its IRC are that minimum) | 5.3 kcal/mol above the triene |
-| the 4π electrocyclic ring opening | cis-3,4-divinylcyclobutene and octa-1,3,5,7-tetraene | 31.6 kcal/mol above the cyclobutene |
+| the 6π electrocyclic closure (disrotatory), TS6 | the triene and the bicyclic diene | 29.3 kcal/mol above the triene |
+| the turn of the four-membered ring, TS4 | the two mirror images of the bicyclic diene | 0.9 kcal/mol above the diene |
+| turns about single bonds, TS1 and TS2 | conformers of octa-1,3,5,7-tetraene | 5.4 and 6.9 kcal/mol above the lowest of them |
 
-and two paths through species 74 kcal/mol and more above the triene (diradicals, and an
-open-chain radical that closes to methylcycloheptatriene, the lowest minimum found, 10.1
-kcal/mol below the triene). One of the six growing strings converged; the other five used up
-their 300 iterations, and their highest nodes were refined to transition states all the same.
+and four paths 76 to 126 kcal/mol above the bicyclic diene: to a diradical, to
+5-vinylcyclohexa-1,3-diene (which lies 1.3 kcal/mol above the diene), from there to octatetraene,
+and the loss of H2. The IRC of the last ends at TS4: by symmetry it runs down the ridge between the
+two mirror images, and the log says that it may bifurcate there. With a method that goes from
+minimum to minimum the network depends on what is found first; the runs of earlier versions, whose
+chains started differently, found other high-lying species beside the same closure.
 The minima of the inputs were made for this example: the triene from its SMILES, the diene
 from its SMILES with the hydrogens numbered to match the triene, each minimized with g-xTB and
 checked by its Hessian.
@@ -527,7 +530,9 @@ run_mapper mapper_entrance/nh3_hcho.xyz -cfg mapper_entrance/config_mapper_entra
 `entrance_structures=30` makes 30 structures of the two molecules, turned and placed in
 contact at random (seeded), as further inputs. With g-xTB all 31 inputs were minimized to one
 complex, 3.4 kcal/mol below the separated molecules (`DC0`, joined to the complex without a
-barrier), and the 20 jobs (93 s) found three rearrangements of the complex below 1 kcal/mol.
+barrier), and the 20 jobs (4.6 minutes, 3 threads of a machine with other work) found three
+rearrangements of the complex below 1 kcal/mol, and one at 3.2 kcal/mol where the molecules are
+nearly apart (its imaginary mode has 0.6 cm-1).
 No addition to aminomethanol came up: it needs the C-N bond and the shift of a hydrogen from
 N to O together, which pushes of one pair of atoms did not give within 20 jobs (nor with a
 push of 250 kJ/mol). The settings minimize the inputs with tight criteria and mode kill
@@ -557,7 +562,7 @@ run_mapper mapper_states/hno.xyz -cfg mapper_states/config_mapper_hno_states_gxt
 | EQ0 | singlet | 0 | linear N2O, N-N 1.109, N-O 1.169 Angstrom |
 | EQ1 | triplet | 83.8 | bent, 120 degrees |
 | EQ2 | triplet | 54.0 | N2 + O(3P) apart (N-O 4.96 Angstrom) |
-| MECP0 | singlet/triplet | 90.8 | bent (109 degrees, N-N 1.264, N-O 1.258 Angstrom), between EQ0 and EQ1 |
+| MECP0 | singlet/triplet | 90.7 | bent (109 degrees, N-N 1.264, N-O 1.258 Angstrom), between EQ0 and EQ1 |
 | MECP1 | singlet/triplet | 80.0 | N-N 1.095, N-O 1.704 Angstrom, 138 degrees, between EQ0 and EQ2 |
 
 MECP1 is the crossing of the spin-forbidden way to N2 + O(3P), found by a pull of the oxygen
@@ -585,6 +590,60 @@ coupled-cluster values of U. Bozkaya, J. M. Turney, Y. Yamaguchi, H. F. Schaefer
 
 Both crossing points are minima on the seam (`seam_check` of `crossing_edges.csv`).
 
+**The packing of four benzene molecules in a cell that changes** (GFN-FF; `variable_cell` in
+`step1_settings`, the pushes act between whole molecules and on the cell):
+
+```bash
+run_mapper mapper_benzene_crystal/benzene_crystal.xyz \
+    -cfg mapper_benzene_crystal/config_mapper_benzene_gfnff.json
+```
+
+4 jobs, 2541 gradients, 185 Hessians, 20 minutes on a machine with other work:
+
+| Node | kcal/mol per cell | Cell |
+|---|---|---|
+| input | not a minimum | 7.43 x 9.46 x 6.81 Angstrom, 1.08 g/cm3 |
+| EQ0 | 0.00 | 7.42 x 7.43 x 7.42 Angstrom, 1.27 g/cm3 |
+| EQ1 | 0.01 | 7.42 x 7.42 x 7.43 Angstrom, 1.27 g/cm3 |
+| TS0, EQ0 - EQ1 | 1.51 | |
+| TS1, EQ0 - EQ0 | 0.20 | |
+
+The orthorhombic input has the packing of the crystal; GFN-FF draws it into a nearly cubic and denser
+one. This is an example of the workflow, not of the accuracy of GFN-FF for the crystal. The variables
+include the cell: the job that ends at "0 imaginary modes" (job 1) is reported and leaves no
+transition state.
+
+**Water and carbon monoxide on MgO** (built-in g-xTB): the first steps of the water-gas shift on a
+cluster of the (100) surface, Mg9O9 in two layers. The lower layer is held fixed (`fix_atoms` in
+`shared_settings`), the pushes act among the atoms of the two molecules, and the transition states
+of fast steps are left out (`ts_searches: unless_fast`, at 500 K):
+
+```bash
+run_mapper mapper_mgo_wgs/mgo_co_h2o.xyz \
+    -cfg mapper_mgo_wgs/config_mapper_mgo_gxtb.json
+```
+
+30 jobs, 18698 gradients, 1223 Hessians, 74 minutes (8 threads of a machine with other work):
+17 minima and 14 transition states. The main ones, in kcal/mol from water and CO, both adsorbed on
+magnesium atoms (EQ0; Mg-O 2.10, Mg-C 2.24 Angstrom):
+
+| Node | kcal/mol | Structure |
+|---|---|---|
+| EQ1 | -2.5 | CO on an oxygen atom of the edge (CO2 with two electrons of the oxide, C-O 1.40 and 1.22 Angstrom), water on Mg |
+| TS2, EQ2 - EQ5 | 12.5 | a proton goes from the water to that species |
+| EQ5 | 12.2 | COOH and OH on the surface |
+| TS4, EQ7 - EQ6 | 8.1 | a hydrogen atom of the water goes to the carbon atom, 1452i cm-1; 10.4 above EQ7 |
+| EQ6 | -35.8 | formate and hydroxide on the surface |
+| EQ12, EQ13 | -37.1 | formate with an oxygen atom of the water, the hydroxyl with one of the oxide |
+| TS10, EQ13 - EQ12 | -16.9 | the formate goes from one magnesium atom to another, 20.1 above both |
+
+Formate on the surface is the intermediate discussed for this reaction on MgO (T. Shido,
+K. Asakura, Y. Iwasawa, J. Catal. 1990, 122, 55, doi:10.1016/0021-9517(90)90261-h). Its
+decomposition to CO2 and H2 is not among the steps found. This is an example of the workflow: the
+oxygen and magnesium atoms of so small a cluster lie at edges and corners and react more
+readily than those of the flat surface. For a surface in a periodic cell, and what it costs, see
+"g-xTB in periodic cells" in `docs/source/calculators.md`.
+
 ### Crossing points of two states (`run_automecp`)
 
 ```bash
@@ -611,11 +670,39 @@ run_automecp automecp/o2_benzene.xyz -cfg automecp/config_automecp_o2_benzene_gx
 
 | Run | Push | Time | Crossing points (MECP) |
 |---|---|---|---|
-| O2 + ethylene | both carbons towards both oxygens, 150 kJ/mol | 13 s | two, 13.1 and 25.9 kcal/mol above the minimum of the triplet their meta-IRC reaches (62.4 and 75.3 above that of the singlet); each a saddle point on the seam (one imaginary mode within it) |
+| O2 + ethylene | both carbons towards both oxygens, 150 kJ/mol | 26 s | one, 13.1 kcal/mol above the minimum of the triplet its meta-IRC reaches (62.4 above that of the singlet), a minimum on the seam |
 | O2 + benzene | one carbon towards one oxygen, 150 kJ/mol | 42 s | one, 49.9 kcal/mol above the minimum of the triplet and 21.4 above that of the singlet, a minimum on the seam |
 
 The meta-IRC ends are minimized with tight criteria and mode kill (`step3_settings`), since
-the complexes of O2 are flat.
+the complexes of O2 are flat. The atoms of `o2_ethylene.xyz` are moved by about 0.001 Angstrom from the
+symmetric arrangement: a search that starts symmetric stays so, and from the symmetric one it ended at a
+saddle point on the seam or did not converge.
+
+### Why a barrier is high: distortion and interaction (`edamain`, `-eda`)
+
+```bash
+optmain eda/water_dimer.xyz -os gxtb -eda auto
+optmain eda/diels_alder_ts_guess.xyz -os gxtb -order 1 -fc 5 -freq \
+    -eda 1-4,7-12 5,6,13-16 -eda_dist 1,6 4,5
+ircmain 20*/eda/diels_alder_ts_guess_OPT_*/diels_alder_ts_guess_optimized.xyz -os gxtb -fc 5 \
+    -eda 1-4,7-12 5,6,13-16 -eda_dist 1,6 4,5
+```
+
+| kcal/mol | water dimer (minimum) | butadiene + ethylene (transition state) |
+|---|---|---|
+| relative to the relaxed fragments | -4.72 | 21.76 |
+| distortion | 0.15 | 26.54 (butadiene 16.84, ethylene 9.70) |
+| interaction | -4.87 | -4.79 |
+| - electrostatic | -2.64 | 2.76 |
+| - exchange-repulsion | 2.97 | 43.68 |
+| - orbital | -4.46 | -45.80 |
+| - dispersion | -0.74 | -5.43 |
+
+The barrier of the Diels-Alder reaction is the price of bending the two molecules: at the
+transition state (forming bonds 2.20 Angstrom) the attraction of the orbitals has just caught up
+with the repulsion. `ircmain -eda` draws the same parts along the whole path
+([energy_decomposition.md](energy_decomposition.md)). `edamain FILE` analyses a structure or a
+path as it is.
 
 ### Electron transfer (`etmain`)
 
@@ -638,9 +725,11 @@ etmain etmain/vanadium_hexaaqua_pair.xyz -os gfn1xtb -elec 6 -spin 5 \
 | two ferrocene molecules on one axis, Fe-Fe 6.8 Angstrom, a hole (ferrocene / ferrocenium self-exchange) | hopping | 1.8 s | `J` -0.5 meV, reorganization energy 0.026 eV, 6.0e9 1/s |
 | two hexaaquavanadium complexes, V-V 6.5 Angstrom, an electron (`[V(H2O)6]3+/2+` self-exchange, one of the couples of the EDEEL paper): the pair as given is two V(III) complexes (charge 6, quintet); `-et_charges 3 3` are the charges without the electron, `-et_mult 3 4 3 4` the multiplicities of each complex without and with it | hopping | 4.0 s | `J` 2.1 meV, reorganization energy 0.087 eV, 5.8e10 1/s |
 
-The EDEEL workflow is for one molecule of donor, bridge, and acceptor. The paper's own
-systems are self-exchanges between two transition-metal complexes; a pair of complexes is
-the case of `-et_method hopping`. `-et_charges A B` takes its two values since 2.2.0 (up to
+The runs above are transfers within one molecule and hops at the distance of the input. The
+self-exchange of two separate molecules in a solvent, with the crossing of the two states and a
+bimolecular rate constant, is "Between two separate molecules" of
+[electron_transfer.md](electron_transfer.md); `examples/electron_transfer` builds and runs the 13
+complexes of the EDEEL paper and six other couples. `-et_charges A B` takes its two values since 2.2.0 (up to
 2.1.1 only the default, two neutral molecules, could be used).
 
 ```{warning}
@@ -677,7 +766,7 @@ moledit edit replace ethanol.xyz --target 9 --fragment methyl -o methoxyethane.x
 moledit relax phenol.xyz
 moledit descriptors phenol.xyz
 optmain ethanol.xyz -os gxtb
-freqmain 2026_*/ethanol_OPT_*/ethanol_optimized.xyz -os gxtb -temp 298.15 -press 101325
+freqmain 20*/ethanol_OPT_*/ethanol_optimized.xyz -os gxtb -temp 298.15 -press 101325
 run_bde ethanol.xyz -os gxtb
 run_descriptors phenol.xyz -os gxtb -desc geometry electronic
 ```
@@ -838,6 +927,25 @@ are still being verified and are not given here. Note that for these three ligan
 real complexes were computed anyway, so the fit is a check of what the two-parameter model
 can reproduce, not a saving; and that the differences between the three ligands are about
 1 kcal/mol, at the edge of what such a fit can resolve.
+
+**A model ligand and a recommendation (`model_ligand/`, experimental).** The oxidative addition of
+chlorobenzene to Pd(PR3) with model substituents of the built-in g-xTB, whose parameters for 13
+phosphines are built in ([model_ligands.md](model_ligands.md)):
+
+```bash
+cd model_ligand
+run_biasopt learn.json --stage learn -o ligands        # the parameters of PMe3 and PF3
+run_biasopt settings.json --stage optimize -o result   # the parameters of the lowest barrier
+run_biasopt settings.json --stage match -o result      # which of the 13 has the lowest barrier
+```
+
+| Stage | What it did (3 threads) |
+|---|---|
+| `learn` | the parameters of both ligands (`ligands/species_parameters.csv`), those of the built-in table; 24 s |
+| `optimize` | the barrier went from 14.0 to 9.0 kcal/mol in 60 evaluations (207 s). It ended at its number of evaluations with changes below 1e-4 kcal/mol, held by the edge of the domain of the 13 ligands |
+| `match` | P(cyclopentyl)3 first with 10.7 +- 1.9 kcal/mol, then PEt3 (12.0) and PPh3 (12.3); four ligands are left out as their expected error is above 2.5 kcal/mol; 144 s |
+
+`result/biasopt_report.html` has the course of the parameters and the recommendation.
 
 **Differentiable descriptors as the handle and the target (`biasopt_descriptors/`).** The
 functions of [`-ubias`](bias_potentials.md) include the geometric and steric descriptors of the

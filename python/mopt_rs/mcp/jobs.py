@@ -68,7 +68,7 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         return None
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return data if isinstance(data, dict) else None
 
@@ -279,7 +279,9 @@ class JobManager:
                     job_settings.copy_into(self.sandbox, self.policy, jobs, source, d, budget)
                 )
                 done.append(source)
+            self.policy.check_basis_files(d, request.settings)
             for doc in budget.json:
+                self.policy.check_basis_files(d, doc)
                 self.policy.check_json(doc)
                 job_settings.check_json_paths(self.sandbox, d, doc)
         except ToolError:

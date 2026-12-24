@@ -315,6 +315,7 @@ fn a_crossing_point_with_its_vibrations_within_the_seam_goes_into_the_database_a
     let mut x = Node::new(
         NodeKind::Crossing {
             kind: crate::workflow::mapper::CrossingKind::Meci,
+            order: 0,
             states: [
                 singlet,
                 ElectronicState {

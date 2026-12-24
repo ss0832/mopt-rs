@@ -10,7 +10,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 from __future__ import annotations
 
+import importlib.util
 import os
+import sys
 import threading
 from pathlib import Path
 
@@ -24,6 +26,7 @@ from mopt_rs.calculators import (
     Structure,
     WorkerCalculator,
     create,
+    workers,
 )
 
 SLOW = "engine:slow_engine:Slow"
@@ -38,9 +41,10 @@ def bent(angle: float) -> Structure:
 
 
 def calls(log: Path) -> list[tuple[int, float, float]]:
-    """The calls of the engine: process, start, end."""
-    rows = [line.split() for line in log.read_text().splitlines()]
-    return [(int(p), float(s), float(e)) for p, s, e in rows]
+    """The calls of the engine in the order they ended: process, start, end."""
+    files = log.parent.glob(f"{log.name}.*")
+    rows = [line.split() for file in files for line in file.read_text().splitlines()]
+    return sorted(((int(p), float(s), float(e)) for p, s, e in rows), key=lambda row: row[2])
 
 
 def test_an_engine_by_where_it_is_imported_from() -> None:
@@ -202,3 +206,64 @@ def test_the_number_of_workers_is_checked(tmp_path: Path) -> None:
     path = chain_file(tmp_path / "wrong")
     arguments = [str(path), "-os", SLOW, "-ns", "1", "-calc_opt", "workers=0"]
     assert mopt_rs._core.run_cli("nebmain", arguments) != 0
+
+
+def test_a_worker_takes_nothing_from_the_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file ``mopt_rs.py`` or ``json.py`` of the directory of a run was imported by its workers
+    in place of the library."""
+    for name in ("mopt_rs.py", "json.py"):
+        (tmp_path / name).write_text("open('taken', 'w').close()\nraise SystemExit(3)\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if p not in ("", str(tmp_path))])
+    worker = workers._Worker(1, "lj", CalculatorOptions())
+    worker.close()
+    assert not (tmp_path / "taken").exists()
+
+
+@pytest.mark.skipif(importlib.util.find_spec("pyscf") is None, reason="PySCF not installed")
+def test_a_copy_answers_every_question_as_the_calculator_itself() -> None:
+    """Orbitals and excited states through a worker process: the numbers of a calculator in this
+    process."""
+    x = np.array([[0.0, 0.0, 0.22], [0.0, 1.43, -0.89], [0.0, -1.43, -0.89]])
+    water = Structure.build(["O", "H", "H"], x)
+    options = CalculatorOptions(method="hf", basis="sto-3g")
+    here = create("pyscf", options)
+    pool = WorkerCalculator("pyscf", options, workers=1)
+    try:
+        ours, theirs = here.orbitals(water), pool.orbitals(water)
+        assert ours is not None and theirs is not None
+        assert np.allclose(theirs["sets"][0]["energies"], ours["sets"][0]["energies"], atol=1e-7)
+        assert np.allclose(theirs["overlap"], ours["overlap"])
+        states, copies = here.transitions(water, 2), pool.transitions(water, 2)
+        assert states is not None and copies is not None and len(copies) == 2
+        for a, b in zip(states, copies, strict=True):
+            assert b["excitation"] == pytest.approx(a["excitation"], abs=1e-6)
+        assert pool.excitation_energies(water) == here.excitation_energies(water)
+        # PySCF has no third derivatives here: no answer on both sides, not an error.
+        patterns = [np.eye(3)]
+        assert here.cubic_contractions(water, patterns, [(0, 0, 0)]) is None
+        assert pool.cubic_contractions(water, patterns, [(0, 0, 0)]) is None
+    finally:
+        pool.close()
+
+
+def test_point_charges_reach_a_copy() -> None:
+    atom = Structure.build(["Ar"], [[0.0, 0.0, 0.0]])
+    field, charges = [[0.0, 0.0, 2.0], [0.0, 4.0, 0.0]], [0.5, -0.4]
+    here = create("engine:slow_engine:Charged")
+    pool = WorkerCalculator("engine:slow_engine:Charged", CalculatorOptions(), workers=1)
+    try:
+        for calc in (here, pool):
+            found, on_charges = calc.evaluate_embedded(atom, field, charges, ["O", None])
+            assert found.energy == pytest.approx(0.5 / 2.0 - 0.4 / 4.0)
+            assert found.gradient.ravel() == pytest.approx([0.0, -0.4 / 16.0, 0.5 / 4.0])
+            # What acts on the charges is the opposite of what acts on the atom.
+            assert np.sum(on_charges, axis=0) == pytest.approx(-found.gradient.ravel())
+            with pytest.raises(CalculatorError, match="invalid point charges"):
+                calc.evaluate_embedded(atom, field, [0.5], ["O", None])
+        with pytest.raises(CalculatorError, match="unsupported"):
+            create(SLOW).evaluate_embedded(atom, field, charges, ["O", None])
+    finally:
+        pool.close()

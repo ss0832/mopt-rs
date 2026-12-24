@@ -10,9 +10,10 @@
 //!   `0.5 d tan((n - 2) pi / n)` is replaced by the circumradius `d / (2 sin(pi / n))` (its
 //!   radius puts four parts at about 1e16 Angstrom and five or more at wrong distances), and
 //!   the distance it draws for two parts is used (it draws it and keeps `d`).
-//! - `uniform`: rotations uniform over SO(3) (Shoemake's quaternions), every part's centre at
-//!   the drawn distance from the centre of a part placed before, in a direction uniform on the
-//!   sphere, no nearer than that to any other centre.
+//! - `uniform`: rotations uniform over SO(3) (quaternions; K. Shoemake, in Graphics Gems III,
+//!   Academic Press, 1992, p. 124), every part's centre at the drawn distance from the centre of
+//!   a part placed before, in a direction uniform on the sphere, no nearer than that to any other
+//!   centre.
 //! - `ring` ([`super::ring`], the default): uniform rotations; the centres on a regular polygon
 //!   in a random plane (in a random order), the polygon shrunk until the closest pair of atoms of
 //!   two parts is at `s (R_i + R_j)`, then every part that touches no other brought towards the

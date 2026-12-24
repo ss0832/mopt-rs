@@ -91,6 +91,17 @@ fn number(key: &str, value: &str) -> MoptResult<f64> {
         .ok_or_else(|| MoptError::parse(format!("-cs_opt {key}={value}: not a number")))
 }
 
+fn positive(key: &str, value: &str) -> MoptResult<f64> {
+    let v = number(key, value)?;
+    if v > 0.0 {
+        Ok(v)
+    } else {
+        Err(MoptError::parse(format!(
+            "-cs_opt {key}={value}: a number above zero is needed"
+        )))
+    }
+}
+
 fn whole(key: &str, value: &str) -> MoptResult<usize> {
     value
         .trim()
@@ -202,7 +213,7 @@ fn apply(config: &mut ConfsearchConfig, tokens: &[String]) -> MoptResult<bool> {
                     }
                 }
             }
-            "bond_scale" => c.bond_scale = number(&key, value)?,
+            "bond_scale" => c.bond_scale = positive(&key, value)?,
             "seed" => {
                 c.seed = value
                     .trim()
@@ -242,11 +253,11 @@ fn apply(config: &mut ConfsearchConfig, tokens: &[String]) -> MoptResult<bool> {
                 }
             }
             "mtd_runs" => m.runs = runs(value)?,
-            "mtd_time" => m.mtd_time = number(&key, value)? * 1000.0 * fs,
-            "time_step" => m.time_step = number(&key, value)? * fs,
-            "mtd_temperature" => m.temperature = number(&key, value)?,
-            "dump" => m.dump_every = number(&key, value)? * fs,
-            "vbias" => m.deposit_every = number(&key, value)? * fs,
+            "mtd_time" => m.mtd_time = positive(&key, value)? * 1000.0 * fs,
+            "time_step" => m.time_step = positive(&key, value)? * fs,
+            "mtd_temperature" => m.temperature = positive(&key, value)?,
+            "dump" => m.dump_every = positive(&key, value)? * fs,
+            "vbias" => m.deposit_every = positive(&key, value)? * fs,
             "known_references" => m.known_references = whole(&key, value)?,
             "shake" => {
                 m.shake = match value.trim().to_ascii_lowercase().as_str() {
@@ -302,8 +313,15 @@ fn apply(config: &mut ConfsearchConfig, tokens: &[String]) -> MoptResult<bool> {
                     .ok_or_else(|| MoptError::config("no finishing dynamics"))?;
                 match key.as_str() {
                     "finish_conformers" => f.conformers = whole(&key, value)?,
-                    "finish_temperatures" => f.temperatures = list(&key, value)?,
-                    _ => f.time = number(&key, value)? * 1000.0 * fs,
+                    "finish_temperatures" => {
+                        f.temperatures = list(&key, value)?;
+                        if f.temperatures.iter().any(|t| *t <= 0.0) {
+                            return Err(MoptError::parse(format!(
+                                "-cs_opt {key}={value}: temperatures above zero are needed"
+                            )));
+                        }
+                    }
+                    _ => f.time = positive(&key, value)? * 1000.0 * fs,
                 }
                 m.finishing = Some(f);
             }
@@ -431,9 +449,9 @@ impl ConfsearchConfig {
             moves: MoveOptions::default(),
             common,
             priority: String::new(),
-            sampling_temperature: p.get_f64("sampling_temperature", 298.15)?,
+            sampling_temperature: p.get_positive("sampling_temperature", "-st", 298.15)?,
             tabu,
-            temperature: p.get_f64("temperature", 298.15)?,
+            temperature: p.get_positive("temperature", "-temp", 298.15)?,
             ts: p.get_bool("ts_conformers", false).then(TsSettings::default),
             frequencies: optmain.frequency_analysis,
             nudge: true,

@@ -14,7 +14,7 @@
 //! solvent of the viscosity of `--viscosity` ([`super::encounter::diffusion_rate`]). The
 //! diagnostic `k_act_over_k_d` says where it matters (above about 0.01).
 //!
-//! References: M. v. Smoluchowski, Z. Phys. Chem. 1917, 92, 129; F. C. Collins, G. E. Kimball,
+//! References: M. v. Smoluchowski, Z. Phys. Chem. 1918, 92, 129; F. C. Collins, G. E. Kimball,
 //! J. Colloid Sci. 1949, 4, 425 (the forms of the textbooks, as in [`super::encounter`]).
 //!
 //! MultiOptPy: no counterpart (new in mopt-rs).

@@ -93,7 +93,8 @@ fn rust_interfaces_as_documented() {
     let out = run_optimization(&mut opt, &calc, &mut []).unwrap();
     assert_eq!(out.termination, Some(Termination::Converged));
     let x = out.system.coords_flat_bohr();
-    assert!(x.iter().zip(&x0).all(|(a, b)| (a - b).abs() < 1e-4));
+    // A force of 3e-4 Hartree/Bohr, the default threshold, is 6e-4 Bohr from the minimum here.
+    assert!(x.iter().zip(&x0).all(|(a, b)| (a - b).abs() < 6e-4));
 
     // --- Step 3: register it, so that every command finds it by name (`-os harmonic`) ------
     let mut registry = CalculatorRegistry::native();

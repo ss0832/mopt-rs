@@ -33,6 +33,7 @@ use super::registry::IntegratorRegistry;
 use super::settings::IrcSettings;
 use super::space::IrcSpace;
 use super::start::{examine, StartKind, StartReport};
+use super::start_curvature::{model_hessian, Doubt, Refinement, StartCurvature};
 use super::types::{
     Branch, BranchEnd, PointRequest, PointRole, PointValue, StepCounts, StepRecord,
 };
@@ -110,6 +111,8 @@ struct Running {
 
 enum Phase {
     Start,
+    /// The lowest curvature of the start is measured from gradients.
+    Curvature(Box<Refinement>),
     FirstStep(Box<FirstStep>),
     Run(Running),
     Done,
@@ -134,6 +137,35 @@ pub struct Irc {
     evaluations: usize,
     /// Energy of the surface that is followed at the starting structure.
     start_energy: Option<f64>,
+    /// Why the Hessian of the start is not exact ([`Irc::refine_start`]).
+    approximate: Option<Doubt>,
+}
+
+/// Why `report` is not the start of the IRC of a transition state.
+fn not_a_transition_state(report: &StartReport) -> String {
+    let by = match &report.measured {
+        Some(m) => format!(
+            "by {} gradients at displaced structures ({}) its lowest curvature is {:.3e} Hartree / \
+             (amu Bohr^2){}",
+            m.gradients,
+            m.reason,
+            m.lowest,
+            if m.converged { "" } else { ", not converged" }
+        ),
+        None => "by its Hessian".to_string(),
+    };
+    format!(
+        "the start is not a transition state: {by}, {} imaginary mode(s), largest gradient \
+         component {:.3e}, RMS {:.3e} Hartree/Bohr{}; there is no transition vector to follow",
+        report.imaginary,
+        report.max_gradient,
+        report.rms_gradient,
+        if report.stationary {
+            ""
+        } else {
+            " (above the thresholds)"
+        }
+    )
 }
 
 impl Irc {
@@ -170,6 +202,10 @@ impl Irc {
                 )));
             }
         }
+        let approximate = settings
+            .approximate_start
+            .clone()
+            .map(|reason| Doubt { reason, near: true });
         Ok(Self {
             settings,
             space: Arc::new(space),
@@ -186,6 +222,7 @@ impl Irc {
             finished: Vec::new(),
             evaluations: 0,
             start_energy: None,
+            approximate,
         })
     }
 
@@ -203,6 +240,14 @@ impl Irc {
     /// motion is projected out).
     pub fn start(&self) -> &Col<f64> {
         &self.x_start
+    }
+
+    /// The Hessian told for the start is not the exact one, for `reason`: the lowest curvature
+    /// is measured from gradients before the path starts ([`super::start_curvature`]). To be said
+    /// before the start is told. (ModeKill, which removes modes of the Hessian it is given,
+    /// takes it as it is.)
+    pub fn refine_start(&mut self, reason: String) {
+        self.approximate = Some(Doubt { reason, near: true });
     }
 
     /// What is done from the starting structure (known once it was evaluated).
@@ -236,8 +281,21 @@ impl Irc {
                     self.pending = Some(IrcRequest {
                         point: PointRequest {
                             x: self.x_start.clone(),
-                            need_hessian: true,
+                            need_hessian: !self.settings.start_from_gradients
+                                || self.settings.method == "modekill",
                             role: PointRole::TransitionState,
+                            step: 0,
+                        },
+                        branch: None,
+                    });
+                    continue;
+                }
+                Phase::Curvature(refinement) => {
+                    self.pending = Some(IrcRequest {
+                        point: PointRequest {
+                            x: refinement.point().clone(),
+                            need_hessian: false,
+                            role: PointRole::StartCurvature,
                             step: 0,
                         },
                         branch: None,
@@ -295,11 +353,35 @@ impl Irc {
                 "IRC: a value was told although no point was asked for",
             ));
         };
+        // A start without a Hessian: a model directs the measurement of its lowest curvature.
+        let mut value = value;
+        if matches!(self.phase, Phase::Start)
+            && value.hessian.is_none()
+            && self.settings.method != "modekill"
+            && value.gradient.nrows() == self.space.dimension()
+        {
+            value.hessian = Some(model_hessian(&self.space, &asked.point.x, &value.gradient)?);
+            self.approximate = Some(Doubt {
+                reason: if self.settings.start_from_gradients {
+                    "no Hessian was asked for (start=gradients)".to_string()
+                } else {
+                    "the surface gave no Hessian".to_string()
+                },
+                near: false,
+            });
+        }
         // Within the constraints, the surface is the one on them.
         let value = self.space.constrained(&asked.point.x, value)?;
         self.evaluations += 1;
         match std::mem::replace(&mut self.phase, Phase::Done) {
-            Phase::Start => self.begin(&value),
+            Phase::Start => self.start_told(value),
+            Phase::Curvature(mut refinement) => match refinement.tell(&self.space, &value)? {
+                None => {
+                    self.phase = Phase::Curvature(refinement);
+                    Ok(())
+                }
+                Some((start, measured)) => self.begin(&start, Some(measured)),
+            },
             Phase::FirstStep(mut first) => {
                 let branch = match self.queue.front() {
                     Some((branch, _)) => *branch,
@@ -326,8 +408,27 @@ impl Irc {
         }
     }
 
+    /// The surface at the start: its lowest curvature is measured where its Hessian is not exact.
+    fn start_told(&mut self, value: PointValue) -> MoptResult<()> {
+        if self.settings.method != "modekill" && value.is_finite() {
+            if let Some(doubt) = self.approximate.take() {
+                if let Some(refinement) = Refinement::new(
+                    &self.space,
+                    &self.x_start,
+                    value.clone(),
+                    doubt,
+                    self.settings.imaginary_threshold,
+                )? {
+                    self.phase = Phase::Curvature(Box::new(refinement));
+                    return Ok(());
+                }
+            }
+        }
+        self.begin(&value, None)
+    }
+
     /// The starting structure was evaluated: what is to be done from it.
-    fn begin(&mut self, value: &PointValue) -> MoptResult<()> {
+    fn begin(&mut self, value: &PointValue, measured: Option<StartCurvature>) -> MoptResult<()> {
         if !value.is_finite() || value.gradient.nrows() != self.space.dimension() {
             return Err(MoptError::calc(
                 "IRC: the surface at the starting structure is not finite or of another size",
@@ -335,7 +436,13 @@ impl Irc {
         }
         self.start_energy = Some(value.energy);
         let modekill = self.settings.method == "modekill";
-        let start = examine(&self.space, &self.settings, modekill, &self.x_start, value)?;
+        let mut start = examine(&self.space, &self.settings, modekill, &self.x_start, value)?;
+        start.report.measured = measured;
+        if self.settings.transition_state_only && start.report.kind == StartKind::MetaIrc {
+            return Err(MoptError::Convergence(not_a_transition_state(
+                &start.report,
+            )));
+        }
         self.kind = Some(start.report.kind);
         if let Some(eigenvalue) = start.report.transition_eigenvalue {
             self.origin = Some(Arc::new(Origin {

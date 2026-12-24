@@ -11,13 +11,14 @@
 //!
 //! Y. Li, J. Zhou, SIAM J. Sci. Comput. 2001, 23, 840 (the method); the normalized Armijo rule
 //! and the trial step of Barzilai and Borwein `a = (s . y) / (y . y)` (with `s = v_k - v_k-1`,
-//! `y = g_k - g_k-1`, clipped to `[1e-6, 10]`; the projected form) as arXiv:2109.01865 (a
-//! nonmonotone local minimax method with such steps) restates and extends them; its
-//! nonmonotone search is not taken over. Here (mopt-rs): the peak along a ray is found
-//! by bracketing the sign change of `g . v` and the secant method on it, from the peak of the
-//! direction before; rigid-body motions are taken out of the directions; the start is the
-//! direction towards a second structure. The method needs the mountain pass to be reachable
-//! along straight rays from `A` (in the coordinates of the points; `-coord` changes them).
+//! `y = g_k - g_k-1`, clipped to `[1e-6, 10]`; the projected form; IMA J. Numer. Anal. 1988, 8,
+//! 141) as W. Liu, Z. Xie, W. Yi, arXiv:2109.01865 (a nonmonotone local minimax method with such
+//! steps) restates and extends them; its nonmonotone search is not taken over. Here (mopt-rs):
+//! the peak along a ray is found by bracketing the sign change of `g . v` and the secant method
+//! on it, from the peak of the direction before; rigid-body motions are taken out of the
+//! directions; the start is the direction towards a second structure. The method needs the
+//! mountain pass to be reachable along straight rays from `A` (in the coordinates of the points;
+//! `-coord` changes them).
 //!
 //! Hard constraints `c(x) = t` ([`super::string_nodes::PointGeometry::manifold`]; new in
 //! mopt-rs, not in the papers): the base `A` lies on their manifold `M`, the directions `v`

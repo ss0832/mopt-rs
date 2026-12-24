@@ -14,7 +14,6 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 from __future__ import annotations
 
-import contextlib
 import json
 import shutil
 from dataclasses import dataclass, field
@@ -200,9 +199,26 @@ def _copy_entry(
         # A new file (never through a link).
         with target.open("xb") as out:
             shutil.copyfileobj(source_file, out)
-    if target.name.lower().endswith(".json"):
-        with contextlib.suppress(ValueError, OSError):
-            budget.json.append(json.loads(target.read_text(encoding="utf-8")))
+    # Settings are recognized by what is in the file as well: a command reads them whatever their name.
+    if target.name.lower().endswith(".json") or _starts_an_object(target):
+        # What cannot be checked is not handed to the job.
+        try:
+            document = json.loads(target.read_text(encoding="utf-8-sig"))
+        except (ValueError, RecursionError, OSError) as e:
+            raise ToolError(
+                f"{target.name} is not copied: it is not valid JSON ({str(e)[:200]})"
+            ) from e
+        budget.json.append(document)
+
+
+def _starts_an_object(file: Path) -> bool:
+    """Whether the first character of ``file`` but white space and the byte order mark is ``{``."""
+    with file.open("rb") as stream:
+        while block := stream.read(4096):
+            text = block.lstrip(b" \t\r\n\xef\xbb\xbf")
+            if text:
+                return text.startswith(b"{")
+    return False
 
 
 def copy_into(

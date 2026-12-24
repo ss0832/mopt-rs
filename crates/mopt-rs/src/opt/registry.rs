@@ -42,6 +42,7 @@ use super::step::adabelief::AdaBelief;
 use super::step::adam::Adam;
 use super::step::ccqn::{Ccqn, CcqnAxis, CcqnSettings, SaddleStep};
 use super::step::conjugate_gradient::{CgParams, CgVariant, ConjugateGradient};
+use super::step::dimer::{DimerStep, DimerStepSettings};
 use super::step::eve::Eve;
 use super::step::fire::Fire;
 use super::step::fire2::Fire2;
@@ -344,6 +345,20 @@ impl MethodRegistry {
                 forced_enhancers: &[],
             });
         }
+        // The dimer method (`-order 1`; mopt-rs, not in MultiOptPy as an optimization method).
+        self.generators.push(GeneratorEntry {
+            matcher: Contains("dimer".into()),
+            uses_hessian: false,
+            factory: Arc::new(|m: &str, ctx: &MethodContext| {
+                let mut settings = DimerStepSettings::from_method(m)?;
+                if let Some(max) = ctx.trust.max {
+                    settings.max_step = max.value();
+                }
+                Ok(Box::new(DimerStep::new(settings)) as Box<dyn StepGenerator>)
+            }),
+            default_updater: None,
+            forced_enhancers: &[],
+        });
         // MultiOptPy's `specific_cases`: exact names; `ranger` and `adam` imply Lookahead.
         // (LARS and Lookahead named in the string are found by the enhancer keys.)
         for (name, factory, forced) in [
@@ -591,7 +606,11 @@ impl MethodRegistry {
              molecules in the frame of space)\n  \
              options of the block updates after ':' (rsirfo_block_fsb:pairs2:window12):\n    \
              pairsN (pairs imposed at once), windowN (latest pairs kept), independenceX (sine\n    \
-             of the smallest angle between their steps), unscaled (the pairs as they are)\n",
+             of the smallest angle between their steps), unscaled (the pairs as they are)\n  \
+             options of dimer after ':' (dimer:step0.2:rotations4):\n    \
+             stepX (largest step, Bohr), separationX (of the two points, Bohr), rotationsN and\n    \
+             firstN (rotations at most, and at the first structure), angleX (degrees; a smaller\n    \
+             rotation is the last one), memoryN (pairs of the L-BFGS steps)\n",
         );
         out.push_str("\nmethods named exactly:\n");
         wrapped(&mut out, &exact);

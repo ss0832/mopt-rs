@@ -1,8 +1,10 @@
-"""Copy the documentation into the Python package, so that pip installs it.
+"""Copy the documentation and the licences into the packages, so that each holds what it needs.
 
-The Markdown sources live in ``docs/source``; a wheel holds only what is inside the package
-directory, so every ``*.md`` there is copied to ``python/mopt_rs/docs/``, where
-``mopt_rs.docs`` finds it (``python -m mopt_rs.docs``). Run after a change of the
+The Markdown sources live in ``docs/source``. A wheel holds only what is inside the Python
+package, and a crate of a registry only what is inside the crate, so every ``*.md`` there is
+copied to ``python/mopt_rs/docs/`` (``mopt_rs.docs`` finds it: ``python -m mopt_rs.docs``) and
+to ``crates/mopt-rs/docs/`` (the ``mopt`` binary embeds it). ``LICENSE`` and the notices of
+``third_party`` go into the crates that are published (:data:`COPIES`). Run after a change of the
 documentation::
 
     python -I tools/docs/sync_package_docs.py <repository root> [--check]
@@ -29,10 +31,46 @@ from pathlib import Path
 TOP_LEVEL_PAGES = (("CHANGELOG.md", "changelog.md"),)
 
 
+# What is copied: (files of the repository, directory of the copies). A directory of copies holds
+# nothing else that matches the pattern, except where the pattern is the name of one file.
+COPIES = (
+    ("docs/source/*.md", "python/mopt_rs/docs"),
+    ("docs/source/*.md", "crates/mopt-rs/docs"),
+    ("third_party/*", "crates/mopt-rs/third_party"),
+    ("LICENSE", "crates/mopt-rs"),
+    ("LICENSE", "crates/mopt-chem"),
+    ("third_party/CHEMISTRY_LAYER.md", "crates/mopt-chem/third_party"),
+    ("third_party/CHEMATIC_MIT_LICENSE.txt", "crates/mopt-chem/third_party"),
+    ("third_party/RDKIT_BSD3_LICENSE.txt", "crates/mopt-chem/third_party"),
+    ("LICENSE", "crates/mopt-descriptors"),
+)
+
+
+def pairs(root: Path) -> list[tuple[Path, Path]]:
+    """Every file that is copied, with its copy."""
+    return [
+        (source, root / target / source.name)
+        for pattern, target in COPIES
+        for source in sorted(root.glob(pattern))
+        if source.is_file()
+    ]
+
+
+def left_over(root: Path) -> list[Path]:
+    """Copies whose source is gone."""
+    wanted = {copy for _, copy in pairs(root)}
+    return [
+        copy
+        for pattern, target in COPIES
+        if "*" in pattern
+        for copy in sorted((root / target).glob(pattern.rpartition("/")[2]))
+        if copy.is_file() and copy not in wanted
+    ]
+
+
 def differences(root: Path) -> list[str]:
     """What differs between the sources and the copies (empty when they agree)."""
     source = root / "docs" / "source"
-    package = root / "python" / "mopt_rs" / "docs"
     out = []
     for origin, page in TOP_LEVEL_PAGES:
         if not (root / origin).is_file():
@@ -41,24 +79,19 @@ def differences(root: Path) -> list[str]:
             out.append(f"{page}: not in docs/source (the copy of {origin})")
         elif (source / page).read_bytes() != (root / origin).read_bytes():
             out.append(f"{page}: differs from {origin}")
-    names = {p.name for p in source.glob("*.md")}
-    for name in sorted(names):
-        copy = package / name
+    for original, copy in pairs(root):
+        name = copy.relative_to(root).as_posix()
         if not copy.is_file():
-            out.append(f"{name}: not in the package")
-        elif copy.read_bytes() != (source / name).read_bytes():
-            out.append(f"{name}: differs from docs/source")
-    for copy in sorted(package.glob("*.md")):
-        if copy.name not in names:
-            out.append(f"{copy.name}: no longer in docs/source")
+            out.append(f"{name}: missing")
+        elif copy.read_bytes() != original.read_bytes():
+            out.append(f"{name}: differs from {original.relative_to(root).as_posix()}")
+    out.extend(f"{copy.relative_to(root).as_posix()}: has no source" for copy in left_over(root))
     return out
 
 
 def sync(root: Path) -> list[str]:
     """Make the copies agree with the sources; returns the names written or removed."""
     source = root / "docs" / "source"
-    package = root / "python" / "mopt_rs" / "docs"
-    package.mkdir(parents=True, exist_ok=True)
     changed = []
     for origin, page in TOP_LEVEL_PAGES:
         if (root / origin).is_file():
@@ -66,17 +99,15 @@ def sync(root: Path) -> list[str]:
             if not (source / page).is_file() or (source / page).read_bytes() != data:
                 (source / page).write_bytes(data)
                 changed.append(f"docs/source/{page} (from {origin})")
-    names = {p.name for p in source.glob("*.md")}
-    for name in sorted(names):
-        data = (source / name).read_bytes()
-        copy = package / name
+    for original, copy in pairs(root):
+        data = original.read_bytes()
         if not copy.is_file() or copy.read_bytes() != data:
+            copy.parent.mkdir(parents=True, exist_ok=True)
             copy.write_bytes(data)
-            changed.append(name)
-    for copy in sorted(package.glob("*.md")):
-        if copy.name not in names:
-            copy.unlink()
-            changed.append(copy.name)
+            changed.append(copy.relative_to(root).as_posix())
+    for copy in left_over(root):
+        copy.unlink()
+        changed.append(f"{copy.relative_to(root).as_posix()} (removed)")
     return changed
 
 
@@ -93,7 +124,7 @@ def main(argv: list[str]) -> int:
     """Exit code of the tool."""
     parser = argparse.ArgumentParser(
         prog="sync_package_docs.py",
-        description="Copy docs/source/*.md into python/mopt_rs/docs/ so that pip installs them.",
+        description="Copy the documentation and the licences into the Python package and the crates.",
     )
     parser.add_argument(
         "root", type=Path, help="the repository root (holds Cargo.toml and docs/source)"

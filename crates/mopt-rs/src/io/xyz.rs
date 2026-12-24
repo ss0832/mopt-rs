@@ -174,7 +174,8 @@ pub fn parse_xyz_trajectory_str(
                 idx + 1
             )));
         }
-        if idx + 1 + n_atoms > lines.len() {
+        // The line of the number, the comment and the atoms.
+        if n_atoms > lines.len().saturating_sub(idx + 2) {
             return Err(MoptError::parse(format!(
                 "Truncated XYZ frame starting at line {} (expected {} atoms, only {} lines remain)",
                 idx + 1,
@@ -265,6 +266,26 @@ pub fn read_xyz_file(
 ) -> MoptResult<MolecularSystem> {
     let content = fs::read_to_string(path.as_ref())?;
     parse_xyz_str(&content, default_spin_charge, override_cell)
+        .map_err(|e| with_the_format(path.as_ref(), e))
+}
+
+/// `error` of a file that was read as xyz, with the way to read it where its name is that of
+/// another format.
+fn with_the_format(path: &Path, error: MoptError) -> MoptError {
+    let extension = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    match extension.as_str() {
+        "mol" | "sdf" | "mol2" | "inp" | "gjf" | "com" => error.context(format!(
+            "structures are read as xyz; `moledit FILE.{extension} -o page.html` reads this format and \
+             its page saves the structure as xyz"
+        )),
+        "pdb" | "cif" | "vasp" => error.context(format!(
+            "structures are read as xyz (or extended xyz with a cell); convert the .{extension} file first"
+        )),
+        _ => error,
+    }
 }
 
 /// Read all frames of a multi-structure `.xyz` trajectory file.
@@ -275,6 +296,7 @@ pub fn read_xyz_trajectory_file(
 ) -> MoptResult<Trajectory> {
     let content = fs::read_to_string(path.as_ref())?;
     parse_xyz_trajectory_str(&content, default_spin_charge, override_cell)
+        .map_err(|e| with_the_format(path.as_ref(), e))
 }
 
 /// Format a single `MolecularSystem` into `.xyz` / Extended `.xyz` (in Angstroms).
@@ -378,6 +400,34 @@ pub fn write_xyz_trajectory_file(path: impl AsRef<Path>, traj: &Trajectory) -> M
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_format_is_named_in_the_error() {
+        let error = |name: &str| {
+            with_the_format(Path::new(name), MoptError::parse("Invalid XYZ atom count")).to_string()
+        };
+        assert!(error("a.MOL").contains("moledit FILE.mol"));
+        assert!(error("a.pdb").contains("convert the .pdb file first"));
+        assert!(!error("a.xyz").contains("read as xyz"));
+    }
+
+    /// A file that ends one line early, and a number of atoms beyond every file.
+    #[test]
+    fn a_frame_that_is_cut_off_is_an_error() {
+        for text in [
+            "3\nwater\nO 0 0 0\nH 0 0 1\n",
+            "1",
+            "1\ncomment",
+            "18446744073709551615\nx\nO 0 0 0\n",
+            "1\nx\nO 0 0 0\n2\nx\nO 0 0 0\n",
+        ] {
+            let e = parse_xyz_trajectory_str(text, SpinCharge::default(), None).unwrap_err();
+            assert!(
+                e.to_string().contains("Truncated XYZ frame"),
+                "{text:?}: {e}"
+            );
+        }
+    }
 
     #[test]
     fn parses_multi_frame_xyz_without_trailing_newline_and_extxyz_lattice() {

@@ -516,6 +516,18 @@ pub fn thermochemistry_keeping(
             "thermochemistry: the scale factors of the frequencies must be positive",
         ));
     }
+    let cutoffs = [
+        ("the cutoff of the entropy", Some(settings.cutoff)),
+        ("the cutoff of the thermal energy", settings.enthalpy_cutoff),
+        ("the largest inverted wavenumber", settings.invert_below),
+    ];
+    for (what, value) in cutoffs {
+        if let Some(v) = value.filter(|v| !(*v >= 0.0 && v.is_finite())) {
+            return Err(MoptError::config(format!(
+                "thermochemistry: {what} must not be negative, got {v} cm^-1"
+            )));
+        }
+    }
     if settings.concentration.is_some_and(|c| !positive(c)) {
         return Err(MoptError::config(
             "thermochemistry: the concentration must be positive",

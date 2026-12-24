@@ -86,8 +86,8 @@ pub fn run(
         named(states)
     ));
     log.info(
-        "Reference: S. P. Neville, I. Seidu, M. S. Schuurman, arXiv:1912.09553 (propagative \
-         block-diagonalisation diabatisation); T. Pacher, L. S. Cederbaum, H. Koppel, Adv. \
+        "Reference: S. P. Neville, I. Seidu, M. S. Schuurman, J. Chem. Phys. 2020, 152, \
+         114110 (propagative block-diagonalisation diabatisation); T. Pacher, L. S. Cederbaum, H. Koppel, Adv. \
          Chem. Phys. 1993, 84, 293",
     );
     let set = states_along(calc, frames, states)?;

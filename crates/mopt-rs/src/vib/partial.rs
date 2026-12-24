@@ -26,6 +26,11 @@
 //! 67, 1), as used for local-mode measures of bond strength such as the local Tolman
 //! electronic parameter.
 //!
+//! References: partial Hessian, Head, Int. J. Quantum Chem. 1997, 65, 827,
+//! doi:10.1002/(SICI)1097-461X(1997)65:5<827::AID-QUA47>3.0.CO;2-U, and Li, Jensen, Theor. Chem.
+//! Acc. 2002, 107, 211, doi:10.1007/s00214-001-0317-7; compliance constants, Decius, J. Chem.
+//! Phys. 1963, 38, 241, doi:10.1063/1.1733469.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.

@@ -31,6 +31,7 @@ pub mod repulsive;
 pub mod restraints;
 // Metadynamics with the RMSD to a set of structures as its variables (confsearch).
 pub mod rmsd_metadynamics;
+pub mod soft_body;
 pub mod spacer;
 pub mod wells;
 
@@ -51,5 +52,6 @@ pub use restraints::{
     KeepOutOfPlane, MorseDistance, PullingForce, Universal, VoidPoint,
 };
 pub use rmsd_metadynamics::RmsdMetadynamics;
+pub use soft_body::{SoftBodies, SoftBody};
 pub use spacer::SpacerModel;
 pub use wells::{Well, WellGeometry, WellPotential};

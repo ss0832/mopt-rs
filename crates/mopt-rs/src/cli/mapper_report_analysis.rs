@@ -164,6 +164,54 @@ pub struct Products {
     pub time_scaling: f64,
 }
 
+/// The ratio of the rates before and after the slow processes below which the sets of PCCA+ are not
+/// called metastable: within a set the population then has no time to settle before it leaves.
+const CLEAR_GAP: f64 = 10.0;
+
+/// The crispness below which the minima do not belong clearly to one set.
+const CLEAR_CRISPNESS: f64 = 0.9;
+
+impl Spectral {
+    /// Why the sets are not to be read as metastable states with rates between them (empty where
+    /// they may be): no clear gap after the slow processes, blurred memberships, or a rate of the
+    /// coarse-grained generator below zero, which no jump process between the sets has.
+    pub fn doubts(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let rates = &self.modes.rates;
+        if let (Some(slow), Some(fast)) = (
+            rates.get(self.sets.wrapping_sub(2)),
+            rates.get(self.sets - 1),
+        ) {
+            if *slow > 0.0 && fast / slow < CLEAR_GAP {
+                out.push(format!(
+                    "the relaxations inside the sets are only {} times as fast as those between them",
+                    number(fast / slow, 1)
+                ));
+            }
+        }
+        if let Some(p) = &self.pcca {
+            if p.crispness < CLEAR_CRISPNESS {
+                out.push(format!(
+                    "the memberships are blurred (crispness {})",
+                    number(p.crispness, 2)
+                ));
+            }
+            let m = p.coarse.nrows();
+            let most = (0..m).map(|i| p.coarse[(i, i)].abs()).fold(0.0, f64::max);
+            let negative =
+                (0..m).any(|i| (0..m).any(|j| i != j && p.coarse[(i, j)] < -1e-6 * most));
+            if negative {
+                out.push(
+                    "some rates between the sets come out negative, so that the sets do not follow \
+                     rate equations of their own"
+                        .to_string(),
+                );
+            }
+        }
+        out
+    }
+}
+
 /// The slow relaxations and the metastable sets.
 #[derive(Debug, Clone)]
 pub struct Spectral {
@@ -1176,6 +1224,8 @@ impl Analysis {
                 s.modes.converged,
                 s.modes.steps
             );
+            out.push_str(",\"doubts\":");
+            list(&mut out, s.doubts().iter().map(|d| json_string(d)));
             if let Some(p) = &s.pcca {
                 let m = p.memberships.ncols();
                 out.push_str(",\"chi\":");
@@ -1680,6 +1730,17 @@ fn spectral_tables(view: &View<'_>, s: &Spectral) -> String {
              (mostly in it)</th>",
             number(p.crispness, 3)
         );
+        let doubts = s.doubts();
+        if !doubts.is_empty() {
+            let note = format!(
+                "<p class=\"warn\" data-pcca-doubts>These sets are not metastable states: {}. Take \
+                 them as a grouping of the minima, and the rates between them as no more than \
+                 that.</p>",
+                escape(&doubts.join("; "))
+            );
+            let at = html.rfind("<p>PCCA+").unwrap_or(html.len());
+            html.insert_str(at, &note);
+        }
         for j in 0..m {
             let _ = write!(html, "<th>rate to {} (s⁻¹)</th>", j + 1);
         }
@@ -1719,4 +1780,53 @@ fn spectral_tables(view: &View<'_>, s: &Spectral) -> String {
         );
     }
     html
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn spectral(rates: &[f64], crispness: f64, coarse: [[f64; 2]; 2]) -> Spectral {
+        Spectral {
+            states: vec![0, 1, 2, 3],
+            modes: SlowModes {
+                rates: rates.to_vec(),
+                vectors: Mat::zeros(4, 3),
+                pi: vec![0.25; 4],
+                steps: 1,
+                converged: true,
+            },
+            sets: 2,
+            proposed: 2,
+            gap: rates[1] / rates[0],
+            pcca: Some(Pcca {
+                memberships: Mat::from_fn(4, 2, |i, k| f64::from(u8::from(i / 2 == k))),
+                crispness,
+                occupation: vec![0.5, 0.5],
+                coarse: Mat::from_fn(2, 2, |i, j| coarse[i][j]),
+                negative: 0.0,
+            }),
+        }
+    }
+
+    #[test]
+    fn sets_without_a_gap_crisp_memberships_or_rates_of_their_own_are_doubted() {
+        let good = [[-1.0, 1.0], [1.0, -1.0]];
+        assert!(spectral(&[1.0, 1e3], 0.98, good).doubts().is_empty());
+        // The zero of a rounding error is no negative rate.
+        let zero = [[-1.0, 1.0], [-1e-9, 1e-9]];
+        assert!(spectral(&[1.0, 1e3], 0.98, zero).doubts().is_empty());
+        for (rates, crispness, coarse, word) in [
+            ([1.0, 3.0], 0.98, good, "only 3 times as fast"),
+            ([1.0, 1e3], 0.6, good, "crispness 0.6"),
+            ([1.0, 1e3], 0.98, [[0.5, -0.5], [1.0, -1.0]], "negative"),
+        ] {
+            let found = spectral(&rates, crispness, coarse).doubts();
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert!(found[0].contains(word), "{found:?}");
+        }
+        let all = spectral(&[1.0, 2.0], 0.5, [[0.5, -0.5], [1.0, -1.0]]).doubts();
+        assert_eq!(all.len(), 3, "{all:?}");
+    }
 }

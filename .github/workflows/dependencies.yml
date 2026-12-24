@@ -1,0 +1,33 @@
+# What mopt-rs depends on: licences compatible with GPL-3.0-or-later alone, no crate with a known
+# vulnerability, nothing from outside crates.io (deny.toml); and whether the crates can be packaged.
+name: dependencies
+
+on:
+  push:
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - "deny.toml"
+      - ".github/workflows/dependencies.yml"
+  pull_request:
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - "deny.toml"
+      - ".github/workflows/dependencies.yml"
+  schedule:
+    # New advisories come without a change here.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check

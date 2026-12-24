@@ -13,6 +13,9 @@ use super::color::Rgb;
 use super::figure::{PlotFigure, PlotStyle};
 use super::layout::{Layout, TextMetrics, BAR_WIDTH, LEGEND_SAMPLE};
 
+/// The radius of the mark of a point of a line.
+const MARK_RADIUS: f64 = 3.5;
+
 /// Size of the text: a sans-serif font of 12 pixels, whose characters are about 0.56 of
 /// that wide on average.
 const FONT_SIZE: f64 = 12.0;
@@ -204,6 +207,11 @@ pub fn render_svg(fig: &PlotFigure) -> String {
                 pts.trim_end()
             );
         }
+        // The marks of a line whose points lie closer than the radius of a mark cover the line,
+        // and a page with a figure per iteration grows to many megabytes with them.
+        if s.style == PlotStyle::LinePoints && s.xs.len() as f64 * MARK_RADIUS > layout.width {
+            continue;
+        }
         for (&x, &y) in s.xs.iter().zip(s.ys.iter()) {
             if !x.is_finite() || !y.is_finite() {
                 continue;
@@ -214,7 +222,7 @@ pub fn render_svg(fig: &PlotFigure) -> String {
             }
             let _ = writeln!(
                 svg,
-                r#"  <circle cx="{cx:.2}" cy="{cy:.2}" r="3.5" fill="{color_hex}"/>"#
+                r#"  <circle cx="{cx:.2}" cy="{cy:.2}" r="{MARK_RADIUS}" fill="{color_hex}"/>"#
             );
         }
     }

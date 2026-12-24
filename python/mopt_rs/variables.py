@@ -194,6 +194,7 @@ def optimize_variables(
     values: list[float] = []
     reports: list[dict[str, Any]] = []
     last: tuple[float, FloatArray] | None = None
+    turning = False
     while True:
         request = opt.ask()
         if request is None:
@@ -201,9 +202,14 @@ def optimize_variables(
         x = np.asarray(request[0], dtype=np.float64)
         value, g, h = evaluate(x, request[1])
         report = opt.tell(value, g.tolist(), None if h is None else h.ravel().tolist())
-        values.append(value)
+        if not turning:
+            last = (value, g)
+        # The gradients that turn a dimer are taken beside the point of the iteration.
+        turning = bool(report["turning_axis"])
+        if turning:
+            continue
+        values.append(float(report["value"]))
         reports.append(report)
-        last = (value, g)
         if callback is not None and callback(report):
             break
     if last is None:

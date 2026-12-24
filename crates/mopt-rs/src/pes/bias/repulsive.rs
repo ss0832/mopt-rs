@@ -301,8 +301,8 @@ impl GeometricBias for LjGaussian {
     }
 }
 
-/// Cone-shaped LJ repulsion around a center atom bonded to three atoms (ACS Catal. 2022, 12,
-/// 3752; MultiOptPy `-cp`).
+/// Cone-shaped LJ repulsion around a center atom bonded to three atoms (W. Matsuoka, Y. Harabuchi,
+/// S. Maeda, ACS Catal. 2022, 12, 3752; MultiOptPy `-cp`).
 ///
 /// The apex lies 2.28 Angstrom from the center, opposite to the sum of the bonds to the three
 /// atoms. A target seen at angle `theta` from the apex axis is at distance

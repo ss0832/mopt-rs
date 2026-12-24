@@ -720,3 +720,77 @@ fn the_path_starts_from_the_hessian_of_a_file() {
     assert!(run_with(&config_from_cli(&wrong).unwrap(), &base, None, &registry).is_err());
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// The IRC of HCN -> HNC on the built-in g-xTB from its transition state without any Hessian:
+/// the imaginary mode and the two ends are those of the run with the exact Hessian.
+#[test]
+fn a_transition_vector_from_gradients_leads_to_the_same_ends() {
+    let base = scratch("gradient_start");
+    let guess = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/quickstart/constraints_nullspace/hcn_ts.xyz");
+    let native = CalculatorRegistry::native();
+    // Its transition state on this surface first.
+    let input = base.join("hcn.xyz");
+    std::fs::copy(&guess, &input).unwrap();
+    let args = [
+        &*input.to_string_lossy(),
+        "-os",
+        "gxtb",
+        "-order",
+        "1",
+        "-fc",
+        "1",
+    ];
+    let found = mopt_rs::cli::optmain::run_with(
+        &mopt_rs::cli::optmain::config_from_cli(&args).unwrap(),
+        &base,
+        None,
+        &native,
+    )
+    .unwrap();
+    assert!(found[0].converged);
+    let ts = found[0].optimized.to_string_lossy().into_owned();
+    let run = |more: &[&str]| {
+        let mut args = vec![ts.as_str(), "-os", "gxtb"];
+        args.extend_from_slice(more);
+        let before = native.counts();
+        let out = run_with(&config_from_cli(&args).unwrap(), &base, None, &native).unwrap();
+        let made = native.counts().since(&before);
+        let log = read(&out[0].irc.directory.join("mopt.log"));
+        let nu: f64 = log
+            .lines()
+            .find_map(|l| l.strip_prefix("Imaginary mode of the transition state: "))
+            .and_then(|l| l.split(' ').next())
+            .unwrap()
+            .parse()
+            .unwrap();
+        // C-H and N-H distances of the ends.
+        let ends: Vec<bool> = out[0]
+            .irc
+            .endpoints
+            .iter()
+            .map(|f| {
+                let x = mopt_rs::io::xyz::read_xyz_file(f, SpinCharge::default(), None)
+                    .unwrap()
+                    .coords_flat_bohr();
+                let d = |a: usize| {
+                    (0..3)
+                        .map(|k| (x[3 * a + k] - x[6 + k]).powi(2))
+                        .sum::<f64>()
+                };
+                d(0) < d(1)
+            })
+            .collect();
+        (nu, ends, made.hessians, log)
+    };
+    let (nu, ends, hessians, _) = run(&[]);
+    assert_eq!(hessians, 1);
+    let (measured, same, none, log) = run(&["-irc_opt", "start=gradients"]);
+    assert_eq!(none, 0);
+    assert!(log.contains("measured from gradients"), "{log}");
+    assert!((measured / nu - 1.0).abs() < 0.01, "{measured} {nu}");
+    assert_eq!(ends.len(), 2);
+    assert_ne!(ends[0], ends[1]);
+    assert_eq!(ends, same);
+    let _ = std::fs::remove_dir_all(&base);
+}

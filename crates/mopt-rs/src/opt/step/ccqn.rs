@@ -1,7 +1,8 @@
 //! Cone-shaped constrained quasi-Newton (CCQN) transition-state search.
 //!
-//! Wu and Wang, "Cone-Shaped Constrained Quasi-Newton Method: Efficient and Robust Single-Ended
-//! Transition State Optimization Algorithm", J. Chem. Theory Comput. 2025. Equation and
+//! Y. Wu, H. Wang, "Cone-Shaped Constrained Quasi-Newton Method: Efficient and Robust Single-Ended
+//! Transition State Optimization Algorithm", J. Chem. Theory Comput. 2025, 21,
+//! 9054. Equation and
 //! algorithm numbers refer to that paper.
 //!
 //! Each iteration looks at the (TS-BFGS-updated) Hessian `B`:

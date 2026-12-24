@@ -48,6 +48,9 @@ fn pair_text(p: &[usize; 2]) -> String {
     format!("({}, {})", p[0] + 1, p[1] + 1)
 }
 
+/// The lowest candidate whose optimization did not converge.
+const NOT_CONVERGED_FILE: &str = "not_converged_lowest.xyz";
+
 /// The observer that writes the files of a run.
 pub struct ConfsearchFiles {
     dir: PathBuf,
@@ -59,6 +62,8 @@ pub struct ConfsearchFiles {
     visits: Vec<usize>,
     rejected: Vec<f64>,
     bond_scale: f64,
+    /// How many candidates did not converge, and the energy of the lowest of them.
+    unfinished: (usize, Option<f64>),
 }
 
 impl ConfsearchFiles {
@@ -81,6 +86,7 @@ impl ConfsearchFiles {
             "no_update_count.log",
             "search_atom_pairs.log",
             "tabu_selection_log.log",
+            NOT_CONVERGED_FILE,
         ] {
             let _ = std::fs::remove_file(dir.join(name));
         }
@@ -115,6 +121,7 @@ impl ConfsearchFiles {
             visits: Vec::new(),
             rejected: Vec::new(),
             bond_scale,
+            unfinished: (0, None),
         })
     }
 
@@ -203,6 +210,45 @@ impl ConfsearchFiles {
             std::fs::write(self.dir.join("visit_counts.dat"), text)?;
         }
         Ok(())
+    }
+
+    /// Keep the lowest candidate that did not converge.
+    fn unfinished_candidate(
+        &mut self,
+        energy: f64,
+        system: Option<&MolecularSystem>,
+    ) -> MoptResult<()> {
+        self.unfinished.0 += 1;
+        if let Some(sys) = system.filter(|_| self.unfinished.1.is_none_or(|e| energy < e)) {
+            self.unfinished.1 = Some(energy);
+            let mut s = sys.clone();
+            s.comment = format!("not converged, E = {energy:.10}");
+            write_xyz_file(self.dir.join(NOT_CONVERGED_FILE), &s, None)?;
+        }
+        Ok(())
+    }
+
+    /// Say at the end what the candidates that did not converge may have been: they are in no
+    /// list, and one of them can lie below every conformer.
+    pub fn report_unfinished(&self) {
+        let (count, Some(lowest)) = self.unfinished else {
+            return;
+        };
+        let least = self.energies.iter().copied().fold(f64::INFINITY, f64::min);
+        let away = (lowest - least) * Units::HARTREE_TO_KCAL_MOL;
+        let text = format!(
+            "{count} candidate(s) did not converge and are not among the conformers; the lowest of them is \
+             {:.2} kcal/mol {} the lowest conformer ({NOT_CONVERGED_FILE})",
+            away.abs(),
+            if away < 0.0 { "below" } else { "above" }
+        );
+        if away < -0.05 {
+            self.log.warn(&format!(
+                "{text}: the search has missed it. Give more iterations (-ns), or start a search from this file"
+            ));
+        } else {
+            self.log.info(&text);
+        }
     }
 
     fn rejected_conformer(
@@ -308,9 +354,10 @@ impl SearchObserver for ConfsearchFiles {
                     energy,
                     changes,
                 } => self.rejected_conformer(origin, system, *energy, changes)?,
-                CandidateFate::NotConverged => {
+                CandidateFate::NotConverged(energy) => {
                     self.log
                         .info(&format!("{origin}: Optimization is failed..."));
+                    self.unfinished_candidate(*energy, *system)?;
                 }
                 CandidateFate::Dissociated => {
                     self.log.info(&format!("{origin}: DC is detected..."))

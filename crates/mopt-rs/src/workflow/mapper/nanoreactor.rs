@@ -786,6 +786,7 @@ impl Nanoreactor {
                 label,
                 stage: Stage::Minimum,
                 terms: Vec::new(),
+                along: None,
             },
             ctx.frames,
         )?;
@@ -1060,13 +1061,28 @@ impl ExplorationMethod for Nanoreactor {
             }
             // Every maximum of the path is a guess (a reaction of several steps has several),
             // the highest first.
+            let (path, converged) = (search.path, search.converged);
+            let mut of_path = Vec::new();
             let mut estimates = search.estimates;
             estimates.sort_by(|a, b| b.energy.total_cmp(&a.energy));
             for (m, e) in estimates.into_iter().enumerate() {
-                guesses.push(Guess {
+                of_path.push(Guess {
                     system: e.system,
                     origin: format!("{} maximum {} of reaction {}", s.path, m + 1, k + 1),
                 });
+            }
+            if ctx.jobs.saddle_searches() == super::peak::SaddleSearches::All {
+                guesses.extend(of_path);
+            } else if !super::peak::follow_with_peak(
+                job,
+                ctx,
+                &of_path,
+                &path,
+                &format!("{} of reaction {}", s.path, k + 1),
+                converged,
+                &mut outcome,
+            )? {
+                return Ok(JobOutcome::stopped());
             }
         }
         if !follow_guesses(job, ctx, &guesses, &mut outcome)? {

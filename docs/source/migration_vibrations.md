@@ -269,7 +269,8 @@ orbital coefficients of an iterative program, converged to about `1e-6`, still e
 difference with a factor of 50 only; with GFN0-xTB (no iterations) smaller steps are
 equally good. Not measured: the same table with PySCF or tblite.
 
-The reactive orbitals follow Tsuneda and Taketsugu's statement of the theory
+The reactive orbitals (Tsuneda, Singh, J. Comput. Chem. 2014, 35, 1093) follow Tsuneda and
+Taketsugu's statement of the theory
 (arXiv:2412.11361): the occupied one is the most stabilized occupied orbital, by the
 relative change `2 (e_prod - e_reac) / |e_prod + e_reac|` between the two ends. That text
 gives no formula for the unoccupied one; mopt-rs takes the empty orbital with the largest

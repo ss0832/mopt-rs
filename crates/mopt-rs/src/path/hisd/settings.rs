@@ -5,7 +5,7 @@
 //! - the flow of the point: the reflected gradient of high-index saddle dynamics (HiSD; J. Yin,
 //!   L. Zhang, P. Zhang, SIAM J. Sci. Comput. 2019, 41, A3576) or its improved form iHiSD,
 //!   which starts as a gradient flow and turns into HiSD (H. Su, H. Wang, L. Zhang, J. Zhao,
-//!   X. Zheng, SIAM 2025, DOI 10.1137/25M173212X; arXiv:2502.03694) ([`PointFlow`]);
+//!   X. Zheng, SIAM J. Numer. Anal. 2025, 63, 1757; arXiv:2502.03694) ([`PointFlow`]);
 //! - the update of the tracked directions ([`DirectionUpdate`]): the explicit Euler step of
 //!   the direction equations of HiSD with Gram-Schmidt, the Oja flow of the subspace with a
 //!   QR normalization (M. T. Chu, M. M. Lin, SIAM J. Numer. Anal. 2025, 63, 2343), one step

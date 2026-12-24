@@ -788,7 +788,11 @@ fn run_variables(
 fn write_effective_settings(result: &AutotsResult) -> MoptResult<()> {
     write_whole(
         &result.directory.join("effective_settings.txt"),
-        super::autots_settings::text(&result.effective_settings).as_bytes(),
+        crate::core_infra::paths::relative_to(
+            &super::autots_settings::text(&result.effective_settings),
+            &result.directory,
+        )
+        .as_bytes(),
     )
 }
 
@@ -1483,7 +1487,7 @@ fn given_point_irc(
              has {what} (the one criterion, opt::mode_kill::IMAGINARY_CURVATURE) and it is \
              {gradient}; a meta-IRC (the descent from the point itself) was computed, not the IRC \
              of a transition state.",
-            file.display()
+            name_in_run(file)
         )
     });
     if let Some(notice) = &meta_irc {
@@ -1491,7 +1495,7 @@ fn given_point_irc(
     } else {
         log.info(&format!(
             "AutoTS step 4: the input {} is a first-order saddle point by its exact Hessian.",
-            file.display()
+            name_in_run(file)
         ));
     }
     Ok(GivenPointIrc {
@@ -1650,6 +1654,83 @@ fn write_profile(
     Ok(())
 }
 
+/// Write the direction of the relaxed path of step 2 at the candidate `guess` to `file` (xyz,
+/// `optmain -follow`). `false` where there is no such path; the search then starts from the
+/// lowest mode of the model Hessian.
+fn write_path_direction(
+    result: &AutotsResult,
+    independent: bool,
+    guess: &Path,
+    file: &Path,
+) -> MoptResult<bool> {
+    use crate::workflow::mapper::{follow::direction_on, Configuration, PathPoint};
+    // Several paths side by side: the last one need not be the one of the candidate.
+    let stage = match &result.path_stage {
+        Some(s) if !independent => s,
+        _ => return Ok(false),
+    };
+    let Some(path) = stage.path.as_ref().filter(|p| p.is_file()) else {
+        return Ok(false);
+    };
+    let points: Vec<PathPoint> = read_xyz_trajectory_file(path, SpinCharge::default(), None)?
+        .frames
+        .into_iter()
+        .map(|f| PathPoint {
+            system: Configuration::Structure(f.system),
+            energy: f64::NAN,
+            biased_energy: f64::NAN,
+        })
+        .collect();
+    let at = read_xyz_file(guess, SpinCharge::default(), None)?;
+    let symbols: Vec<&str> = at.elements.iter().map(|e| e.symbol()).collect();
+    let at = Configuration::Structure(at);
+    let Some(direction) = direction_on(&points, &at)? else {
+        return Ok(false);
+    };
+    let mut text = format!("{}\nthe direction of the path (Bohr)\n", symbols.len());
+    for (i, s) in symbols.iter().enumerate() {
+        let _ = writeln!(
+            text,
+            "{s} {:.10} {:.10} {:.10}",
+            direction[3 * i],
+            direction[3 * i + 1],
+            direction[3 * i + 2]
+        );
+    }
+    std::fs::write(file, text)?;
+    Ok(true)
+}
+
+/// The name of a file of the run directory, as the settings kept in it write it: the run may be
+/// moved or sent on ([`settings_of_restart`] finds the file again).
+fn name_in_run(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The settings `p` kept in the run directory `dir` with their files (the input and the settings
+/// file, by their names in it) found there. A run before 2.6.0 kept absolute paths: where those
+/// are gone, the files of the same names in `dir` are taken.
+pub(super) fn settings_of_restart(p: &mut ParsedArgs, dir: &Path) {
+    let found = |given: &str| -> Option<String> {
+        let path = Path::new(given);
+        let here = dir.join(path.file_name()?);
+        let kept = path.parent().is_some_and(|d| d.as_os_str().is_empty()) || !path.is_file();
+        (kept && here.is_file()).then(|| here.to_string_lossy().into_owned())
+    };
+    for input in &mut p.positionals {
+        if let Some(f) = found(input) {
+            *input = f;
+        }
+    }
+    if let Some(f) = p.values.get_mut("config_file").and_then(|v| v.first_mut()) {
+        if let Some(x) = found(f) {
+            *f = x;
+        }
+    }
+}
+
 /// Run AutoTS under `base` with the calculators of `registry`.
 pub fn run_with(
     config: &AutotsConfig,
@@ -1658,8 +1739,8 @@ pub fn run_with(
     registry: &CalculatorRegistry,
 ) -> MoptResult<AutotsResult> {
     let work = match &config.restart_dir {
-        Some(dir) => std::path::absolute(dir)?,
-        None => std::path::absolute(base.join(&config.work_dir))?,
+        Some(dir) => dir.clone(),
+        None => base.join(&config.work_dir),
     };
     std::fs::create_dir_all(&work)?;
     let log = console.map_or_else(Logger::silent, Logger::console);
@@ -1671,7 +1752,7 @@ pub fn run_with(
             .file_name()
             .ok_or_else(|| MoptError::parse("run_autots: the input is not a file"))?,
     );
-    if std::path::absolute(&config.input)? != input {
+    if std::path::absolute(&config.input)? != std::path::absolute(&input)? {
         std::fs::copy(&config.input, &input).map_err(|e| {
             MoptError::config(format!("run_autots: {}: {e}", config.input.display()))
         })?;
@@ -1757,14 +1838,16 @@ pub fn run_with(
     if let JsonValue::Object(map) = &mut settings {
         map.insert(
             INPUT_KEY.to_string(),
-            JsonValue::Array(vec![JsonValue::String(
-                input.to_string_lossy().into_owned(),
-            )]),
+            JsonValue::Array(vec![JsonValue::String(name_in_run(&input))]),
         );
         map.insert(
             "config_file".to_string(),
-            JsonValue::String(kept.to_string_lossy().into_owned()),
+            JsonValue::String(name_in_run(&kept)),
         );
+        // The run directory is where this file is: its place is not written.
+        if map.contains_key("work_dir") {
+            map.insert("work_dir".to_string(), JsonValue::String(".".to_string()));
+        }
     }
     write_whole(
         &work.join(RUN_SETTINGS_FILE),
@@ -1794,10 +1877,9 @@ pub fn run_with(
         }
         None => registry,
     };
-    // The Hessians of the steps are kept in the run directory: the IRC of step 4 starts from
+    // The Hessians of the steps are kept in memory: the IRC of step 4 starts from
     // the Hessian that step 3 evaluated at the transition state ([`crate::pes::hessian_cache`]).
     let cache = Arc::new(crate::pes::hessian_cache::HessianCache::in_memory());
-    cache.persist_in(&work)?;
     let with_cache = registry.clone().with_hessian_cache(cache);
     let registry = &with_cache;
     let mut result = AutotsResult {
@@ -2585,8 +2667,30 @@ pub fn run_with(
                     if config.check_frequencies {
                         extra.push(("frequency_analysis", JsonValue::Bool(true)));
                     }
-                    let args = step_args(settings, &[guess], &extra, &[], OPTMAIN)?;
-                    let step3 = OptmainConfig::from_args(&args)?;
+                    let mut args = step_args(settings, &[guess], &extra, &[], OPTMAIN)?;
+                    let mut step3 = OptmainConfig::from_args(&args)?;
+                    // The dimer method starts along the path that its candidate lies on.
+                    if step3.follow.is_none()
+                        && step3
+                            .settings
+                            .methods
+                            .iter()
+                            .any(|m| m.to_ascii_lowercase().contains("dimer"))
+                    {
+                        let axis = inputs_dir.join(format!("{name}_ts_guess_{}_axis.xyz", k + 1));
+                        let independent = config
+                            .workflow
+                            .as_ref()
+                            .is_some_and(|w| w.independent_paths);
+                        if write_path_direction(&result, independent, guess, &axis)? {
+                            extra.push((
+                                "follow_direction",
+                                JsonValue::String(axis.to_string_lossy().into_owned()),
+                            ));
+                            args = step_args(settings, &[guess], &extra, &[], OPTMAIN)?;
+                            step3 = OptmainConfig::from_args(&args)?;
+                        }
+                    }
                     result.effective_settings.insert(
                         format!("Step 3{label} · candidate {}", k + 1),
                         super::autots_settings::optimization(&step3),
@@ -2779,7 +2883,13 @@ pub fn run_with(
                     &["step4b_opt_method"],
                     OPTMAIN,
                 )?;
-                let irc = OptmainConfig::from_args(&args)?;
+                let mut irc = OptmainConfig::from_args(&args)?;
+                // The start is a transition state of step 3: where its Hessian (or, without an
+                // exact one, the curvature measured from gradients) says otherwise, there is no
+                // IRC to follow.
+                if let Some(path) = &mut irc.irc {
+                    path.transition_state_only = true;
+                }
                 result.effective_settings.insert(
                     format!("Step 4 · IRC {}", k + 1),
                     super::autots_settings::optimization(&irc),

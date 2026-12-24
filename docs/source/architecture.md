@@ -41,6 +41,7 @@ Lower layers never use higher ones. A module may use any module below it.
        autots*.rs (run_autots: the workflows of structures and of plain variables, their page)
        mapper*.rs (run_mapper: settings, jobs, minima, states, remap, merge, kinetics, the page)
        run_kinetics.rs (run_kinetics and run_rcmc)  automecp*.rs (run_automecp, its page)
+       edamain.rs (energy decomposition of fragments)
        etmain.rs (electron transfer: EDEEL within a molecule, charge hopping)
        pair_settings.rs (nebmain's and BITSS's options for the registry of two-point methods)
        variable_cell.rs (-vc)  follow.rs (-follow: the direction a TS search starts along)
@@ -63,6 +64,7 @@ Lower layers never use higher ones. A module may use any module below it.
        pair_search/ (the registry of two-point methods; the options of the members that are
        commands, nebmain's and BITSS's, come from cli with each run: SearchRun::commands)
        chain*.rs dmf.rs (the chain methods of nebmain)
+       fragment_analysis.rs (edamain, -eda)
        electron_transfer.rs (etmain -et_method edeel)  hopping.rs (etmain -et_method hopping)
        confsearch/ (the conformation search: MultiOptPy's AFIR sampling, iMTD-GC, the
        conformers of transition states; jobs and output through traits)

@@ -679,6 +679,28 @@ fn phonons_of_copper_from_a_supercell() {
     let step = dos[1].0 - dos[0].0;
     let integral: f64 = dos.iter().map(|(_, d)| d * step).sum();
     assert!((integral - 12.0).abs() < 0.05, "{integral}");
+    // A wider Gaussian of every mode: a lower highest point, the same number of branches.
+    let wide = config_from_cli(&[
+        &xyz,
+        "-os",
+        "emt",
+        "-phonon_supercell",
+        "2",
+        "2",
+        "2",
+        "-phonon_mesh",
+        "2",
+        "2",
+        "2",
+        "-phonon_dos_width",
+        "20",
+    ])
+    .unwrap();
+    let wide = run_with(&wide, &dir, None, &CalculatorRegistry::native()).unwrap();
+    let wide = &wide[0].phonons.as_ref().unwrap().density_of_states;
+    let top = |d: &[(f64, f64)]| d.iter().map(|x| x.1).fold(0.0, f64::max);
+    assert!(top(wide) < 0.7 * top(dos), "{} {}", top(wide), top(dos));
+    assert!(config_from_cli(&[&xyz, "-phonon_dos_width", "0"]).is_err());
     // Eight wave vectors: all modes but the three acoustic ones at the zone centre, and a
     // heat capacity near that of Dulong and Petit, 3 k per atom, at 298 K.
     let thermo = phonons.thermo.as_ref().unwrap();
@@ -806,8 +828,26 @@ fn a_symmetric_start_reaches_a_stationary_point_of_the_seam() {
         "{report}"
     );
     assert!(!log.contains("Check of the branching plane"));
-    // With it (the default) the search is sent on and ends at a minimum of the seam.
+    let mean = |report: &str| -> f64 {
+        let line = report.lines().find(|l| l.contains("mean")).unwrap();
+        line.split_whitespace()
+            .next_back()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    // With it (the default) the search is sent on and ends at a minimum of the seam. Along the
+    // asymmetric stretch the gap opens with the square of the displacement alone: the states do
+    // not interact there, and right at the crossing the check says so.
     let (report, log) = run(&[]);
+    assert!(log.contains("the search goes on with this branching plane"));
+    assert!(report.contains("a minimum of the seam"), "{report}");
+    assert!(report.contains("states that do not interact"), "{report}");
+    let lowest = mean(&report);
+    // By projection the search ends a little beside it, where it still takes two directions (from
+    // the unit matrix; from the model it goes to a higher minimum of the seam, at -4.01).
+    let (report, log) = run(&["-constraint_method", "projection", "-modelhess", "identity"]);
+    assert!((mean(&report) - lowest).abs() < 3e-6, "{report}");
     assert!(
         log.contains("the search goes on with this branching plane"),
         "{log}"
@@ -1027,4 +1067,97 @@ fn the_vibrations_of_a_hessian_that_is_read() {
         assert!((a - 2.0 * b).abs() < 1e-3 * b, "{a} against twice {b}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Wavenumbers and infrared intensities (km/mol) of a run with `-ir`.
+fn infrared(dir: &Path, name: &str, text: &str, calculator: &str) -> Vec<(f64, f64)> {
+    let start = file(dir, name, text);
+    let cfg = config_from_cli(&[&start, "-os", calculator, "-ir"]).unwrap();
+    let out = run_with(&cfg, dir, None, &CalculatorRegistry::native()).unwrap();
+    let read = |file: &str| std::fs::read_to_string(out[0].directory.join(file)).unwrap();
+    assert!(read("normal_modes.txt").contains("IR intens [km/mol]"));
+    let rows: Vec<(f64, f64)> = read("infrared.csv")
+        .lines()
+        .skip(1)
+        .map(|l| {
+            let f: Vec<f64> = l.split(',').map(|v| v.parse().unwrap()).collect();
+            (f[1], f[2])
+        })
+        .collect();
+    let molden = std::fs::read_dir(&out[0].directory)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|e| e == "molden"))
+        .unwrap();
+    let molden = std::fs::read_to_string(molden).unwrap();
+    let back = mopt_rs::io::molden::read_molden(&molden).unwrap();
+    assert!(!back.orbitals.is_empty(), "{calculator}: no orbitals");
+    let modes = back.modes.unwrap();
+    assert_eq!(modes.infrared.unwrap().len(), modes.wavenumbers.len());
+    rows
+}
+
+#[test]
+fn the_hessian_is_written_for_a_later_run() {
+    let dir = scratch("save_hessian");
+    let water = "3\n\nO 0.0 0.0 0.117\nH 0.0 0.757 -0.469\nH 0.0 -0.757 -0.469\n";
+    let start = file(&dir, "w.xyz", water);
+    let run = |extra: &[&str]| {
+        let args = [&[start.as_str(), "-os", "gfn2xtb"][..], extra].concat();
+        let cfg = config_from_cli(&args).unwrap();
+        let out = run_with(&cfg, &dir, None, &CalculatorRegistry::native()).unwrap();
+        let modes = std::fs::read_to_string(out[0].directory.join("normal_modes.txt")).unwrap();
+        (out[0].directory.join("hessian.npy"), modes)
+    };
+    let (none, usual) = run(&[]);
+    assert!(!none.exists());
+    let (written, modes) = run(&["-save_hessian"]);
+    assert_eq!(modes, usual);
+    let (_, again) = run(&["-ih", written.to_str().unwrap()]);
+    assert_eq!(again, usual);
+}
+
+#[test]
+fn infrared_intensities_follow_the_dipole_moment() {
+    let dir = scratch("infrared");
+    let water = "3\n\nO 0.0 0.0 0.117\nH 0.0 0.757 -0.469\nH 0.0 -0.757 -0.469\n";
+    let carbon_dioxide = "3\n\nC 0.0 0.0 0.0\nO 0.0 0.0 1.16\nO 0.0 0.0 -1.16\n";
+    // Differences of the dipole moments and gradients of tblite 0.4 (reference_infrared.py).
+    for (calculator, reference) in [
+        (
+            "gfn1xtb",
+            [(1464.05, 235.237), (3696.68, 46.569), (3795.55, 46.637)],
+        ),
+        (
+            "gfn2xtb",
+            [(1557.22, 132.947), (3672.99, 14.566), (3684.13, 6.059)],
+        ),
+    ] {
+        let rows = infrared(&dir, "w.xyz", water, calculator);
+        let last = &rows[rows.len() - 3..];
+        for ((w, i), (w0, i0)) in last.iter().zip(&reference) {
+            assert!((w - w0).abs() < 0.5, "{calculator}: {w} {w0}");
+            assert!((i - i0).abs() < 0.01 * i0 + 0.01, "{calculator}: {i} {i0}");
+        }
+    }
+    // The symmetric stretch of carbon dioxide does not change its dipole moment.
+    for calculator in ["gfn0xtb", "gfn2xtb", "gxtb"] {
+        let rows = infrared(&dir, "c.xyz", carbon_dioxide, calculator);
+        let last = &rows[rows.len() - 2..];
+        assert!(last[0].1 < 1e-4, "{calculator}: {last:?}");
+        assert!(last[1].1 > 100.0, "{calculator}: {last:?}");
+    }
+    let start = file(&dir, "w.xyz", water);
+    // Refused before the Hessian is computed, or already as options.
+    let cfg = config_from_cli(&[&start, "-os", "gfnff", "-ir"]).unwrap();
+    let e = run_with(&cfg, &dir, None, &CalculatorRegistry::native()).unwrap_err();
+    assert!(e.to_string().contains("no infrared intensities"), "{e}");
+    for extra in [&["-es", "1"][..], &["-path"], &["-partial_atoms", "1"]] {
+        let args = [&[start.as_str(), "-os", "gfn2xtb", "-ir"][..], extra].concat();
+        assert!(config_from_cli(&args)
+            .unwrap_err()
+            .to_string()
+            .contains("-ir"));
+    }
 }

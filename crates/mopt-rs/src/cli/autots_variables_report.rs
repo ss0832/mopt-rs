@@ -582,6 +582,7 @@ pub fn write(
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AutoTS {name}</title>
 <style>{style}
@@ -636,8 +637,14 @@ pub fn write(
         evaluations = super::autots_report::evaluations_table(result),
         map = map_svg(run, objective),
         settings = escape(&super::autots_settings::text(&result.effective_settings)),
-        work = escape(&result.directory.display().to_string()),
+        work = escape(
+            &result
+                .directory
+                .file_name()
+                .map_or_else(|| ".".to_string(), |n| n.to_string_lossy().into_owned())
+        ),
     );
+    let html = crate::core_infra::paths::relative_to(&html, &result.directory);
     std::fs::write(path, html)?;
     Ok(())
 }

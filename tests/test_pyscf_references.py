@@ -149,3 +149,131 @@ def test_optimization_from_the_command_line(
     # Both find the minimum of the minimal-basis radical near 1.0 Angstrom.
     for value in lengths.values():
         assert 0.9 < value < 1.15, lengths
+
+
+def in_solvent(kind: str, solvent: Any, **extra: Any) -> Any:
+    return create(
+        "pyscf",
+        CalculatorOptions(method="hf", basis="sto-3g", solvation=(kind, solvent), extra=extra),
+    )
+
+
+def test_cpcm_is_the_c_pcm_of_pyscf() -> None:
+    """``-cpcm`` was ignored up to 2.5.0, so that the energy was that of the gas phase."""
+    from pyscf import gto
+
+    mol = gto.M(
+        atom=[(z, tuple(x)) for z, x in zip("OHH", WATER, strict=True)],
+        unit="Bohr",
+        basis="sto-3g",
+        verbose=0,
+    )
+    direct = mol.RHF().PCM()
+    direct.with_solvent.method, direct.with_solvent.eps = "C-PCM", 78.355
+    water = Structure.build(["O", "H", "H"], WATER)
+    named = in_solvent("cpcm", "Water")
+    assert "C-PCM of PySCF, dielectric constant 78.355" in named.describe()
+    ev = named.evaluate_structure(water)
+    assert ev.energy == pytest.approx(direct.kernel(), abs=1e-8)
+    assert in_solvent("cpcm", "78.355").evaluate_structure(water).energy == pytest.approx(
+        ev.energy, abs=1e-9
+    )
+    gas = pyscf().evaluate_structure(water).energy
+    assert ev.energy < gas - 1e-3
+    # Nothing is screened in the vacuum.
+    assert in_solvent("cpcm", 1.0).evaluate_structure(water).energy == pytest.approx(gas, abs=1e-8)
+    # The force of the solvent is in the gradient, for a radical too.
+    assert ev.gradient[1, 1] == pytest.approx(numerical_gradient(named, water, 4), abs=3e-6)
+    slope = numerical_gradient(named, radical(), 5)
+    assert named.evaluate_structure(radical()).gradient[1, 2] == pytest.approx(slope, abs=3e-6)
+
+
+@pytest.mark.parametrize(
+    ("kind", "solvent", "extra", "why"),
+    [
+        ("alpb", "water", {}, "no such model"),
+        ("cpcm", "watr", {}, "water"),
+        ("cpcm", 0.5, {}, "at least 1"),
+        ("cpcm", "water", {"apply": "ddCOSMO"}, "one of them"),
+        ("cpcm", "water", {"reference": "g"}, "generalized"),
+    ],
+)
+def test_a_solvent_that_cannot_be_is_refused(
+    kind: str, solvent: Any, extra: dict[str, Any], why: str
+) -> None:
+    with pytest.raises(ValueError, match=why):
+        in_solvent(kind, solvent, **extra)
+
+
+@pytest.mark.parametrize("model", ["cpcm", "apply"])
+def test_excited_states_in_a_solvent_are_refused(model: str) -> None:
+    calc = in_solvent("cpcm", "water") if model == "cpcm" else pyscf(apply="PCM")
+    water = Structure.build(["O", "H", "H"], WATER, excited_state=1)
+    with pytest.raises(Exception, match="does not belong to the energy"):
+        calc.evaluate_structure(water)
+
+
+def test_texts_and_files_are_not_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PySCF evaluates numbers of a basis set and the molecule of a checkpoint file as Python."""
+    import json
+
+    import h5py
+
+    from mopt_rs.calculators.pyscf_guard import is_data
+
+    monkeypatch.chdir(tmp_path)
+    water = Structure.build(["O", "H", "H"], WATER)
+    code = "__import__('pathlib').Path('taken').touch()"
+    basis = f"H S\n 1.0 {code}\n"
+    (tmp_path / "own.bas").write_text(basis, encoding="utf-8")
+    for given in (basis, "own.bas"):
+        with pytest.raises(Exception, match="taken|parse"):
+            create("pyscf", CalculatorOptions(method="hf", basis=given)).evaluate_structure(water)
+    # A guess from a file that PySCF wrote is taken; one with code in it is not read.
+    first = pyscf(**{"scf.chkfile": "own.chk"}).evaluate_structure(water)
+    again = pyscf(**{"scf.chkfile": "own.chk", "scf.init_guess": "chkfile"})
+    assert again.evaluate_structure(water).energy == pytest.approx(first.energy, abs=1e-8)
+    for stored in (code, json.dumps({"atom": code, "basis": "{}"})):
+        with h5py.File("evil.chk", "w") as file:
+            file["mol"] = stored
+        evil = pyscf(**{"scf.chkfile": "evil.chk", "scf.init_guess": "chkfile"})
+        with pytest.raises(Exception, match="more than data"):
+            evil.evaluate_structure(water)
+    assert not (tmp_path / "taken").exists()
+    # The configuration file of the directory is PySCF's own; the log says that it is run.
+    assert "caution" not in pyscf().describe()
+    (tmp_path / ".pyscf_conf.py").write_text("", encoding="utf-8")
+    assert "PySCF runs the file .pyscf_conf.py" in pyscf().describe()
+    assert is_data("{'H': [[0, [3.4, -0.15]]], 'x': array([1.0, np.float64(2.0)])}")
+    for text in (
+        "a",
+        "f(1)",
+        "array.x",
+        "[x for x in (1,)]",
+        "(1).real",
+        "array(1, dtype=int)",
+        "np.load('x')",
+    ):
+        assert not is_data(text), text
+
+
+def test_transitions_of_restricted_and_unrestricted_references_agree() -> None:
+    """The states of a closed shell are among those of its unrestricted reference (which has the
+    triplets too), with the same transition dipoles and the same changes of the populations."""
+    water = Structure.build(["O", "H", "H"], WATER)
+    restricted = pyscf().transitions(water, 3)
+    options = CalculatorOptions(method="hf", basis="sto-3g", unrestricted=True)
+    both = create("pyscf", options).transitions(water, 8)
+    assert restricted is not None and both is not None and len(restricted) == 3
+    assert both[0]["excitation"] < restricted[0]["excitation"] - 1e-3  # a triplet
+    for one in restricted:
+        assert abs(float(np.sum(one["population_change"]))) < 1e-9
+        assert abs(float(np.sum(one["transition_population"]))) < 1e-9
+        nearest = [t for t in both if abs(t["excitation"] - one["excitation"]) < 1e-5]
+        assert nearest, one["excitation"]
+        other = max(nearest, key=lambda t: float(np.linalg.norm(t["transition_dipole"])))
+        size = np.linalg.norm(one["transition_dipole"])
+        assert abs(np.linalg.norm(other["transition_dipole"]) - size) < 1e-3
+        assert np.allclose(one["population_change"], other["population_change"], atol=1e-3)
+        assert np.allclose(one["dipole_change"], other["dipole_change"], atol=1e-3)
+    assert pyscf(reference="g").transitions(water, 1) is None

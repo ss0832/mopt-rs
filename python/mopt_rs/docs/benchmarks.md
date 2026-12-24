@@ -360,7 +360,7 @@ searches that both forms of a pair found; one pair took the fewest iterations in
 ## CCQN saddle-region step: RS-P-RFO vs RS-I-RFO (GFN2-xTB)
 
 Script: `tools/bench/ccqn_xtb.py` (mopt-rs driven from Python, GFN2-xTB through tblite,
-finite-difference Hessians for `-fc`). Protocol of Wu and Wang (J. Chem. Theory Comput. 2025):
+finite-difference Hessians for `-fc`). Protocol of Wu and Wang (J. Chem. Theory Comput. 2025, 21, 9054):
 for each reaction a reference transition state (TS) is located (AFIR path from the reactant,
 highest point refined with RS-I-RFO and exact Hessians), and CCQN starts from
 `TS + alpha (reactant - TS)` with `alpha` = 0.1, 0.3, 0.5, using the reactive bonds as the axis

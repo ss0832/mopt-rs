@@ -41,7 +41,11 @@ fn floats(v: &JsonValue) -> Vec<f64> {
 fn first_divergence(file: &str, tol: f64) -> (Option<usize>, usize) {
     let g = golden(file);
     let args: Vec<String> = g.get("arguments").unwrap().as_string_vec().unwrap();
-    let mut settings = OptimizerSettings::default();
+    // MultiOptPy starts from the unit matrix.
+    let mut settings = OptimizerSettings {
+        start_from_model: false,
+        ..OptimizerSettings::default()
+    };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {

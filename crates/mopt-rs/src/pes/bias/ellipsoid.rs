@@ -24,7 +24,7 @@
 use std::f64::consts::PI;
 
 use super::auxiliary::AuxiliaryBias;
-use super::engine::{norm, Clock, Geom};
+use super::engine::{lift, norm, real_sqrt, Clock, Geom};
 use crate::domain::{AtomId, Element};
 use crate::math::ad::Scalar;
 use crate::parameters::forcefield::{
@@ -32,6 +32,17 @@ use crate::parameters::forcefield::{
     uff_vdw_well_depth_hartree,
 };
 use crate::pes::term::Frame;
+
+/// Constants of an ellipsoid: its well depth, six semi-axes and distance.
+const PER_ELLIPSOID: usize = 8;
+
+/// The constants of ellipsoid `i`.
+fn own<T>(constants: &[T], i: usize) -> &[T] {
+    &constants[PER_ELLIPSOID * i..PER_ELLIPSOID * (i + 1)]
+}
+
+/// The frame of an ellipsoid and its center relative to its root.
+type Placed<T> = ([[T; 3]; 3], [T; 3]);
 
 /// Parameter set and combination rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,10 +132,58 @@ impl AsymmetricEllipsoids {
         }
     }
 
-    fn combined_sigma(&self, axis: f64, target: f64) -> f64 {
+    /// The energy of the atoms outside the ellipsoids at the coordinates `x` of `atoms`, with the
+    /// rotations `phi` and the constants `constants` (of every ellipsoid its well depth, semi-axes
+    /// and distance) as variables; that between the ellipsoids is not in it.
+    pub fn energy_at<T: Scalar>(&self, atoms: &[AtomId], x: &[T], phi: &[T], constants: &[T]) -> T {
+        let values: Vec<f64> = x.iter().map(|v| v.val()).collect();
+        let g = Geom::new(atoms, x, &values, None);
+        self.of_targets(&g, phi, constants, &self.frames(&g, constants))
+    }
+
+    /// The frame of every ellipsoid and its center relative to its root.
+    fn frames<T: Scalar>(&self, g: &Geom<'_, T>, constants: &[T]) -> Vec<Placed<T>> {
+        self.ellipsoids
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let b = g.d(e.axis_atom, e.root);
+                let nb = norm(b);
+                let u = b.map(|x| x / nb);
+                (frame(u), u.map(|x| x * own(constants, i)[7]))
+            })
+            .collect()
+    }
+
+    /// The energy between the ellipsoids and the atoms that feel them.
+    fn of_targets<T: Scalar>(
+        &self,
+        g: &Geom<'_, T>,
+        phi: &[T],
+        constants: &[T],
+        placed: &[Placed<T>],
+    ) -> T {
+        let mut energy = T::zero();
+        for (i, e) in self.ellipsoids.iter().enumerate() {
+            let (f, c) = &placed[i];
+            let own = own(constants, i);
+            for t in &self.targets[i] {
+                let d = g.d(t.atom, e.root);
+                let p = local(f, phi[i], std::array::from_fn(|k| d[k] - c[k]));
+                let r = ellipsoidal_distance(p, |k, pos| {
+                    self.combined_sigma(own[1 + 2 * k + usize::from(!pos)], t.sigma)
+                });
+                let eps = real_sqrt(real_sqrt(own[0] * T::from_f64(t.eps)) * T::from_f64(t.eps));
+                energy += lj_reduced(r, eps);
+            }
+        }
+        energy
+    }
+
+    fn combined_sigma<T: Scalar>(&self, axis: T, target: f64) -> T {
         match self.variant {
-            EllipsoidVariant::Gnb => (2f64.powf(14.0 / 6.0) * axis * target).sqrt(),
-            EllipsoidVariant::Uff => (axis + target).powf(7.0 / 6.0),
+            EllipsoidVariant::Gnb => real_sqrt(axis * T::from_f64(2f64.powf(14.0 / 6.0) * target)),
+            EllipsoidVariant::Uff => (axis + T::from_f64(target)).powf(7.0 / 6.0),
         }
     }
 }
@@ -153,10 +212,10 @@ fn local<T: Scalar>(f: &[[T; 3]; 3], phi: T, p: [T; 3]) -> [T; 3] {
 }
 
 /// `sqrt(sum (x_k / s_k)^2)` with the semi-axis chosen by the sign of each coordinate.
-fn ellipsoidal_distance<T: Scalar>(x: [T; 3], s: impl Fn(usize, bool) -> f64) -> T {
+fn ellipsoidal_distance<T: Scalar>(x: [T; 3], s: impl Fn(usize, bool) -> T) -> T {
     let mut acc = T::zero();
     for (k, xk) in x.iter().enumerate() {
-        let q = *xk / T::from_f64(s(k, xk.val() > 0.0));
+        let q = *xk / s(k, xk.val() > 0.0);
         acc += q * q;
     }
     acc.sqrt()
@@ -183,33 +242,34 @@ impl AuxiliaryBias for AsymmetricEllipsoids {
         self.ellipsoids.len()
     }
 
-    fn energy<T: Scalar>(&self, g: &Geom<'_, T>, phi: &[T], _clock: Clock) -> T {
-        // Frames and centers (relative to the roots).
-        let geo: Vec<([[T; 3]; 3], [T; 3])> = self
-            .ellipsoids
+    fn energy<T: Scalar>(&self, g: &Geom<'_, T>, phi: &[T], clock: Clock) -> T {
+        self.energy_with(g, phi, clock, &lift(&self.constants()))
+    }
+
+    /// The well depth, the six semi-axes and the distance of every ellipsoid, as they are written.
+    fn constants(&self) -> Vec<f64> {
+        self.ellipsoids
             .iter()
-            .map(|e| {
-                let b = g.d(e.axis_atom, e.root);
-                let nb = norm(b);
-                let u = b.map(|x| x / nb);
-                (frame(u), u.map(|x| x * T::from_f64(e.distance)))
+            .flat_map(|e| {
+                std::iter::once(e.eps)
+                    .chain(e.sigma)
+                    .chain(std::iter::once(e.distance))
             })
-            .collect();
-        let mut energy = T::zero();
-        for (i, e) in self.ellipsoids.iter().enumerate() {
-            let (f, c) = &geo[i];
-            for t in &self.targets[i] {
-                let d = g.d(t.atom, e.root);
-                let p = local(f, phi[i], std::array::from_fn(|k| d[k] - c[k]));
-                let r = ellipsoidal_distance(p, |k, pos| {
-                    self.combined_sigma(e.sigma[2 * k + usize::from(!pos)], t.sigma)
-                });
-                let eps = ((e.eps * t.eps).sqrt() * t.eps).sqrt();
-                energy += lj_reduced(r, T::from_f64(eps));
-            }
-        }
+            .collect()
+    }
+
+    fn energy_with<T: Scalar>(
+        &self,
+        g: &Geom<'_, T>,
+        phi: &[T],
+        _clock: Clock,
+        constants: &[T],
+    ) -> T {
+        let geo = self.frames(g, constants);
+        let own = |i: usize| own(constants, i);
+        let mut energy = self.of_targets(g, phi, constants, &geo);
         // Ellipsoid pairs: each center seen from the other ellipsoid.
-        let s76 = 2f64.powf(7.0 / 6.0);
+        let s76 = T::from_f64(2f64.powf(7.0 / 6.0));
         for i in 0..self.ellipsoids.len() {
             for j in i + 1..self.ellipsoids.len() {
                 let (ei, ej) = (&self.ellipsoids[i], &self.ellipsoids[j]);
@@ -221,11 +281,11 @@ impl AuxiliaryBias for AsymmetricEllipsoids {
                 let pj = local(&geo[i].0, phi[i], dji);
                 let pi = local(&geo[j].0, phi[j], dij);
                 let r_i =
-                    ellipsoidal_distance(pj, |k, pos| s76 * ei.sigma[2 * k + usize::from(!pos)]);
+                    ellipsoidal_distance(pj, |k, pos| s76 * own(i)[1 + 2 * k + usize::from(!pos)]);
                 let r_j =
-                    ellipsoidal_distance(pi, |k, pos| s76 * ej.sigma[2 * k + usize::from(!pos)]);
-                let eps = (ei.eps * ej.eps).sqrt();
-                energy += lj_reduced((r_i * r_j).sqrt(), T::from_f64(eps));
+                    ellipsoidal_distance(pi, |k, pos| s76 * own(j)[1 + 2 * k + usize::from(!pos)]);
+                let eps = real_sqrt(own(i)[0] * own(j)[0]);
+                energy += lj_reduced((r_i * r_j).sqrt(), eps);
             }
         }
         energy

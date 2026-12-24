@@ -3,7 +3,8 @@
 //! The tables live in `crate::parameters::gxtb` (generated from axtb 0.2.0's
 //! `crates/gxtb/tests/reference_v2/params/*.json`; spec §3). This module is the only place
 //! that knows their array names: every accessor names the array it reads. Element arguments
-//! are atomic numbers `z` (1 to 103; the revD4 accessors also take 104 to 118); `shell` is
+//! are atomic numbers `z` (1 to 103; the revD4 accessors also take 104 to 118; from
+//! [`super::caps::FIRST_KIND`] on the kinds of model substituents); `shell` is
 //! the index of the shell within its atom in q-vSZP order (0-based, [`super::basis`]); arrays
 //! `ps_*` are `[z - 1][shell]`, `pa_*` are `[z - 1]`, `pg_*` are `[l]`. Every table equals the
 //! corresponding array of gxtb-rs 0.5.2 (`data/parameters/*.tsv`) bit for bit, except
@@ -23,6 +24,7 @@
 
 use std::sync::OnceLock;
 
+use super::caps::{kind_of, CapParameter, Caps};
 use crate::error::{MoptError, MoptResult};
 use crate::parameters::gxtb as t;
 
@@ -36,10 +38,12 @@ pub const D4_FREQUENCIES: usize = 23;
 pub const D4_MAX_Z: u8 = 118;
 
 /// The g-xTB 2.0.1 parameter set.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct GxtbParams {
     /// Trapezoid weights of the revD4 frequency grid.
     d4_weights: [f64; D4_FREQUENCIES],
+    /// The model substituents ([`super::caps`]).
+    pub(super) caps: Caps,
 }
 
 /// The q-vSZP primitives of one shell (`tblite_basis_qvszp_mp_{exponents,coefficients,
@@ -125,12 +129,14 @@ impl GxtbParams {
         }
         Ok(PARAMS.get_or_init(|| GxtbParams {
             d4_weights: trapezoid_weights(&t::D4_FREQ),
+            caps: Caps::none(),
         }))
     }
 
-    /// Refuse elements without parameters.
+    /// Refuse elements without parameters. (The numbers of model substituents, [`super::caps`],
+    /// are made by [`Caps::numbers`] alone, for kinds there are.)
     pub fn check_element(z: u8) -> MoptResult<()> {
-        if (1..=MAX_Z).contains(&z) {
+        if (1..=MAX_Z).contains(&z) || kind_of(z).is_some() {
             Ok(())
         } else {
             Err(MoptError::unsupported(format!(
@@ -139,23 +145,29 @@ impl GxtbParams {
         }
     }
 
+    /// Index of an atom of the number `z` in the `[z - 1]` tables: that of its element.
+    #[inline]
+    fn at(&self, z: u8) -> usize {
+        e(self.element(z))
+    }
+
     // ---- basis (spec §3.3, v1.1 §3.2) ----
 
     /// Shells of the element: `pa_nshell`. They are the first `pa_nshell` q-vSZP shells, which
     /// are exactly the q-vSZP shells with `ps_reference_occ > 1e-12` that gxtb-rs keeps
     /// (`integrals/basis.rs` `build_shell_basis`; checked for every element by a test).
     pub fn n_shells(&self, z: u8) -> usize {
-        usize::from(t::PA_NSHELL[e(z)])
+        usize::from(t::PA_NSHELL[self.at(z)])
     }
 
     /// Angular momentum of a shell: `qvszp.ang_shell`.
     pub fn shell_l(&self, z: u8, shell: usize) -> usize {
-        usize::from(t::QVSZP_ANG_SHELL[e(z)][shell])
+        usize::from(t::QVSZP_ANG_SHELL[self.at(z)][shell])
     }
 
     /// Primitives of a shell: `qvszp.exponents`, `qvszp.c0`, `qvszp.c1` (`qvszp.n_prim`).
     pub fn qvszp_primitives(&self, z: u8, shell: usize) -> QvszpPrimitives<'_> {
-        let i = e(z);
+        let i = self.at(z);
         let n = usize::from(t::QVSZP_N_PRIM[i][shell]);
         QvszpPrimitives {
             exponents: &t::QVSZP_EXPONENTS[i][shell][..n],
@@ -167,7 +179,7 @@ impl GxtbParams {
     /// Weights `(k0, k1, k2, k3)` of the effective charge of the SCF basis:
     /// `qvszp.k0` (= 1), `qvszp.k1` (= k_q2), `qvszp.k2` (= k_cn), `qvszp.k3` (= k_qcn).
     pub fn qvszp_qeff_weights(&self, z: u8) -> [f64; 4] {
-        let i = e(z);
+        let i = self.at(z);
         [
             t::QVSZP_K0[i],
             t::QVSZP_K1[i],
@@ -178,43 +190,44 @@ impl GxtbParams {
 
     /// Radius of the basis CN (Bohr): `qvszp.cov_radii` (`qvszp_cov_radii`).
     pub fn basis_cn_radius(&self, z: u8) -> f64 {
-        t::QVSZP_COV_RADII[e(z)]
+        t::QVSZP_COV_RADII[self.at(z)]
     }
 
     /// Reference shell occupation `n0_l`: `ps_reference_occ`.
     pub fn reference_occupation(&self, z: u8, shell: usize) -> f64 {
-        t::PS_REFERENCE_OCC[e(z)][shell]
+        t::PS_REFERENCE_OCC[self.at(z)][shell]
     }
 
     /// Aufbau valence electrons of a shell `Z_l`: `ps_tb1_zeffsh` (integers stored as real).
     pub fn shell_valence_electrons(&self, z: u8, shell: usize) -> f64 {
-        t::PS_TB1_ZEFFSH[e(z)][shell]
+        t::PS_TB1_ZEFFSH[self.at(z)][shell]
     }
 
     // ---- coordination numbers (spec §2) ----
 
     /// Radius of the g-xTB CN (Bohr): `pa_cn_rcov`.
     pub fn cn_radius(&self, z: u8) -> f64 {
-        t::PA_CN_RCOV[e(z)]
+        t::PA_CN_RCOV[self.at(z)]
     }
 
     /// Radius of the revD4 CN (Bohr): `d4_covalent_rad_d3` (4/3 Pyykko radius, CODATA 2018;
     /// gxtb-rs `mctc_covrad_d3`). Z = 1 to 118.
     pub fn d4_cn_radius(&self, z: u8) -> f64 {
-        t::D4_COVALENT_RAD_D3[e(z)]
+        t::D4_COVALENT_RAD_D3[self.at(z)]
     }
 
     // ---- shared vdW pair radius (spec §3.2) ----
 
     /// Scale `s_A` of the shared vdW pair radius: `pa_rvdw_scale`.
     pub fn rvdw_scale(&self, z: u8) -> f64 {
-        t::PA_RVDW_SCALE[e(z)]
+        t::PA_RVDW_SCALE[self.at(z)]
     }
 
     /// The D3 pair radius `R^D3_AB` (Bohr): mctc-lib `vdwrad` (`VDW_RAD_PACKED`, Angstrom,
     /// packed lower triangle `hi (hi - 1) / 2 + lo - 1`) times `AATOAU`; symmetric. Bit for bit
     /// gxtb-rs `vdw_pair_radii_packed`.
     pub fn d3_pair_radius(&self, za: u8, zb: u8) -> f64 {
+        let (za, zb) = (self.element(za), self.element(zb));
         let (hi, lo) = (usize::from(za.max(zb)), usize::from(za.min(zb)));
         t::VDW_RAD_PACKED[(hi * (hi.saturating_sub(1)) / 2 + lo).saturating_sub(1)] * t::AATOAU
     }
@@ -223,23 +236,23 @@ impl GxtbParams {
 
     /// Self-energy `se_l` (Hartree): `ps_h0_selfenergy`.
     pub fn h0_selfenergy(&self, z: u8, shell: usize) -> f64 {
-        t::PS_H0_SELFENERGY[e(z)][shell]
+        t::PS_H0_SELFENERGY[self.at(z)][shell] + self.cap_value(z, CapParameter::Level)
     }
 
     /// CN slope of the self-energy (Hartree): `ps_h0_selfenergy_cn`.
     pub fn h0_selfenergy_cn(&self, z: u8, shell: usize) -> f64 {
-        t::PS_H0_SELFENERGY_CN[e(z)][shell]
+        t::PS_H0_SELFENERGY_CN[self.at(z)][shell]
     }
 
     /// Exponent scale of the H0 basis: `ps_h0_qvszp_exp_scal`.
     pub fn h0_exponent_scale(&self, z: u8, shell: usize) -> f64 {
-        t::PS_H0_QVSZP_EXP_SCAL[e(z)][shell]
+        t::PS_H0_QVSZP_EXP_SCAL[self.at(z)][shell]
     }
 
     /// Scales `(k0, k2, k3)` of the effective charge of the H0 basis:
     /// `pa_h0_qvszp_k0_scal`, `pa_h0_qvszp_k2_scal`, `pa_h0_qvszp_k3_scal` (k1 unscaled).
     pub fn h0_qeff_scales(&self, z: u8) -> [f64; 3] {
-        let i = e(z);
+        let i = self.at(z);
         [
             t::PA_H0_QVSZP_K0_SCAL[i],
             t::PA_H0_QVSZP_K2_SCAL[i],
@@ -249,17 +262,22 @@ impl GxtbParams {
 
     /// Distance-polynomial strength `kp_A`: `pa_h0_shpoly2`.
     pub fn h0_shpoly(&self, z: u8) -> f64 {
-        t::PA_H0_SHPOLY2[e(z)]
+        t::PA_H0_SHPOLY2[self.at(z)]
     }
 
     /// Diatomic-frame scales `(sigma, pi, delta)`: `ps_h0_diat_scale` (3 x 103).
     pub fn h0_diatomic_scales(&self, z: u8) -> [f64; 3] {
-        t::PS_H0_DIAT_SCALE[e(z)]
+        let [sigma, pi, delta] = t::PS_H0_DIAT_SCALE[self.at(z)];
+        [
+            sigma * self.cap_value(z, CapParameter::Sigma),
+            pi * self.cap_value(z, CapParameter::Pi),
+            delta,
+        ]
     }
 
     /// Anisotropy strength: `pa_h0_dip_scale`.
     pub fn h0_dipole_scale(&self, z: u8) -> f64 {
-        t::PA_H0_DIP_SCALE[e(z)]
+        t::PA_H0_DIP_SCALE[self.at(z)]
     }
 
     /// Radius of the distance polynomial (Bohr), tblite `get_rad`: `d4_covalent_rad_d3 * 0.75
@@ -267,50 +285,51 @@ impl GxtbParams {
     /// H 0.7615595574470001, F 0.9448629745, Ne 1.15273282889. Bit for bit gxtb-rs
     /// `pa_h0_anisotropy_radius` (another order of the factors is not).
     pub fn h0_radius(&self, z: u8) -> f64 {
+        let z = self.element(z);
         if let Some(&(_, r)) = t::H0_RAD_OVERRIDES.iter().find(|(zo, _)| *zo == z) {
             return r;
         }
         let [scale, aatoau, factor] = t::H0_RAD_FACTOR;
-        t::D4_COVALENT_RAD_D3[e(z)] * scale / aatoau * factor
+        t::D4_COVALENT_RAD_D3[self.at(z)] * scale / aatoau * factor
     }
 
     // ---- ACP (spec §4.6) ----
 
     /// Number of ACP projectors: `pa_nacp`.
     pub fn acp_count(&self, z: u8) -> usize {
-        usize::from(t::PA_NACP[e(z)])
+        usize::from(t::PA_NACP[self.at(z)])
     }
 
     /// Angular momentum of projector `k`: `pa_l_acp`.
     pub fn acp_l(&self, z: u8, k: usize) -> usize {
-        usize::from(t::PA_L_ACP[e(z)][k])
+        usize::from(t::PA_L_ACP[self.at(z)][k])
     }
 
     /// Weight of projector `k` (Hartree, signed): `ps_acp_level`.
     pub fn acp_level(&self, z: u8, k: usize) -> f64 {
-        t::PS_ACP_LEVEL[e(z)][k]
+        t::PS_ACP_LEVEL[self.at(z)][k] + self.cap_value(z, CapParameter::Acp(k))
     }
 
     /// Exponent of projector `k` (Bohr^-2): `ps_acp_exp`.
     pub fn acp_exponent(&self, z: u8, k: usize) -> f64 {
-        t::PS_ACP_EXP[e(z)][k]
+        t::PS_ACP_EXP[self.at(z)][k]
     }
 
     // ---- classical terms (spec §4.3, §4.4) ----
 
     /// Atomic increment (Hartree): `pa_increment`.
     pub fn increment(&self, z: u8) -> f64 {
-        t::PA_INCREMENT[e(z)]
+        t::PA_INCREMENT[self.at(z)]
     }
 
     /// Repulsion parameters `(alpha, roffset, zeff, cn, q, k1)`: `pa_rep_alpha`,
     /// `pa_rep_roffset`, `pa_rep_zeff`, `pa_rep_cn`, `pa_rep_q`, `pa_rep_k1`.
     pub fn repulsion(&self, z: u8) -> [f64; 6] {
-        let i = e(z);
+        let i = self.at(z);
         [
             t::PA_REP_ALPHA[i],
             t::PA_REP_ROFFSET[i],
-            t::PA_REP_ZEFF[i],
+            t::PA_REP_ZEFF[i] * self.cap_value(z, CapParameter::Repulsion),
             t::PA_REP_CN[i],
             t::PA_REP_Q[i],
             t::PA_REP_K1[i],
@@ -321,32 +340,32 @@ impl GxtbParams {
 
     /// First-order chemical potential `mu0_l`: `ps_tb1_ipea`.
     pub fn ipea(&self, z: u8, shell: usize) -> f64 {
-        t::PS_TB1_IPEA[e(z)][shell]
+        t::PS_TB1_IPEA[self.at(z)][shell] + self.cap_value(z, CapParameter::Potential)
     }
 
     /// CN factor of the first order: `pa_tb1_ipea_cn`.
     pub fn ipea_cn(&self, z: u8) -> f64 {
-        t::PA_TB1_IPEA_CN[e(z)]
+        t::PA_TB1_IPEA_CN[self.at(z)]
     }
 
     /// Shell factor of the second-order Hubbard parameter: `ps_tb2_shell_hubbard`.
     pub fn shell_hubbard(&self, z: u8, shell: usize) -> f64 {
-        t::PS_TB2_SHELL_HUBBARD[e(z)][shell]
+        t::PS_TB2_SHELL_HUBBARD[self.at(z)][shell]
     }
 
     /// Element hardness (factor of `U^(2)` and `U^x`): `pa_hubbard_parameter`.
     pub fn hubbard(&self, z: u8) -> f64 {
-        t::PA_HUBBARD_PARAMETER[e(z)]
+        t::PA_HUBBARD_PARAMETER[self.at(z)]
     }
 
     /// CN factor of the second-order Hubbard parameter: `pa_tb2_hubbard_cn`.
     pub fn hubbard_cn(&self, z: u8) -> f64 {
-        t::PA_TB2_HUBBARD_CN[e(z)]
+        t::PA_TB2_HUBBARD_CN[self.at(z)]
     }
 
     /// Third-order Hubbard derivative `Gamma_A`: `pa_tb3_hubbard_derivs`.
     pub fn hubbard_derivative(&self, z: u8) -> f64 {
-        t::PA_TB3_HUBBARD_DERIVS[e(z)]
+        t::PA_TB3_HUBBARD_DERIVS[self.at(z)]
     }
 
     /// Third-order shell factors by `l`: `pg_tb3_kshell` = (1, 1.15, 1.3, 1.45).
@@ -361,31 +380,31 @@ impl GxtbParams {
 
     /// CN scale of the AES dipoles: `pa_aes_dip_scale`.
     pub fn aes_dipole_scale(&self, z: u8) -> f64 {
-        t::PA_AES_DIP_SCALE[e(z)]
+        t::PA_AES_DIP_SCALE[self.at(z)]
     }
 
     /// Spin scale `k^W_A`: `pa_wll_scale`.
     pub fn spin_scale(&self, z: u8) -> f64 {
-        t::PA_WLL_SCALE[e(z)]
+        t::PA_WLL_SCALE[self.at(z)]
     }
 
     /// Spin constant `W0_{l l'}` (Hartree) by angular momenta: `spin_constants_wb97mv`
     /// (packed ss, sp, sd, sf, pp, pd, pf, dd, df, ff; `spin_lidx`); unscaled (gxtb-rs
     /// `spin_coupling_value` multiplies by `pa_wll_scale`).
     pub fn spin_constant(&self, z: u8, l: usize, lp: usize) -> f64 {
-        t::SPIN_CONSTANTS_WB97MV[e(z)][packed_l(&t::SPIN_LIDX, l, lp)]
+        t::SPIN_CONSTANTS_WB97MV[self.at(z)][packed_l(&t::SPIN_LIDX, l, lp)]
     }
 
     // ---- exchange (spec §4.13, §4.13.1, §4.14) ----
 
     /// Shell factor of the exchange Hubbard parameter: `ps_fock_shell_hubbard`.
     pub fn exchange_shell_hubbard(&self, z: u8, shell: usize) -> f64 {
-        t::PS_FOCK_SHELL_HUBBARD[e(z)][shell]
+        t::PS_FOCK_SHELL_HUBBARD[self.at(z)][shell]
     }
 
     /// Averaging exponent `xi_l`: `ps_fock_avg_exp`.
     pub fn exchange_average_exponent(&self, z: u8, shell: usize) -> f64 {
-        t::PS_FOCK_AVG_EXP[e(z)][shell]
+        t::PS_FOCK_AVG_EXP[self.at(z)][shell]
     }
 
     /// Off-diagonal factors `G_l`: `pg_fock_offdiag_l` = (0.05, 2.5, 2.5, 2.5).
@@ -401,12 +420,12 @@ impl GxtbParams {
     /// Onsite exchange integral `Lambda0_{l l'}` (Hartree): `onecxints` (103 x 10, packed with
     /// `onecxints_lidx`, `ss` = 0).
     pub fn onsite_exchange(&self, z: u8, l: usize, lp: usize) -> f64 {
-        t::ONECXINTS[e(z)][packed_l(&t::ONECXINTS_LIDX, l, lp)]
+        t::ONECXINTS[self.at(z)][packed_l(&t::ONECXINTS_LIDX, l, lp)]
     }
 
     /// Bond-order correction `(cscale, crad)`: `pa_fock_cscale`, `pa_fock_crad`.
     pub fn bond_order(&self, z: u8) -> [f64; 2] {
-        let i = e(z);
+        let i = self.at(z);
         [t::PA_FOCK_CSCALE[i], t::PA_FOCK_CRAD[i]]
     }
 
@@ -416,7 +435,7 @@ impl GxtbParams {
     /// rvdw_scale)`: `eeqbc.{chi, eta, rad, kcnchi, kqchi, cap, cov_radii, avg_cn,
     /// rvdw_scale}`.
     pub fn eeqbc(&self, z: u8) -> [f64; 9] {
-        let i = e(z);
+        let i = self.at(z);
         [
             t::EEQBC_CHI[i],
             t::EEQBC_ETA[i],
@@ -437,36 +456,36 @@ impl GxtbParams {
     /// `PAULING_EN` differs for Fr and the actinides only because it applies these overrides
     /// in code.
     pub fn eeqbc_electronegativity(&self, z: u8) -> f64 {
-        t::PAULING_EN[e(z)]
+        t::PAULING_EN[self.at(z)]
     }
 
     // ---- revD4 (spec §4.15, v1.1 §4.15); Z = 1 to 118 ----
 
     /// `sqrt(Z) <r4>/<r2>` of dftd4: `d4_sqrt_z_r4_over_r2` (gxtb-rs `r4r2`).
     pub fn d4_r4r2(&self, z: u8) -> f64 {
-        t::D4_SQRT_Z_R4_OVER_R2[e(z)]
+        t::D4_SQRT_Z_R4_OVER_R2[self.at(z)]
     }
 
     /// Charge function `a + b tanh(c q + d)`: `d4_tanh_params`.
     pub fn d4_tanh(&self, z: u8) -> [f64; 4] {
-        t::D4_TANH_PARAMS[e(z)]
+        t::D4_TANH_PARAMS[self.at(z)]
     }
 
     /// Pair weighting factor of the Gaussian CN weights: `d4_weight_factors` (symmetric).
     pub fn d4_weight_factor(&self, za: u8, zb: u8) -> f64 {
-        t::D4_WEIGHT_FACTORS[e(zb)][e(za)]
+        t::D4_WEIGHT_FACTORS[self.at(zb)][self.at(za)]
     }
 
     /// Reference systems of an element: `d4srev_refn`.
     pub fn d4_reference_count(&self, z: u8) -> usize {
-        usize::from(t::D4SREV_REFN[e(z)])
+        usize::from(t::D4SREV_REFN[self.at(z)])
     }
 
     /// Reference `r`: `(refcovcn, refcn, gxtbq, gxtbh, hcount, ascale, refsys)` from
     /// `d4srev_refcovcn`, `d4srev_refcn`, `d4srev_gxtbq`, `d4srev_gxtbh`, `d4srev_hcount`,
     /// `d4srev_ascale`, `d4srev_refsys` (the 1-based secondary system, 0 for none, as a real).
     pub fn d4_reference(&self, z: u8, r: usize) -> [f64; 7] {
-        let i = e(z);
+        let i = self.at(z);
         [
             t::D4SREV_REFCOVCN[i][r],
             t::D4SREV_REFCN[i][r],
@@ -480,7 +499,7 @@ impl GxtbParams {
 
     /// Polarizability of reference `r` on the frequency grid: `d4srev_alphaiw`.
     pub fn d4_alpha(&self, z: u8, r: usize) -> &[f64] {
-        &t::D4SREV_ALPHAIW[e(z)][r]
+        &t::D4SREV_ALPHAIW[self.at(z)][r]
     }
 
     /// Polarizability of secondary system `system` (1-based, the `refsys` of a reference) and

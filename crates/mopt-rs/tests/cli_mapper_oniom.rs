@@ -77,6 +77,9 @@ fn hydroxy_dihedral(core: &mopt_rs::domain::MolecularSystem) -> f64 {
     dihedral([at(0), at(1), at(2), at(3)])
 }
 
+/// The environment is relaxed to a tenth of the default tolerance, the setting of
+/// `docs/source/oniom.md` for a core gradient that is too noisy: at the default a relaxation leaves
+/// up to 6e-4 Hartree/Bohr in the gradient of this core, more than the limits of a transition state.
 fn settings(extra: &str) -> String {
     format!(
         r#"{{
@@ -88,16 +91,31 @@ fn settings(extra: &str) -> String {
     "active_atoms": [4, 1]{extra}
   }},
   "top_n_candidates": 1,
-  "step1_settings": {{"othersoft": "gfn1xtb", "NSTEP": 300, "oniom_flag": ["1-7", "auto", "gfnff"]}},
-  "step2_settings": {{}}, "step3_settings": {{"othersoft": "gfn1xtb", "NSTEP": 200, "calc_exact_hess": 5, "oniom_flag": ["1-7", "auto", "gfnff"]}},
+  "step1_settings": {{"othersoft": "gfn1xtb", "NSTEP": 300, "oniom_flag": ["1-7", "auto", "gfnff"], "oniom_options": ["micro_tolerance_factor=0.1"]}},
+  "step2_settings": {{}}, "step3_settings": {{"othersoft": "gfn1xtb", "NSTEP": 200, "calc_exact_hess": 5, "oniom_flag": ["1-7", "auto", "gfnff"], "oniom_options": ["micro_tolerance_factor=0.1"]}},
   "step4_settings": {{
     "othersoft": "gfn1xtb",
     "NSTEP": 400,
-    "oniom_flag": ["1-7", "auto", "gfnff"],
+    "oniom_flag": ["1-7", "auto", "gfnff"], "oniom_options": ["micro_tolerance_factor=0.1"],
     "intrinsic_reaction_coordinates": ["0.1", "300", "lqa"]
   }}
 }}"#
     )
+}
+
+/// `settings` without the layers and their options.
+fn without_oniom(settings: &str) -> String {
+    let mut plain = settings.to_string();
+    for key in [
+        "\"oniom_flag\": [\"1-7\", \"auto\", \"gfnff\"]",
+        "\"oniom_options\": [\"micro_tolerance_factor=0.1\"]",
+    ] {
+        plain = plain
+            .replace(&format!(", {key}"), "")
+            .replace(&format!("{key},"), "");
+    }
+    assert!(!plain.contains("oniom_"), "{plain}");
+    plain
 }
 
 fn config(dir: &Path, extra: &str, args: &[&str]) -> MoptResultConfig {
@@ -328,10 +346,7 @@ fn what_an_oniom_network_does_not_take_is_refused_by_name() {
         assert!(message.contains(said), "{extra}: {message}");
     }
     // identity_scope without ONIOM.
-    let plain = settings(", \"identity_scope\": \"high\"")
-        .replace(", \"oniom_flag\": [\"1-7\", \"auto\", \"gfnff\"]", "")
-        .replace("\"oniom_flag\": [\"1-7\", \"auto\", \"gfnff\"],", "");
-    assert!(!plain.contains("oniom_flag"), "{plain}");
+    let plain = without_oniom(&settings(", \"identity_scope\": \"high\""));
     let cfg = dir.join("plain.json");
     std::fs::write(&cfg, plain).unwrap();
     let input = dir.join("enol_water2.xyz");
@@ -382,9 +397,7 @@ fn what_an_oniom_network_does_not_take_is_refused_by_name() {
         .unwrap_err()
         .to_string();
     assert!(e.contains("-fix holds atoms of the core"), "{e}");
-    let without = with_fix("11-13")
-        .replace(", \"oniom_flag\": [\"1-7\", \"auto\", \"gfnff\"]", "")
-        .replace("\"oniom_flag\": [\"1-7\", \"auto\", \"gfnff\"],", "");
+    let without = without_oniom(&with_fix("11-13"));
     let plain = parse(without, "fixed_plain").unwrap();
     assert!(plain.steps.held.is_empty());
     for c in [

@@ -18,7 +18,7 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-from mopt_rs.mcp import components, tables
+from mopt_rs.mcp import components, properties, tables
 from mopt_rs.mcp.jobs import JobManager
 from mopt_rs.mcp.paths import ToolError
 from mopt_rs.mcp.protocol import RpcError, invalid_params
@@ -65,6 +65,7 @@ def call(
         ),
         "job_result": lambda: jobs.result(_job_id(args)),
         "job_list": jobs.list,
+        "find_property": lambda: properties.find_property(jobs.sandbox, commands, args),
         "list_commands": lambda: components.list_commands(commands),
         "command_help": lambda: components.command_help(
             commands, args, jobs.program, jobs.sandbox.root

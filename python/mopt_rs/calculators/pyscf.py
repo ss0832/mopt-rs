@@ -26,6 +26,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
 import io
+import os
 from typing import Any
 
 import numpy as np
@@ -40,6 +41,11 @@ from mopt_rs.calculators.base import (
     missing_package,
 )
 from mopt_rs.calculators.program_options import ProgramSetup, set_path
+from mopt_rs.calculators.pyscf_guard import (
+    CONFIGURATION_FILE,
+    check_checkpoint,
+    disable_eval,
+)
 from mopt_rs.calculators.stability import StabilityReport
 
 __all__ = ["PySCFEngine", "REFERENCES"]
@@ -74,6 +80,7 @@ class PySCFEngine(Engine):
     ``mol_options`` are further ``gto.M`` keywords; ``apply`` names SCF methods called in order
     (``("ddCOSMO",)`` gives ``mf = mf.ddCOSMO()``); ``scf_options`` then set attributes, also
     along dotted paths (``{"with_solvent.eps": 78.4}``); ``setup`` hooks get the SCF object last.
+    ``dielectric`` puts the molecule into PySCF's C-PCM with that dielectric constant (``-cpcm``).
 
     ``reference`` chooses the kind of wavefunction: ``auto`` (restricted for closed shells,
     unrestricted for open ones or with ``unrestricted=True``), ``ro`` (restricted, that is
@@ -109,6 +116,7 @@ class PySCFEngine(Engine):
         scf_options: dict[str, Any] | None = None,
         mol_options: dict[str, Any] | None = None,
         apply: tuple[str, ...] = (),
+        dielectric: float | None = None,
         setup: ProgramSetup | None = None,
         n_states: int | None = None,
         verbose: int = 4,
@@ -146,6 +154,22 @@ class PySCFEngine(Engine):
         self.scf_options = dict(scf_options or {})
         self.mol_options = dict(mol_options or {})
         self.apply = tuple(apply)
+        self.dielectric = dielectric
+        if dielectric is not None:
+            if self.reference == "generalized":
+                raise ValueError(
+                    "pyscf: -cpcm and reference=g: the C-PCM of PySCF has no generalized "
+                    "wavefunctions"
+                )
+            self.notes = (
+                *self.notes,
+                f"solvent: C-PCM of PySCF, dielectric constant {dielectric:g} (electrostatics only)",
+            )
+        if os.path.isfile(CONFIGURATION_FILE):
+            self.notes = (
+                *self.notes,
+                f"caution: PySCF runs the file {CONFIGURATION_FILE} of the working directory",
+            )
         self.setup = setup or ProgramSetup()
         self.n_states = n_states
         self.verbose = verbose
@@ -165,6 +189,7 @@ class PySCFEngine(Engine):
             from pyscf import gto
         except ImportError as e:
             raise missing_package("pyscf", "pyscf") from e
+        disable_eval()
 
         state = structure.state
         kw: dict[str, Any] = {}
@@ -224,6 +249,10 @@ class PySCFEngine(Engine):
             mf = mf.x2c()
         if self.density_fit:
             mf = mf.density_fit()
+        if self.dielectric is not None:
+            mf = mf.PCM()
+            mf.with_solvent.method = "C-PCM"
+            mf.with_solvent.eps = self.dielectric
         for name in self.apply:
             method = getattr(mf, name, None)
             if not callable(method):
@@ -232,7 +261,10 @@ class PySCFEngine(Engine):
         mf.max_cycle = 500 + 5 * mol.natm
         for k, v in self.scf_options.items():
             set_path(mf, k, v)
-        return self.setup.run(mf)
+        mf = self.setup.run(mf)
+        if str(getattr(mf, "init_guess", "")).lower().startswith("chk"):
+            check_checkpoint(str(mf.chkfile))
+        return mf
 
     def _converged(self, structure: Structure) -> Any:
         """The converged SCF object of ``structure`` (started from the density of the last
@@ -477,6 +509,13 @@ class PySCFEngine(Engine):
                     printed = self._printed.getvalue()
             extra["output"] = printed
             return EngineResult(energy, gradient=grad, hessian=_flat_hessian(h), extra=extra)
+        if getattr(mf, "with_solvent", None) is not None:
+            # mf.TDA() of PySCF (2.9.0) leaves the solvent out of the response and of the gradient
+            # without a word: 0.016 Hartree/Bohr off for water in C-PCM, 0.012 in ddCOSMO.
+            raise NotImplementedError(
+                "excited states (TDA) in a solvent: PySCF leaves the solvent out of their gradient, "
+                "so that it does not belong to the energy"
+            )
         if kind in ("ro", "g"):
             raise NotImplementedError(
                 "excited states (TDA) need a restricted closed-shell or an unrestricted reference"

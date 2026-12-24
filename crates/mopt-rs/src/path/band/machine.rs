@@ -200,6 +200,10 @@ pub struct ImageValue {
     /// Hessian, when the relaxation asked for the Hessians of the images (an image without
     /// one keeps the Hessian it has).
     pub hessian: Option<Mat<f64>>,
+    /// Orthonormal directions (columns) that constraints hold at this image. The gradient has
+    /// no part along them; the direction of the chain is taken without them as well
+    /// ([`super::force::UpwindProjection::forces_held`]).
+    pub held: Option<Mat<f64>>,
 }
 
 impl ImageValue {
@@ -209,6 +213,7 @@ impl ImageValue {
             energy,
             gradient,
             hessian: None,
+            held: None,
         }
     }
 }
@@ -547,8 +552,10 @@ impl ChainRelaxation {
         let iteration = self.iteration;
         let energies: Vec<f64> = values.iter().map(|v| v.energy).collect();
         let mut gradients = Vec::with_capacity(images);
+        let mut held = Vec::with_capacity(images);
         let fixed = &self.settings.fixed_components;
         for (i, value) in values.into_iter().enumerate() {
+            held.push(value.held);
             if let (Some(rfo), Some(mut hessian)) = (self.rfo.as_mut(), value.hessian) {
                 // A fixed component does not move: its rows and columns couple nothing
                 // into the quasi-Newton steps of the others.
@@ -583,12 +590,13 @@ impl ChainRelaxation {
             }
             _ => None,
         };
-        let found = self.rule.forces_along(
+        let found = self.rule.forces_held(
             &self.chain,
             &energies,
             &gradients,
             iteration,
             carried.as_deref(),
+            &held,
         )?;
         let mut forces = found.forces;
         // On a ridge: every inner image is maximized along its transverse mode.
@@ -690,7 +698,37 @@ impl ChainRelaxation {
         }
 
         let compatibility = self.settings.compatibility;
+        // The profile on the models at the chain they were relaxed to, for the images that are
+        // gathered at its maxima.
+        let mut on_models: Option<(Vec<f64>, Vec<Col<f64>>)> = None;
+        let quadratic = self.rfo.as_ref().and_then(ChainRfo::quadratic);
         let mut steps = match (&mut self.rfo, self.settings.steepest_from) {
+            (Some(rfo), _) if quadratic.is_some() => {
+                let found = rfo.relax_on_models(
+                    &self.chain,
+                    &report.energies,
+                    &gradients,
+                    iteration,
+                    self.settings.kind,
+                    ends,
+                    &self.settings.fixed_components,
+                    &held,
+                    &quadratic.unwrap_or_default(),
+                )?;
+                let shortest = found.trust.iter().copied().fold(f64::INFINITY, f64::min);
+                let longest = found.trust.iter().copied().fold(0.0, f64::max);
+                report.notes.push(format!(
+                    "Quadratic models: {} passes, trusted to {shortest:.3} to {longest:.3} Bohr",
+                    found.passes
+                ));
+                on_models = Some((found.energies, found.gradients));
+                found
+                    .chain
+                    .iter()
+                    .zip(&self.chain)
+                    .map(|(to, from)| to - from)
+                    .collect()
+            }
             (Some(rfo), _) if compatibility == Compatibility::MultiOptPy => {
                 // The quasi-Newton steps pass the limits of the chain as vectors that are
                 // subtracted, with the gradients in the place of the forces (MultiOptPy).
@@ -844,6 +882,7 @@ impl ChainRelaxation {
         let due = |every: Option<usize>| {
             every.is_some_and(|n| n > 0 && iteration > 0 && iteration.is_multiple_of(n))
         };
+        // On the models the images have kept their shares of the length already.
         if due(self.settings.equal_spacing_every) {
             // Climbing images stay on their saddles.
             next = equal_spacing_between(
@@ -855,10 +894,14 @@ impl ChainRelaxation {
             report.redistributed = true;
         }
         if due(self.settings.predicted_maxima_every) {
+            let (energies, gradients) = match &on_models {
+                Some((e, g)) => (e, g),
+                None => (&report.energies, &gradients),
+            };
             next = gathered_at_predicted_maxima(
                 &next,
-                &report.energies,
-                &gradients,
+                energies,
+                gradients,
                 compatibility,
                 // MultiOptPy spreads the images evenly.
                 match compatibility {

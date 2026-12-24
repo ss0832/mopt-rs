@@ -95,11 +95,21 @@ fn from_blocks(lines: &[&str], start: usize, base: usize, what: &str) -> MoptRes
         let row = row - base;
         for (column, value) in columns.iter().zip(&values) {
             entries.push((row, *column, *value));
-            order = order.max(row + 1).max(column + 1);
+            order = order
+                .max(row.saturating_add(1))
+                .max(column.saturating_add(1));
         }
     }
     if order == 0 {
         return Err(MoptError::parse(format!("{what}: no rows of numbers")));
+    }
+    // A damaged row number must not decide how much memory is taken: the numbers read have to be
+    // enough for a triangle of that order.
+    if order.saturating_mul(order.saturating_add(1)) / 2 > entries.len() {
+        return Err(MoptError::parse(format!(
+            "{what}: {} numbers for {order} rows; some elements are missing",
+            entries.len()
+        )));
     }
     let mut h = Mat::<f64>::from_fn(order, order, |_, _| f64::NAN);
     for (r, c, value) in &entries {
@@ -234,6 +244,16 @@ pub fn read_hessian_file(path: impl AsRef<Path>) -> MoptResult<Mat<f64>> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// A damaged row number is an error, not a matrix of that size.
+    #[test]
+    fn a_row_number_beyond_the_numbers_is_an_error() {
+        for row in ["4000000000", "18446744073709551615", "7"] {
+            let text = format!("$hessian\n2\n 0 1\n 0 1.0 0.5\n {row} 0.5 1.0\n");
+            let e = parse_hessian_text(&text).unwrap_err().to_string();
+            assert!(e.contains("missing"), "{row}: {e}");
+        }
+    }
     use crate::io::npy::write_npy_matrix;
 
     /// A symmetric matrix of order 7 (more columns than one block of five or six).

@@ -86,11 +86,14 @@
 
 pub mod basis;
 pub mod calculator;
+pub mod cap_response;
+pub mod caps;
 pub mod cn;
 pub mod coulomb;
 pub mod cubic;
 pub mod density;
 pub mod dispersion;
+pub mod eda;
 pub mod eeqbc;
 pub mod exchange;
 pub mod exchange_tangent;

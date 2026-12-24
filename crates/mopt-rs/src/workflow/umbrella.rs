@@ -3,6 +3,8 @@
 //! one before), and the free-energy profile of the samples by WHAM and MBAR
 //! ([`crate::analysis::free_energy`]).
 //!
+//! Reference: Torrie, Valleau, J. Comput. Phys. 1977, 23, 187, doi:10.1016/0021-9991(77)90121-8.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.

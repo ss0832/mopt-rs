@@ -153,6 +153,90 @@ fn the_view_shows_the_minima_their_links_and_the_lowest_barriers() {
 }
 
 #[test]
+fn every_path_keeps_its_curve_when_the_page_is_full() {
+    // Many links with an IRC of 200 points each and a budget far below them: each keeps a curve,
+    // thinned alike, with its ends, its highest point and the transition state.
+    let mut net = network();
+    let h = Units::KCAL_MOL_TO_HARTREE;
+    let side = |name: &str| IrcSide {
+        name: name.to_string(),
+        arc_lengths: (1..=100).map(|i| 0.05 * f64::from(i)).collect(),
+        energies: (1..=100)
+            .map(|i| (10.0 - 0.09 * f64::from(i)) * h)
+            .collect(),
+        end: "converged".to_string(),
+        transverse: Vec::new(),
+    };
+    for e in &mut net.ts_edges {
+        e.irc.sides = vec![side("backward"), side("forward")];
+    }
+    let o = ReportOptions::parse(&["profile_points=30".to_string()]).unwrap();
+    let view = View::new(&net, o);
+    assert_eq!(view.profiles.len(), 3);
+    for (k, p) in &view.profiles {
+        assert!((5..=12).contains(&p.len()), "link {k}: {}", p.len());
+        assert!((p[0].0 + 5.0).abs() < 1e-9 && (p[p.len() - 1].0 - 5.0).abs() < 1e-9);
+        assert!(p.iter().any(|q| q.0 == 0.0), "link {k}");
+    }
+}
+
+#[test]
+fn the_structures_and_paths_of_a_run_are_one_archive() {
+    let net = network();
+    let dir = std::env::temp_dir().join(format!("mopt_mapper_zip_{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("paths")).unwrap();
+    std::fs::write(
+        dir.join("reaction_network.json"),
+        to_json(&net, JsonValue::empty_object()).to_string_pretty(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("paths/TS000004_irc.xyz"), "3\nts\nAr 0 0 0\n").unwrap();
+    let x = crate::cli::mapper_export::export(&dir).unwrap();
+    assert_eq!(x.counts, [4, 3, 0, 1]);
+    let bytes = std::fs::read(&x.file).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    for name in [
+        "EQ/EQ0.xyz",
+        "EQ/EQ3.xyz",
+        "TS/TS2.xyz",
+        "IRC/TS000004_irc.xyz",
+        "all_EQ.xyz",
+        "all_TS.xyz",
+        "nodes.csv",
+        "edges.csv",
+        "README.txt",
+    ] {
+        assert!(text.contains(name), "{name}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(crate::cli::mapper_export::export(&dir).is_err());
+}
+
+#[test]
+fn the_page_of_the_end_waits_for_the_other_files_of_the_run() {
+    let net = network();
+    let dir = std::env::temp_dir().join(format!("mopt_mapper_end_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut report = MapperReport::new(&dir, "test", "lj", "settings", ReportOptions::default())
+        .with_end_later();
+    let end = ExplorationEnd {
+        reason: Some("nothing is left to do".to_string()),
+        interrupted: false,
+    };
+    report.on_finish(&net, &end).unwrap();
+    assert!(!report.path().exists());
+    report.write_end(&net, Ok(&end)).unwrap();
+    let page = std::fs::read_to_string(report.path()).unwrap();
+    assert!(page.contains("The run ended: nothing is left to do"));
+    report
+        .write_end(&net, Err(&MoptError::calc("the program failed")))
+        .unwrap();
+    let page = std::fs::read_to_string(report.path()).unwrap();
+    assert!(page.contains("The run stopped with an error") && page.contains("the program failed"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_page_holds_its_figures_tables_and_data() {
     let net = network();
     let view = View::new(&net, ReportOptions::default());
@@ -888,6 +972,7 @@ fn the_populations_of_a_kinetics_are_shown_with_their_source() {
         time: 1e-9,
         temperature: 300.0,
         job: 0,
+        at_end: false,
         finished_jobs: 0,
         states: vec![
             (0, "EQ0".to_string(), 0.1),

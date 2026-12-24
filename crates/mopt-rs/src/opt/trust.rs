@@ -17,6 +17,7 @@ use crate::core_infra::log::python_float;
 use crate::domain::{Bohr, Hartree, Quantity};
 use faer::{Col, Mat};
 
+use crate::error::{MoptError, MoptResult};
 use crate::math::linalg::col_dot;
 
 /// User-facing trust-radius settings.
@@ -26,6 +27,32 @@ pub struct TrustSettings {
     pub max: Option<Quantity<Bohr>>,
     /// User minimum (`-mintr`, default 0.01 Bohr).
     pub min: Quantity<Bohr>,
+}
+
+impl TrustSettings {
+    /// The largest radius without `-tr` (Bohr).
+    const LARGEST: f64 = 0.5;
+
+    /// `self` when both radii are positive numbers and the smallest one is not above the largest.
+    pub fn checked(self) -> MoptResult<Self> {
+        let max = self.max.map(Quantity::value);
+        let min = self.min.value();
+        for (flag, value) in [("-tr", max), ("-mintr", Some(min))] {
+            if let Some(v) = value.filter(|v| !(*v > 0.0 && v.is_finite())) {
+                return Err(MoptError::config(format!(
+                    "{flag}: the trust radius must be positive, not {v} (Bohr)"
+                )));
+            }
+        }
+        let largest = max.unwrap_or(Self::LARGEST);
+        if min > largest {
+            return Err(MoptError::config(format!(
+                "-mintr {min}: the smallest trust radius is above the largest one, {largest} Bohr \
+                 (-tr)"
+            )));
+        }
+        Ok(self)
+    }
 }
 
 impl Default for TrustSettings {
@@ -90,7 +117,7 @@ impl OuterTrustRadius {
         Self {
             radius,
             min: settings.min.value(),
-            max: user_max.unwrap_or(0.5),
+            max: user_max.unwrap_or(TrustSettings::LARGEST),
             user_max,
             saddle_order,
             adaptive_enabled,
@@ -233,6 +260,26 @@ mod tests {
         assert_eq!(ts.radius().value(), 0.1);
         let s = t.cap(Col::from_fn(2, |i| [3.0, 4.0][i]));
         assert!((s[0] - 0.3).abs() < 1e-15 && (s[1] - 0.4).abs() < 1e-15);
+    }
+
+    #[test]
+    fn impossible_radii_are_refused() {
+        let check = |max: Option<f64>, min: f64| {
+            TrustSettings {
+                max: max.map(Quantity::new),
+                min: Quantity::new(min),
+            }
+            .checked()
+            .map_err(|e| e.to_string())
+        };
+        for v in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(check(Some(v), 0.01).unwrap_err().contains("-tr:"), "{v}");
+            assert!(check(None, v).unwrap_err().contains("-mintr:"), "{v}");
+        }
+        assert!(check(Some(0.05), 0.2).unwrap_err().contains("above"));
+        assert!(check(None, 0.9).unwrap_err().contains("above"));
+        assert!(check(Some(0.2), 0.1).is_ok() && check(Some(0.2), 0.2).is_ok());
+        assert!(TrustSettings::default().checked().is_ok());
     }
 
     #[test]

@@ -525,6 +525,7 @@ impl WithCrossings {
                 ),
                 stage: Stage::Biased,
                 terms: vec![("AFIR_pot_0".to_string(), Arc::new(term))],
+                along: None,
             },
             ctx.frames,
         )?;
@@ -691,6 +692,58 @@ pub fn refine_crossing(
     what: &str,
     outcome: &mut JobOutcome,
 ) -> MoptResult<bool> {
+    let mut at = start.clone();
+    let mut name = what.to_string();
+    let mut left = None;
+    // With crossing_mode_kill the search goes on down the seam from a saddle point on it, which
+    // stays among the crossing points of the job.
+    for round in 1..=SEAM_MODE_KILLS + 1 {
+        let last = round > SEAM_MODE_KILLS;
+        match crossing_point(states, job, ctx, other, &at, &name, (left, last), outcome)? {
+            Refined::Stopped => return Ok(false),
+            Refined::Done => return Ok(true),
+            Refined::GoOn(next, energy) => {
+                at = *next;
+                left = Some(energy);
+                name = format!("{what}, mode kill {round}");
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Displacements off saddle points on the seam at most from one start: as many as those of the
+/// mode kill of an optimization.
+const SEAM_MODE_KILLS: usize = 10;
+
+/// A search that left a saddle point on the seam has gone down it when its energy is lower by
+/// more than this (Hartree).
+pub const LOWER_ON_THE_SEAM: f64 = 1e-6;
+
+/// What became of one search for a crossing point.
+enum Refined {
+    /// The run was stopped.
+    Stopped,
+    /// Nothing goes on from it.
+    Done,
+    /// It ended at a saddle point on the seam of this energy (Hartree), and the search goes on
+    /// from this structure.
+    GoOn(Box<Configuration>, f64),
+}
+
+/// One search of [`refine_crossing`]; `left`: the energy of the saddle point on the seam it was
+/// sent on from, and whether it is the last one of the mode kill.
+#[allow(clippy::too_many_arguments)]
+fn crossing_point(
+    states: &[ElectronicState],
+    job: &Job,
+    ctx: &mut JobContext<'_>,
+    other: usize,
+    start: &Configuration,
+    what: &str,
+    (left, last): (Option<f64>, bool),
+    outcome: &mut JobOutcome,
+) -> MoptResult<Refined> {
     let here = job.state;
     let (Some(first), Some(second)) = (states.get(here), states.get(other)) else {
         return Err(MoptError::config(format!(
@@ -701,7 +754,10 @@ pub fn refine_crossing(
         )));
     };
     let kind = crossing_kind(first, second);
-    let found = match ctx.jobs.crossing(start, other, what, ctx.frames) {
+    let found = match ctx
+        .jobs
+        .crossing(start, other, left.is_some(), what, ctx.frames)
+    {
         Ok(found) => found,
         // A candidate the search cannot go on from (two states whose gradients are the same
         // there, which the gradient projection refuses) is left out; the job goes on with its
@@ -710,12 +766,20 @@ pub fn refine_crossing(
             outcome.warnings.push(format!(
                 "{what} was left out: the search for a crossing point stopped ({why})"
             ));
-            return Ok(true);
+            return Ok(Refined::Done);
+        }
+        // A search on from a saddle point that cannot be computed does not cost that point.
+        Err(e) if left.is_some() && !e.is_interrupted() && !ctx.jobs.stop_requested() => {
+            outcome.warnings.push(format!(
+                "{what} failed, so the saddle point on the seam it started from is the last \
+                 crossing point of this search: {e}"
+            ));
+            return Ok(Refined::Done);
         }
         Err(e) => return Err(e),
     };
     if found.interrupted {
-        return Ok(false);
+        return Ok(Refined::Stopped);
     }
     if let Some(steps) = found.parallel {
         outcome.warnings.push(format!(
@@ -728,7 +792,7 @@ pub fn refine_crossing(
                 .gradient_difference
                 .map_or_else(|| "?".to_string(), |d| format!("{d:.3e}"))
         ));
-        return Ok(true);
+        return Ok(Refined::Done);
     }
     if !found.converged {
         // Both states were computed at the end of the search: where they are further apart
@@ -753,7 +817,7 @@ pub fn refine_crossing(
         } else {
             format!("{what} did not converge to a crossing point")
         });
-        return Ok(true);
+        return Ok(Refined::Done);
     }
     // The states in the order of the run, and the way down on each; the gap in that order.
     let (pair, gap) = if here < other {
@@ -761,14 +825,53 @@ pub fn refine_crossing(
     } else {
         ([other, here], -found.gap)
     };
-    // A point that is a saddle point on the seam is kept, but it is no minimum-energy crossing
-    // point, and nothing descends along the seam from it.
-    if let Some(seam) = found.seam.as_ref().filter(|s| s.is_saddle()) {
+    // The end of a search that left a saddle point on the seam lies below it.
+    if let Some(before) = left.filter(|b| found.energy > b - LOWER_ON_THE_SEAM) {
+        let above = (found.energy - before) * crate::domain::Units::HARTREE_TO_KCAL_MOL;
+        if found.seam.as_ref().is_some_and(|s| s.is_saddle()) {
+            outcome.warnings.push(format!(
+                "{what} ended at a saddle point on the seam that is not lower than the one it \
+                 left ({above:+.3} kcal/mol): it is not kept, and the search ends"
+            ));
+            return Ok(Refined::Done);
+        }
         outcome.warnings.push(format!(
-            "{what} converged to a {} by the analysis within the seam: it is kept, but it is no \
-             minimum-energy crossing point (nothing descends along the seam from it)",
-            seam.describe()
+            "{what} ended at a crossing point that is not lower than the saddle point on the \
+             seam it left ({above:+.3} kcal/mol)"
         ));
+    }
+    // A point that is a saddle point on the seam is kept, but it is no minimum-energy crossing
+    // point; with crossing_mode_kill the search goes on down the seam from it.
+    if let Some(seam) = found.seam.as_ref().filter(|s| s.is_saddle()) {
+        let text = format!(
+            "{what} converged to a {} by the analysis within the seam: it is kept, but it is no \
+             minimum-energy crossing point",
+            seam.describe()
+        );
+        match (&found.leave, &found.mode_kill_refused) {
+            (Some(exit), _) if !last => ctx.jobs.note(&format!(
+                "{text}; the search goes on from it, displaced along the mode(s) of {} cm^-1.",
+                exit.wavenumbers
+                    .iter()
+                    .map(|w| format!("{w:.1}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+            (Some(_), _) => outcome.warnings.push(format!(
+                "{text} (the search ends at it after {SEAM_MODE_KILLS} displacements)"
+            )),
+            (None, Some(why)) => outcome
+                .warnings
+                .push(format!("{text} (no mode kill within the seam: {why})")),
+            (None, None) => outcome.warnings.push(format!(
+                "{text} (the search does not go on down the seam from it; \
+                 crossing_mode_kill=on does)"
+            )),
+        }
+    } else if let Some(why) = &found.mode_kill_refused {
+        outcome
+            .warnings
+            .push(format!("{what}: no mode kill within the seam ({why})"));
     }
     // A check that was asked for and could not be done is said (one switched off is not).
     if let Some(super::network::SeamCheck::NotChecked(why)) = &found.seam {
@@ -790,11 +893,19 @@ pub fn refine_crossing(
     for (side, &state) in sides.iter().enumerate() {
         let surface = surface_name(state);
         let down = format!("the meta-IRC of {what} on {surface}");
-        let path = ctx
-            .jobs
-            .meta_irc_in(&found.point, state, &down, ctx.frames)?;
+        // A way down that cannot be computed does not cost the crossing point that was found.
+        let path = match ctx.jobs.meta_irc_in(&found.point, state, &down, ctx.frames) {
+            Ok(path) => path,
+            Err(e) if e.is_interrupted() || ctx.jobs.stop_requested() => return Err(e),
+            Err(e) => {
+                outcome.warnings.push(format!(
+                    "{down} failed, so {what} is kept without its minimum on that state: {e}"
+                ));
+                continue;
+            }
+        };
         if path.interrupted {
-            return Ok(false);
+            return Ok(Refined::Stopped);
         }
         let from = match path.branch {
             Some(mut branch) => {
@@ -813,7 +924,7 @@ pub fn refine_crossing(
         let settle = format!("the end of {down}");
         let end = ctx.jobs.minimize_in(&from, state, &settle, ctx.frames)?;
         if end.interrupted {
-            return Ok(false);
+            return Ok(Refined::Stopped);
         }
         if end.converged {
             settles[side] = end.path;
@@ -825,9 +936,16 @@ pub fn refine_crossing(
                 dissociation: None,
             });
         } else {
-            outcome
-                .warnings
-                .push(format!("{settle} did not converge to a minimum"));
+            let mut text = format!("{settle} did not converge to a minimum");
+            let energies = end.path.iter().map(|p| p.energy).chain([end.energy]);
+            if kind == CrossingKind::Meci && never_below(energies, found.energy) {
+                text.push_str(
+                    ": its energy never fell below that of the crossing point, which is then the \
+                     lowest point of this state near it (the tip of the cone, where the gradient \
+                     has no limit), and more iterations do not help",
+                );
+            }
+            outcome.warnings.push(text);
         }
     }
     outcome.crossings.push(FoundCrossing {
@@ -848,7 +966,10 @@ pub fn refine_crossing(
         paths,
         settles,
     });
-    Ok(true)
+    Ok(match found.leave {
+        Some(exit) if !last => Refined::GoOn(Box::new(exit.start), found.energy),
+        _ => Refined::Done,
+    })
 }
 
 impl ExplorationMethod for WithCrossings {
@@ -967,9 +1088,23 @@ impl ExplorationMethod for WithCrossings {
     }
 }
 
+/// Whether none of `energies` is below `crossing` by more than 1e-7 Hartree.
+fn never_below(energies: impl Iterator<Item = f64>, crossing: f64) -> bool {
+    energies.fold(f64::INFINITY, f64::min) >= crossing - 1e-7
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cone_whose_tip_is_the_lowest_point_is_recognized() {
+        // The S2 minimization of pyrazine from its intersection with S1 (GFN1-xTB).
+        let crossing = -16.834415745757;
+        let energies = [-16.834415718, -16.832250986, -16.833913542];
+        assert!(never_below(energies.into_iter(), crossing));
+        assert!(!never_below([-16.8341, -16.8345].into_iter(), crossing));
+    }
 
     #[test]
     fn tasks_alternate_and_the_rest_follows() {

@@ -145,6 +145,19 @@ const GENUINE: [&str; 15] = [
     "morse",
 ];
 
+/// The model with the dispersion of D4 is that of Schlegel and the Hessian of D4 on top, for
+/// molecules (a cell needs charges that D4 does not have there).
+#[test]
+fn the_model_with_d4_adds_its_dispersion() {
+    let iso = water();
+    let difference = hessian("schlegeld4", &iso) - hessian("schlegel", &iso);
+    let largest = (0..difference.nrows())
+        .flat_map(|i| (0..difference.ncols()).map(move |j| (i, j)))
+        .map(|k| difference[k].abs())
+        .fold(0.0, f64::max);
+    assert!(largest > 1e-6 && largest < 1e-2, "{largest}");
+}
+
 #[test]
 fn models_are_symmetric_finite_and_translation_invariant() {
     let iso = water();

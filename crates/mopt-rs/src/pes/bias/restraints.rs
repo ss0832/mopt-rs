@@ -6,6 +6,9 @@
 //! ("fragments") enter through their centroids. All terms use minimum-image geometry (see
 //! [`super::engine`]).
 //!
+//! Reference: a constant pulling force, Ribas-Arino, Shiga, Marx, Angew. Chem. Int. Ed. 2009, 48,
+//! 4190, doi:10.1002/anie.200900673.
+//!
 //! MultiOptPy: `Potential/keep_potential.py`, `anharmonic_keep_potential.py`,
 //!  `keep_angle_potential.py`, `keep_dihedral_angle_potential.py`,
 //!  `keep_outofplain_angle_potential.py`, `void_point_potential.py`, `universal_potential.py`,

@@ -40,6 +40,9 @@
 //! Molden coefficients of its `write_molden`); [`Contraction::coefficients`] carry `N_l` in
 //! addition.
 //!
+//! Reference: q-vSZP, Müller, Hansen, Grimme, J. Chem. Phys. 2023, 159, 164108,
+//! doi:10.1063/5.0172373.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs 2.2.0).
 //!
 //! This file is part of mopt-rs.

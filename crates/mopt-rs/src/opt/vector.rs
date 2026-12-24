@@ -24,13 +24,16 @@ use super::mode_kill::{self, ModeKillSettings, ModeKillVerdict};
 use super::registry::{MethodContext, MethodRegistry, ResolvedMethod};
 use super::state_machine::{blend, Termination};
 use super::step::ccqn::CcqnSettings;
-use super::step::{ensure_finite_step, PreviousPoint, StepInput};
+use super::step::dimer::{axis_line, guess_axis, AxisWanted};
+use super::step::{ensure_finite_step, NullSpaceStep, PreviousPoint, StepInput};
 use super::trust::{OuterTrustRadius, TrustSettings, TrustUpdateInput};
 use super::update::{apply_update, project_out_rigid};
-use super::vector_constraints::VectorConstraintSet;
+use super::vector_constraints::{VectorConstraintFrame, VectorConstraintSet};
 use crate::domain::Quantity;
 use crate::error::{MoptError, MoptResult, ResultExt};
 use crate::math::linalg::col_norm;
+use crate::math::null_space::NullSpaceBasis;
+use crate::path::dimer::rotation::AxisSearch;
 
 /// Settings of a vector optimization (the subset of `optmain`'s that applies).
 #[derive(Debug, Clone)]
@@ -138,9 +141,27 @@ pub struct VectorOptimizer {
     mode_kill_masses: Option<Vec<f64>>,
     /// Equality constraints held exactly (none by default).
     constraints: Option<VectorConstraintSet>,
+    /// Steps within the null space of the constraints ([`VectorOptimizer::step_in_null_space`]).
+    null_space: bool,
+    /// Whether the dimension of the null space was said.
+    null_space_said: bool,
     /// The rigid motions of the variables at a point (none by default: plain variables have
     /// none).
     rigid_modes: Option<RigidModes>,
+    /// The rotations of a dimer axis under way ([`crate::opt::step::dimer`]).
+    axis_turn: Option<Box<AxisTurn>>,
+    /// The iteration whose axis was turned.
+    axis_turned: Option<usize>,
+}
+
+/// The rotations of a dimer axis at the current point: its values wait while gradients at
+/// displaced points are taken.
+struct AxisTurn {
+    energy: f64,
+    gradient: Col<f64>,
+    hessian: Option<Mat<f64>>,
+    search: AxisSearch,
+    separation: f64,
 }
 
 /// Orthonormal vectors along which the objective does not change at a point: the rigid motions
@@ -227,7 +248,11 @@ impl VectorOptimizer {
             hisd_mode_kill: false,
             mode_kill_masses: None,
             constraints: None,
+            null_space: false,
+            null_space_said: false,
             rigid_modes: None,
+            axis_turn: None,
+            axis_turned: None,
         })
     }
 
@@ -275,7 +300,8 @@ impl VectorOptimizer {
             Ok(())
         } else {
             Err(MoptError::config(
-                "a direction to follow needs a method that follows modes (mf_rsirfo_*)",
+                "a direction to follow needs a method that follows modes (mf_rsirfo_*) or the \
+                 dimer method (dimer)",
             ))
         }
     }
@@ -298,6 +324,38 @@ impl VectorOptimizer {
             self.hessian = Mat::<f64>::identity(n, n);
         }
         Ok(())
+    }
+
+    /// Take the steps in the null space of the constraints and of the rigid motions
+    /// (`-constraint_method nullspace`) instead of projecting them: the methods with a Hessian
+    /// see the Hessian reduced to it, without the stiffness the projection puts across the
+    /// constraints and without the zero curvatures of the rigid motions. Without constraints
+    /// nothing changes. A method that cannot take a reduced basis is refused.
+    pub fn step_in_null_space(&mut self) -> MoptResult<()> {
+        for m in &self.methods {
+            if let NullSpaceStep::Unavailable(why) = m.generator.null_space() {
+                return Err(MoptError::config(format!(
+                    "-constraint_method nullspace: the method '{}' cannot take it: {why}; use \
+                     -constraint_method projection or another method",
+                    m.method
+                )));
+            }
+        }
+        self.null_space = true;
+        Ok(())
+    }
+
+    /// The null space at the current point of the constraints of `frame` and of the rigid
+    /// motions.
+    fn null_space_basis(&self, frame: &VectorConstraintFrame) -> MoptResult<NullSpaceBasis> {
+        let n = self.x.nrows();
+        let mut directions: Vec<Col<f64>> = (0..frame.basis.ncols())
+            .map(|k| Col::from_fn(n, |i| frame.basis[(i, k)]))
+            .collect();
+        if let Some(modes) = &self.rigid_modes {
+            directions.extend(modes(&self.x)?);
+        }
+        NullSpaceBasis::new(n, &[], &directions).context("-constraint_method nullspace")
     }
 
     /// Number of variables.
@@ -395,6 +453,10 @@ impl VectorOptimizer {
     pub fn ask(&self) -> VectorAction {
         match self.termination {
             Some(t) => VectorAction::Finished(t),
+            None if self.end_point().is_some() => VectorAction::Evaluate {
+                x: self.end_point().unwrap_or_else(|| self.x.clone()),
+                need_hessian: false,
+            },
             None => VectorAction::Evaluate {
                 x: self.x.clone(),
                 need_hessian: self.need_hessian(),
@@ -434,8 +496,136 @@ impl VectorOptimizer {
             return Err(MoptError::calc("the objective is not finite at this point"));
         }
         let it = self.iteration;
+        if self.axis_turn.is_some() {
+            return self
+                .axis_step(gradient)
+                .map_err(|e| e.context(format!("rotation of the dimer, iteration {it}")));
+        }
+        if let Some(wanted) = self.axis_due() {
+            if let Some(turn) = self.start_axis(energy, &gradient, &hessian, wanted)? {
+                self.axis_turn = Some(Box::new(turn));
+                return Ok(self.waiting_report(energy, gradient));
+            }
+        }
         self.step(energy, gradient, hessian)
             .map_err(|e| e.context(format!("optimizer iteration {it}")))
+    }
+
+    /// Whether the last [`Self::tell`] asks for another gradient of a dimer at a displaced
+    /// point: its report is that of the point before its iteration is made.
+    pub fn turning_axis(&self) -> bool {
+        self.axis_turn.is_some()
+    }
+
+    /// The displaced point of the rotation under way.
+    fn end_point(&self) -> Option<Col<f64>> {
+        let turn = self.axis_turn.as_ref()?;
+        Some(&self.x + turn.search.asked()? * turn.separation)
+    }
+
+    /// The axis a method asks to have turned at this iteration; `None` where it was, or where a
+    /// converged point is checked with its Hessian.
+    fn axis_due(&self) -> Option<AxisWanted> {
+        if self.axis_turned == Some(self.iteration) || self.verify_hessian {
+            return None;
+        }
+        self.methods.iter().find_map(|m| m.generator.axis_wanted())
+    }
+
+    /// `v` at `x` without the rigid motions and within the constraints.
+    fn free_part(&self, x: &Col<f64>, v: &Col<f64>) -> MoptResult<Col<f64>> {
+        let mut out = match &self.constraints {
+            Some(c) => c.frame(x)?.project(v),
+            None => v.clone(),
+        };
+        if let Some(modes) = &self.rigid_modes {
+            for m in modes(x)? {
+                let along = crate::math::linalg::col_dot(&m, &out);
+                out -= &m * along;
+            }
+        }
+        Ok(out)
+    }
+
+    /// The rotations of the axis `wanted` at the current point; `None` where nothing is left to
+    /// turn.
+    fn start_axis(
+        &self,
+        energy: f64,
+        gradient: &Col<f64>,
+        hessian: &Option<Mat<f64>>,
+        wanted: AxisWanted,
+    ) -> MoptResult<Option<AxisTurn>> {
+        let n = self.dimension();
+        let free = self.free_part(&self.x, gradient)?;
+        let start = match (wanted.axis, hessian) {
+            (Some(axis), _) if axis.nrows() == n => Some(axis),
+            (_, Some(h)) => guess_axis(h, None, &free, false)?,
+            _ if self.keeps_hessian() => guess_axis(&self.hessian, None, &free, false)?,
+            _ => Some(free.clone()),
+        };
+        let Some(axis) = start.map(|a| self.free_part(&self.x, &a)).transpose()? else {
+            return Ok(None);
+        };
+        let size = col_norm(&axis);
+        if size.is_nan() || size <= 1e-8 {
+            return Ok(None);
+        }
+        Ok(Some(AxisTurn {
+            energy,
+            gradient: gradient.clone(),
+            hessian: hessian.clone(),
+            search: AxisSearch::new(wanted.settings, free, axis * (1.0 / size)),
+            separation: wanted.settings.separation,
+        }))
+    }
+
+    /// Consume the gradient at the end point of the dimer; when the rotations are done, the
+    /// iteration of the current point is made with the axis.
+    fn axis_step(&mut self, gradient: Col<f64>) -> MoptResult<VectorReport> {
+        let (Some(there), Some(mut turn)) = (self.end_point(), self.axis_turn.take()) else {
+            return Err(MoptError::config("no rotation of a dimer under way"));
+        };
+        // Within the constraints of the displaced point first: the difference then has the
+        // curvature of the constraint surface.
+        let end = match &self.constraints {
+            Some(c) => c.frame(&there)?.project(&gradient),
+            None => gradient,
+        };
+        turn.search.tell(self.free_part(&self.x, &end)?);
+        if turn.search.asked().is_some() {
+            let shown = self.waiting_report(turn.energy, turn.gradient.clone());
+            self.axis_turn = Some(turn);
+            return Ok(shown);
+        }
+        self.axis_turned = Some(self.iteration);
+        for m in &mut self.methods {
+            m.generator
+                .take_axis(turn.search.axis().clone(), turn.search.curvature());
+        }
+        let line = axis_line(&turn.search);
+        let mut report = self.step(turn.energy, turn.gradient, turn.hessian)?;
+        report.notes.insert(0, line);
+        Ok(report)
+    }
+
+    /// The report of the current point before its iteration is made.
+    fn waiting_report(&self, energy: f64, gradient: Col<f64>) -> VectorReport {
+        let mut convergence = self
+            .settings
+            .criteria
+            .check(&gradient, &Col::zeros(gradient.nrows()));
+        convergence.converged = false;
+        VectorReport {
+            iteration: self.iteration,
+            x: self.x.clone(),
+            energy,
+            gradient,
+            convergence,
+            step_norm: 0.0,
+            trust_radius: self.trust.radius().value(),
+            notes: Vec::new(),
+        }
     }
 
     fn step(
@@ -560,9 +750,56 @@ impl VectorOptimizer {
             cartesian_gradient: Some(&gradient),
             basis: None,
         };
+        // The same problem within the null space of the constraints and of the rigid motions.
+        let reduced = match &frame {
+            Some(f) if self.null_space => {
+                let ns = self.null_space_basis(f)?;
+                if !self.null_space_said {
+                    self.null_space_said = true;
+                    notes.push(format!(
+                        "Null-space method: {} of {} variables free ({} independent constraint \
+                         and rigid-motion directions, {} redundant); the step methods with a \
+                         Hessian take the reduced Hessian there",
+                        ns.dimension(),
+                        ns.coordinates(),
+                        ns.rank(),
+                        ns.redundant()
+                    ));
+                }
+                let previous = self.previous.as_ref().map(|p| PreviousPoint {
+                    energy: p.point.energy,
+                    gradient: ns.reduce(&p.point.gradient),
+                    raw_gradient: ns.reduce(&p.point.raw_gradient),
+                    step: ns.reduce(&p.point.step),
+                });
+                let g = ns.reduce(&gradient);
+                let h = ns.reduce_matrix(&self.hessian);
+                Some((ns.full_basis(), g, h, previous))
+            }
+            _ => None,
+        };
         let mut proposals = Vec::with_capacity(self.methods.len());
         for m in &mut self.methods {
-            let mut dq = m.generator.propose(&input).context(m.method.clone())?;
+            let within = reduced
+                .as_ref()
+                .filter(|_| m.generator.null_space() == NullSpaceStep::Reduced);
+            let mut dq = match within {
+                // The constraints and the rigid motions take every variable.
+                Some((z, ..)) if z.ncols() == 0 => Col::zeros(z.nrows()),
+                Some((z, g, h, previous)) => {
+                    let within = StepInput {
+                        gradient: g,
+                        raw_gradient: g,
+                        previous: previous.as_ref(),
+                        hessian: h,
+                        basis: Some(z),
+                        ..input
+                    };
+                    let t = m.generator.propose(&within).context(m.method.clone())?;
+                    z * &t
+                }
+                None => m.generator.propose(&input).context(m.method.clone())?,
+            };
             for enh in &mut m.enhancers {
                 dq = enh.enhance(&input, dq).context(enh.name().to_string())?;
             }
@@ -609,7 +846,7 @@ impl VectorOptimizer {
                     &step_hessian,
                     &gradient,
                     order,
-                    &mk,
+                    &mk.after(self.mode_kill_rounds),
                     self.mode_kill_masses.as_deref(),
                     None,
                 )?;

@@ -266,6 +266,7 @@ fn optimize_inputs(
                         label,
                         stage: Stage::Minimum,
                         terms: Vec::new(),
+                        along: None,
                     },
                     &mut sink,
                 ),
@@ -646,21 +647,23 @@ fn run_timed(
     };
     // A job that panics (in its calculations or in making them) fails alone: the other jobs,
     // their threads, and the run go on.
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        match source.for_job(job, deadline) {
-            Err(e) => ran(Err(e)),
-            Ok(jobs) => {
-                jobs.note(&header_line(network, job));
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run_one(method, network, matcher, job, jobs.get(), frames)
-                }))
-                .unwrap_or_else(|panic| Err(panicked(panic.as_ref())));
-                let mut done = ran(result);
-                jobs.note(&end_line(job, &done, limit_seconds(schedule)));
-                done.lines = jobs.take_lines();
-                done
-            }
+    // Nothing in it starts from what another job found, whichever ran before or at the same time.
+    let whole = || match source.for_job(job, deadline) {
+        Err(e) => ran(Err(e)),
+        Ok(jobs) => {
+            jobs.note(&header_line(network, job));
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_one(method, network, matcher, job, jobs.get(), frames)
+            }))
+            .unwrap_or_else(|panic| Err(panicked(panic.as_ref())));
+            let mut done = ran(result);
+            jobs.note(&end_line(job, &done, limit_seconds(schedule)));
+            done.lines = jobs.take_lines();
+            done
         }
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        crate::core_infra::batch::apart(whole)
     }))
     .unwrap_or_else(|panic| ran(Err(panicked(panic.as_ref()))))
 }

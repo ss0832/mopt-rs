@@ -127,6 +127,10 @@ impl Calculator for Narrated<'_> {
         self.inner.followed_state(sys, label)
     }
 
+    fn recall_evaluation(&self, sys: &MolecularSystem, req: &EvalRequest, out: &EvalOutput) {
+        self.inner.recall_evaluation(sys, req, out);
+    }
+
     fn recall_state(&self, sys: &MolecularSystem, label: usize, root: usize) {
         self.inner.recall_state(sys, label, root);
     }
@@ -149,6 +153,21 @@ impl Calculator for Narrated<'_> {
 
     fn orbitals(&self, sys: &MolecularSystem) -> MoptResult<Option<Orbitals>> {
         self.inner.orbitals(sys)
+    }
+
+    fn interaction_terms(
+        &self,
+        sys: &MolecularSystem,
+        fragments: &[crate::pes::fragments::Fragment],
+    ) -> MoptResult<Option<crate::pes::fragments::InteractionTerms>> {
+        self.inner.interaction_terms(sys, fragments)
+    }
+
+    fn parameter_derivatives(
+        &self,
+        sys: &MolecularSystem,
+    ) -> MoptResult<Vec<crate::pes::calculator::ParameterDerivative>> {
+        self.inner.parameter_derivatives(sys)
     }
 
     fn orbital_basis(&self) -> bool {

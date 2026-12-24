@@ -52,6 +52,10 @@ class Psi4Engine(Engine):
         options: dict[str, Any] | None = None,
         setup: ProgramSetup | None = None,
     ) -> None:
+        if grid_level is not None and grid_level not in _GRIDS:
+            raise ValueError(
+                f"psi4: grid level {grid_level} is not one of {', '.join(map(str, _GRIDS))}"
+            )
         self.method = method
         self.basis = basis
         self.unrestricted = unrestricted

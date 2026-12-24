@@ -9,7 +9,7 @@
 //! Copyright (C) 2023-2026 ss0832
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -494,6 +494,17 @@ fn refused_combinations_say_why() {
         let e = config_from_cli(&args).unwrap_err().to_string();
         assert!(e.contains(why), "{args:?}: {e}");
     }
+    // The temperature of the Boltzmann distribution that the next start is drawn from.
+    assert_eq!(
+        config_from_cli(&[&file]).unwrap().sampling_temperature,
+        298.15
+    );
+    let hot = config_from_cli(&[&file, "-st", "5000"]).unwrap();
+    assert_eq!(hot.sampling_temperature, 5000.0);
+    for value in ["0", "-5", "nan"] {
+        let e = config_from_cli(&[&file, "-st", value]).unwrap_err();
+        assert!(e.to_string().contains("-st"), "{e}");
+    }
     let config = config_from_cli(&[&file, "-os", "mb2d"]).unwrap();
     let e = run_with(&config, &dir, None, &CalculatorRegistry::native()).unwrap_err();
     assert!(e.to_string().contains("plain variables"), "{e}");
@@ -639,5 +650,45 @@ fn searches_by_moves_built_in_and_of_a_user() {
         let refused = config_from_cli(&args).and_then(|c| run_with(&c, &dir, None, &registry));
         assert!(refused.is_err(), "{bad:?}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Candidates that run out of iterations are in no list: the lowest is kept, and the log says how
+/// it lies to the conformers.
+#[test]
+fn candidates_that_do_not_converge_are_reported() {
+    use mopt_rs::cli::optmain;
+    let dir = scratch("unfinished");
+    let file = input(&dir, "butane.xyz", BUTANE);
+    let start = optmain::config_from_cli(&[&file, "-os", "gfnff", "-tcc"]).unwrap();
+    let start = optmain::run_with(&start, &dir, None, &CalculatorRegistry::native()).unwrap();
+    assert!(start[0].converged);
+    let minimum = start[0].optimized.to_string_lossy().into_owned();
+    let config = config_from_cli(&[
+        minimum.as_str(),
+        "-os",
+        "gfnff",
+        "-ns",
+        "4",
+        "-ms",
+        "4",
+        "-cs_opt",
+        "method=kick",
+    ])
+    .unwrap();
+    let out = run_with(&config, &dir, None, &CalculatorRegistry::native()).unwrap();
+    assert_eq!(out.count, 1);
+    let log = std::fs::read_to_string(out.directory.join("mopt.log")).unwrap();
+    let line = log
+        .lines()
+        .find(|l| l.contains("did not converge and are not among"))
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(
+        line.contains("kcal/mol above the lowest conformer"),
+        "{line}"
+    );
+    let kept = out.directory.join("not_converged_lowest.xyz");
+    let kept = read_xyz_file(kept, SpinCharge::default(), None).unwrap();
+    assert_eq!(kept.n_atoms(), 14);
     let _ = std::fs::remove_dir_all(&dir);
 }

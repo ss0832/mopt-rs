@@ -17,6 +17,7 @@ use super::bias::{parse_biases, BiasSpec};
 use super::calculator::{calculator_name, calculator_options};
 use super::charge_spin::{parse_pair, state_spec, StateSpec};
 use super::constraints::parse_constraints;
+use super::edamain::{EdamainConfig, EdamainResult};
 use super::option::reject_unavailable;
 use super::settings::settings_json;
 use super::spec::OPTMAIN;
@@ -95,6 +96,8 @@ pub struct OptmainConfig {
     /// `-debug`: show the messages of the inner solvers on the screen as well (they are
     /// always in `mopt.log`).
     pub debug: bool,
+    /// `-eda`: the energy decomposition of the optimized structure.
+    pub eda: Option<Box<EdamainConfig>>,
     /// `-vc`: optimize the cell together with the atoms.
     pub variable_cell: Option<VariableCellSettings>,
     /// `-cmds`: map of the structures of the run by multidimensional scaling.
@@ -274,7 +277,8 @@ impl OptmainConfig {
             trust: TrustSettings {
                 max: max_tr.map(Quantity::<Bohr>::new),
                 min: Quantity::new(p.get_f64("min_trust_radius", 0.01)?),
-            },
+            }
+            .checked()?,
             exact_hessian_interval: usize::try_from(fc).ok().filter(|&n| n > 0),
             coordinates: p.get_str("coordinate_system", "cart").to_string(),
             dissociation_distance: Some(Quantity::<Bohr>::new(
@@ -284,6 +288,8 @@ impl OptmainConfig {
             constraint_method: super::constraints::parse_constraint_method(p)?,
             constraint_method_given: super::constraints::constraint_method_given(p),
             model_hessian: p.get_opt_str("use_model_hessian").map(str::to_string),
+            // (On surfaces of several states the optimizer decides by the function of the states.)
+            start_from_model: true,
             model_hessian_interval: p.get_usize("calc_model_hess", 50)?,
             mode_kill: p
                 .get_bool("mode_kill", false)
@@ -317,9 +323,21 @@ impl OptmainConfig {
                 .collect::<MoptResult<_>>()?,
             ..OptimizerSettings::default()
         };
+        let projection = p
+            .get_list("model_function")
+            .first()
+            .is_some_and(|name| is_gradient_projection(name));
         let hisd_mode_kill = match p.get_opt_str("mode_kill_method") {
-            None => settings.saddle_order == 0,
+            // (On the gradient projection of two states the search goes on as it is.)
+            None => settings.saddle_order == 0 && !projection,
             Some("classic") => false,
+            Some("hisd") if projection => {
+                return Err(MoptError::config(
+                    "-modekill_method hisd is not available for a search for a crossing point \
+                     (-mf opt_mesx, opt_meci): HiSD follows the gradient of one surface. Its mode \
+                     kill is made within the seam (-modekill, classic)",
+                ))
+            }
             Some("hisd") => true,
             Some(other) => {
                 return Err(MoptError::config(format!(
@@ -350,6 +368,11 @@ impl OptmainConfig {
             },
             detect_negative_eigenvalues: p.get_bool("detect_negative_eigenvalues", false),
             debug: p.get_bool("debug", false),
+            eda: if p.is_present("eda") {
+                Some(Box::new(EdamainConfig::of_run(p)?))
+            } else {
+                None
+            },
             cmds: p.get_bool("cmds", false),
             pca: p.get_bool("pca", false),
             koopman: p.get_bool("koopman", false),
@@ -365,7 +388,8 @@ impl OptmainConfig {
             },
             threads: threads.max(1),
             no_symmetry: p.get_bool("no_symmetry_analyzer", false),
-            frequency_analysis: p.get_bool("frequency_analysis", false),
+            frequency_analysis: p.get_bool("frequency_analysis", false)
+                || p.get_bool("infrared", false),
             force_frequency_analysis: p.get_bool("force_frequency_analysis", false),
             descriptors: p.get_bool("descriptors", false),
             frequency: frequency_settings(p)?,
@@ -374,7 +398,7 @@ impl OptmainConfig {
             ccqn_product: p.get_opt_str("ccqn_product").map(PathBuf::from),
             ccqn_step: p.get_opt_f64("ccqn_step")?,
             biases: parse_biases(p)?,
-            bias_options: super::bias::present_bias_options(p),
+            bias_options: super::bias::present_bias_options(p)?,
             bias_derivatives: p.get_bool("bias_derivatives", false),
             bias_free_energy: false,
             bias_free_energy_third: super::bias_constants::CubicTerm::Auto,
@@ -387,6 +411,19 @@ impl OptmainConfig {
     }
 
     fn with_ccqn(mut self, p: &ParsedArgs) -> MoptResult<Self> {
+        let cone_solver = match p
+            .get_str("ccqn_cone_solver", "exact")
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "exact" => ConeSolver::Exact,
+            "alm" => ConeSolver::Alm,
+            other => {
+                return Err(MoptError::parse(format!(
+                    "-ccqn_solver must be exact or alm, got '{other}'"
+                )))
+            }
+        };
         if !crate::opt::registry::uses_ccqn(&self.settings.methods) {
             return Ok(self);
         }
@@ -411,19 +448,7 @@ impl OptmainConfig {
             c.trust.min = c.trust.min.min(step);
             c.trust.max = c.trust.max.max(step);
         }
-        c.cone_solver = match p
-            .get_str("ccqn_cone_solver", "exact")
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "exact" => ConeSolver::Exact,
-            "alm" => ConeSolver::Alm,
-            other => {
-                return Err(MoptError::parse(format!(
-                    "-ccqn_solver must be exact or alm, got '{other}'"
-                )))
-            }
-        };
+        c.cone_solver = cone_solver;
         if self.ccqn_product.is_some() && p.get_opt_f64("ccqn_cos_phi")?.is_none() {
             c.cos_phi = 0.5;
         }
@@ -436,6 +461,14 @@ impl OptmainConfig {
 /// analysis (the multiplicity is filled in from the structure).
 pub fn frequency_settings(p: &ParsedArgs) -> MoptResult<FrequencySettings> {
     let defaults = FrequencySettings::default();
+    let infrared = p.get_bool("infrared", false);
+    if infrared
+        && (p.get_usize("excited_state", 0)? > 0 || !p.get_list("model_function").is_empty())
+    {
+        return Err(MoptError::unsupported(
+            "-ir: the dipole moment is that of the ground state, not with -es or -mf",
+        ));
+    }
     Ok(FrequencySettings {
         thermo: ThermoSettings {
             temperature: p.get_f64("temperature", 298.15)?,
@@ -464,6 +497,12 @@ pub fn frequency_settings(p: &ParsedArgs) -> MoptResult<FrequencySettings> {
         },
         null_space: super::constraints::parse_constraint_method(p)?
             == crate::pes::constraint::ConstraintMethod::NullSpace,
+        infrared,
+        save_hessian: p.get_bool("save_hessian", false),
+        model_atoms: !p.get_list("model_ligand").is_empty()
+            || super::calculator::parse_calc_options(p.get_list("calc_option"))?
+                .iter()
+                .any(|(key, _)| key == "caps"),
         ..defaults
     })
 }
@@ -716,10 +755,12 @@ pub fn native_calculator_with(
 /// MultiOptPy's run directory `<date>/<stem>_OPT_<suffix>_<timestamp>/` under `base`
 /// (`suffix` is `ASE` whenever `-os` is given, as in MultiOptPy).
 pub fn run_directory(base: &Path, input: &Path, now: &DateTime) -> PathBuf {
-    let stem = input.with_extension("");
-    let stem = stem.to_string_lossy();
-    base.join(now.date_dir())
-        .join(format!("{stem}_OPT_ASE_{}", now.timestamp()))
+    let stem = crate::core_infra::paths::run_stem(base, &now.date_dir(), input);
+    PathBuf::from(format!(
+        "{}_OPT_ASE_{}",
+        stem.to_string_lossy(),
+        now.timestamp()
+    ))
 }
 
 /// Result of one input.
@@ -741,6 +782,8 @@ pub struct OptmainResult {
 /// `Optimize.all_results`).
 #[derive(Debug, Clone)]
 pub struct JobSummary {
+    /// The energy decomposition of the final structure (`-eda`).
+    pub eda: Option<EdamainResult>,
     /// The input file.
     pub input: PathBuf,
     /// `<stem>_traj.xyz`.
@@ -929,6 +972,9 @@ fn run_one(
     if calc.uses_electrons() {
         start.spin_charge.check_electrons(&start.elements)?;
     }
+    if config.frequency.infrared {
+        crate::vib::check_dipole(calc.as_ref(), &start)?;
+    }
     let dir = match &config.restart_dir {
         Some(d) => d.clone(),
         None => run_directory(base, input, &DateTime::now_utc()),
@@ -1040,6 +1086,19 @@ fn run_one(
     {
         log.info(&note);
     }
+    // The mode kill of a search for a crossing point is made within the seam, after the search
+    // converged; with constraints, which the analysis within the seam does not know, by the
+    // optimizer in the space they leave.
+    let projection = config
+        .model_function
+        .first()
+        .is_some_and(|name| is_gradient_projection(name));
+    let seam_kill = settings
+        .mode_kill
+        .filter(|_| projection && settings.constraints.is_empty());
+    if seam_kill.is_some() {
+        settings.mode_kill = None;
+    }
     let mut opt = GeometryOptimizer::new(settings.clone(), start.clone())?;
     if config.hisd_mode_kill {
         opt.enable_hisd_mode_kill();
@@ -1059,6 +1118,20 @@ fn run_one(
         }
         if config.excited_state > 0 {
             log.info(&format!("Electronic state: {}", config.excited_state));
+        }
+        let other = match &config.model_function[..] {
+            [_] => Some(config.excited_state + 1),
+            [_, charge, multiplicity, root, ..] => {
+                let same = parse_pair(charge, multiplicity, "-mf")? == start.spin_charge;
+                root.trim().parse().ok().filter(|_| same)
+            }
+            _ => None,
+        };
+        if let Some(note) = other.and_then(|root| {
+            let roots = [config.excited_state, root];
+            crate::pes::states::ground_state_intersection_note(&config.calculator, roots)
+        }) {
+            log.warn(&note);
         }
         opt.set_surface(surface)?;
         report_excitations(calc.as_ref(), &start, &dir, &log)?;
@@ -1120,7 +1193,25 @@ fn run_one(
         if let Some(d) = bias_iterations.as_mut() {
             observers.push(d);
         }
-        run_optimization(&mut opt, &calc_journaled, &mut observers)?
+        match seam_kill {
+            Some(kill) => {
+                let mut seam = super::seam_kill::SeamKill {
+                    calc: &calc_journaled,
+                    settings: kill,
+                    order: settings.saddle_order,
+                    directory: dir.clone(),
+                    log: log.clone(),
+                    left: Vec::new(),
+                };
+                crate::workflow::run_optimization_sent_on(
+                    &mut opt,
+                    &crate::workflow::CalculatorSet::single(&calc_journaled),
+                    &mut observers,
+                    &mut |opt, report| seam.look(opt, report),
+                )?
+            }
+            None => run_optimization(&mut opt, &calc_journaled, &mut observers)?,
+        }
     };
     let (replayed, unused) = journal.replay_counts();
     if replayed > 0 {
@@ -1222,7 +1313,7 @@ fn run_one(
         };
         let terms = biases.clone();
         // A structure the optimization converged to is a stationary point for the IRC.
-        let irc = if converged {
+        let mut irc = if converged {
             irc.clone().accepting_converged(
                 settings.criteria.max_force.value(),
                 settings.criteria.rms_force.value(),
@@ -1230,6 +1321,12 @@ fn run_one(
         } else {
             irc.clone()
         };
+        // (A Hessian handed in with -ih was that of the first structure of the optimization.)
+        irc.approximate_start = super::irc::approximate_start(
+            settings.model_hessian.as_deref(),
+            settings.exact_hessian_interval.is_some(),
+            None,
+        );
         let parts = super::irc::IrcSurfaceParts {
             terms,
             excited_state: config.excited_state,
@@ -1290,6 +1387,23 @@ fn run_one(
         }
         None => last,
     };
+    let stopped = stop.stopped() || irc_run.as_ref().is_some_and(|r| r.interrupted);
+    let mut eda = None;
+    if let (Some(config), false) = (&config.eda, stopped) {
+        let target = dir.join("eda");
+        log.info(&format!(
+            "Energy decomposition (edamain) of the final structure in {}",
+            target.display()
+        ));
+        log.flush();
+        eda = super::edamain::run_with(
+            &config.for_run(&files.optimized_path(), last.spin_charge, target),
+            &dir,
+            console,
+            registry,
+        )?
+        .pop();
+    }
     log.info(
         &registry
             .counts()
@@ -1316,8 +1430,9 @@ fn run_one(
         directory: dir,
         optimized: files.optimized_path(),
         converged: outcome.termination == Some(crate::opt::state_machine::Termination::Converged),
-        interrupted: stop.stopped() || irc_run.as_ref().is_some_and(|r| r.interrupted),
+        interrupted: stopped,
         summary: Some(JobSummary {
+            eda,
             input: input.to_path_buf(),
             trajectory: files.result_path(),
             system: last,

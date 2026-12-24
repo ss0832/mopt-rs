@@ -42,7 +42,7 @@ use crate::core_infra::log::{Level, Logger};
 use crate::domain::{MolecularSystem, Units};
 use crate::error::{MoptError, MoptResult, ResultExt};
 use crate::path::band::machine::{ChainEnd, ChainRelaxation, ChainReport, ChainSettings};
-use crate::path::band::redistribute::bezier_by_spacing;
+use crate::path::band::redistribute::{bezier_by_spacing, chain_length, refuse_endless};
 use crate::path::band::surrogate::Features;
 use crate::path::band::{ChainKind, Compatibility};
 use crate::path::interp::{FirstPath, PathFrame, PathSettings};
@@ -87,8 +87,8 @@ pub struct NebmainResult {
 
 /// MultiOptPy-style run directory `<date>/<stem>_NEB_<timestamp>/` under `base`.
 pub fn run_directory(base: &Path, input: &Path, now: &DateTime) -> PathBuf {
-    let stem = input.with_extension("");
-    base.join(now.date_dir()).join(format!(
+    let stem = crate::core_infra::paths::run_stem(base, &now.date_dir(), input);
+    PathBuf::from(format!(
         "{}_NEB_{}",
         stem.to_string_lossy(),
         now.timestamp()
@@ -269,10 +269,24 @@ fn describe(config: &NebmainConfig, chain: &ChainSettings, images: usize, log: &
             log.info(
                 "Quasi-Newton steps: one for the whole chain (-gqnt, -neb_opt global=on; experimental).",
             );
+        } else if let Some(q) = rfo.quadratic {
+            log.info(&format!(
+                "Quadratic string method: the chain is relaxed on the quadratic models of its images between two calculations, each trusted to {} Bohr at first (-neb_opt quadratic=on, the default with -fc, quadratic_trust=; S. K. Burger, W. Yang, J. Chem. Phys. 2006, 124, 054109).",
+                q.trust
+            ));
         } else if rfo.sweep {
             log.info(
                 "Quasi-Newton steps: from the highest image down, the step of the neighbour uphill counted in (-neb_opt sweep=on).",
             );
+        }
+        if config.exact_hessians && rfo.quadratic.is_none() {
+            log.info(&format!(
+                "The chain is not relaxed on the quadratic models of its images, the default with -fc: {}.",
+                super::nebmain_settings::why_not_quadratic(chain, config.per_atom).map_or_else(
+                    || "-neb_opt quadratic=off, -rrs or -lup was given".to_string(),
+                    |with| format!("it does not go with {with}")
+                )
+            ));
         }
     }
     if chain.compatibility == Compatibility::MultiOptPy {
@@ -427,6 +441,30 @@ fn progress(report: &ChainReport, units: EnergyUnits, log: &Logger) {
     log.info(table.trim_end_matches('\n'));
 }
 
+/// The largest difference of a distance between two atoms from which on two ends are different
+/// structures, and below which they are one (Bohr).
+const DIFFERENT_ENDS: f64 = 0.5;
+const ONE_END: f64 = 0.05;
+
+/// The largest difference of a distance between two atoms at the two ends of `chain` (Bohr).
+fn ends_apart(chain: &[Col<f64>]) -> f64 {
+    let (Some(a), Some(b)) = (chain.first(), chain.last()) else {
+        return 0.0;
+    };
+    let distance = |x: &Col<f64>, i: usize, j: usize| {
+        (0..3)
+            .map(|c| (x[3 * i + c] - x[3 * j + c]).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    };
+    let atoms = a.nrows() / 3;
+    (0..atoms)
+        .flat_map(|i| (0..i).map(move |j| (i, j)))
+        .fold(0.0, |m, (i, j)| {
+            m.max((distance(a, i, j) - distance(b, i, j)).abs())
+        })
+}
+
 /// Run the relaxation with the observers of the command and report what it left.
 #[allow(clippy::too_many_arguments)]
 fn relax(
@@ -469,6 +507,9 @@ fn relax(
             ((1.0, "Value of the objective"), EnergyUnits::of(&points))
         }
     };
+    // How far apart the two ends are, to say so if they become one structure.
+    let isolated = template.as_ref().is_some_and(|t| t.active_cell().is_none());
+    let apart = if isolated { ends_apart(&chain) } else { 0.0 };
     let mut machine = ChainRelaxation::new(settings, chain)?;
     if let Some(template) = template {
         machine = machine.with_structure(template)?;
@@ -526,6 +567,14 @@ fn relax(
         relax_chain(&mut machine, surface, &mut [&mut command])?
     };
     let candidates = files.candidates();
+    if apart > DIFFERENT_ENDS && ends_apart(machine.chain()) < ONE_END {
+        log.warn(
+            "Both ends of the chain have become the same structure: they are optimized with the \
+             chain (-fe 0), and one of them left its minimum. This is no path between the \
+             structures that were given. Hold the ends (-fe 3), or start from optimized \
+             structures and a better first path (more images, -p or -nd).",
+        );
+    }
     match outcome.end {
         Some(ChainEnd::Converged) => log.info(&format!(
             "The chain is relaxed: the forces of the images that move are below the tolerance after {} iterations.",
@@ -772,6 +821,9 @@ fn run_structures(
     if let Some(shared) = &shared {
         surface = surface.with_constraints(Arc::clone(shared));
     }
+    if rigid && template.active_cell().is_none() {
+        surface = surface.turning_about(&settings.fixed_components);
+    }
     if let Some(name) = config.model_function.first() {
         // Two electronic states combined as in optmain -mf, for every image. A wrong
         // name is an error here, before anything is calculated.
@@ -886,8 +938,16 @@ fn run_structures(
     };
     // -neb_opt gp=on: a model answers for the images near calculated points.
     let plain = internal.is_none() && template.active_cell().is_none();
-    let modelled =
-        chain_surrogate(config, true, plain)?.map(|model| SurrogateSurface::new(behind, model));
+    let mut model = chain_surrogate(config, true, plain)?;
+    if others > 0 && model.take().is_some() {
+        // The gradients of the images are without the held directions, which differ from image
+        // to image: no model of one surface fits them.
+        log.warn(
+            "-neb_opt gp=on is not used: a Gaussian process of the surface does not go with \
+             constraints other than -fix; every image is calculated.",
+        );
+    }
+    let modelled = model.map(|model| SurrogateSurface::new(behind, model));
     let result = relax(
         config,
         settings,
@@ -1267,7 +1327,7 @@ pub fn structure_chain(
     periodic_shifts: Option<Vec<[f64; 3]>>,
     hessian_directory: Option<PathBuf>,
 ) -> MoptResult<StructureChain> {
-    let points: Vec<Col<f64>> = structures.iter().map(|s| s.coords_flat_bohr()).collect();
+    let mut points: Vec<Col<f64>> = structures.iter().map(|s| s.coords_flat_bohr()).collect();
     let spacing = match config.spacing {
         // With -ndb the images are placed by it; the distance of -nd is used when given.
         None if config.bezier_spacing.is_some() => None,
@@ -1301,6 +1361,17 @@ pub fn structure_chain(
             }
         }
     }
+    // The chain is not turned later where atoms are fixed: structures that were given in other
+    // orientations are laid onto each other here, about the fixed atoms.
+    let only_frozen = constraints.iter().all(|c| {
+        matches!(c.kind, ConstraintKind::Frozen(_))
+            || !crate::pes::constraint::breaks_rigid_body(std::slice::from_ref(c))
+    });
+    let turned = rigid_body_invariant
+        && only_frozen
+        && !fixed_components.is_empty()
+        && template.active_cell().is_none()
+        && crate::workflow::chain_input::turn_about_fixed_atoms(&mut points, &fixed_components);
     let frame = PathFrame {
         elements: template.elements.clone(),
         cell: template.active_cell().cloned(),
@@ -1313,9 +1384,19 @@ pub fn structure_chain(
         &frame,
         &PathSettings::default(),
     )?;
+    if turned {
+        notes.insert(
+            0,
+            "The structures are laid onto each other by turning them about the fixed atoms \
+             (-fix), which keep their places."
+                .to_string(),
+        );
+    }
     if let Some(distance) = config.bezier_spacing {
         let before = chain.len();
-        chain = bezier_by_spacing(&chain, distance * Units::ANGSTROM_TO_BOHR, ChainKind::Atoms);
+        let bohr = distance * Units::ANGSTROM_TO_BOHR;
+        refuse_endless(chain_length(&chain, ChainKind::Atoms), bohr)?;
+        chain = bezier_by_spacing(&chain, bohr, ChainKind::Atoms);
         notes.push(format!(
             "The first chain is put on the Bezier curve of its {before} images (-ndb \
              {distance}): {} images. The curve passes near the images between the ends, not \
@@ -1472,6 +1553,7 @@ pub fn variable_chain(
     };
     let mut chain = first_chain(points, ChainKind::Variables, &how)?;
     if let Some(distance) = config.bezier_spacing {
+        refuse_endless(chain_length(&chain, ChainKind::Variables), distance)?;
         chain = bezier_by_spacing(&chain, distance, ChainKind::Variables);
         if chain.len() < 3 {
             return Err(MoptError::config(format!(

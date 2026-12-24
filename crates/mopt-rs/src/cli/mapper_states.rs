@@ -7,7 +7,8 @@
 //! states of different spin or charge, `-mf opt_meci` with the branching-plane updating for two
 //! roots of one spin; `pes::combine::projection`), with the method and the exact Hessians of
 //! the crossing searches unless the step names its own
-//! ([`crate::cli::mapper_settings::CROSSING_METHOD`]). At its end both states are evaluated:
+//! ([`crate::cli::mapper_settings::CROSSING_METHOD`]), and takes its steps within the seam
+//! (`crossing_null_space`, on by default). At its end both states are evaluated:
 //! the point is a crossing point when the optimization converged and the gap is at most
 //! `crossing_gap` ([`crate::cli::mapper_settings::DEFAULT_CROSSING_GAP`]); with a larger gap,
 //! or a conical intersection whose check of the branching plane ran out of corrections, the
@@ -15,14 +16,17 @@
 //! its end. An accepted point is checked within the seam (`crossing_seam_check`, on by
 //! default; `vib::seam_analysis`, as `freqmain` does it): the number of its imaginary modes
 //! there, and its vibrations within the seam, which the node keeps for its free energy
-//! (`crossing_free_energy`, on by default; [`crate::workflow::mapper::free_energy`]).
+//! (`crossing_free_energy`, on by default; [`crate::workflow::mapper::free_energy`]). With
+//! `crossing_mode_kill` (or the mode kill of the step) a saddle point on the seam also gives the
+//! structure from which the search goes on down the seam ([`crate::cli::seam_kill`]).
 //!
 //! The AFIR paths towards crossing points (`crossing_afir`) run on a model function of the two
 //! states whose minima lie near their crossing points: for states of different spin or charge
-//! the seam model function `(E_1 + E_2) / 2 + (E_1 - E_2)^2 / alpha` (Sato et al., J. Phys.
-//! Chem. A 2009, 113, 1704; `-mf seam`), for two roots of one spin the Avoiding model function
-//! of Maeda, Ohno, and Morokuma (`-mf avoiding`, or `-mf avoiding_lower` for the lower adiabatic
-//! state; `pes::combine::AvoidingModel`).
+//! the seam model function `(E_1 + E_2) / 2 + (E_1 - E_2)^2 / alpha` (S. Maeda,
+//! K. Ohno, K. Morokuma, J. Phys. Chem. A 2009, 113, 1704; `-mf seam`), for two roots of one
+//! spin the Avoiding model function of the same authors (Adv. Phys. Chem. 2012, 2012, 268124;
+//! `-mf avoiding`, or `-mf avoiding_lower` for the lower adiabatic state;
+//! `pes::combine::AvoidingModel`).
 //!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
@@ -34,6 +38,7 @@ use std::sync::Arc;
 
 use super::CommandJobs;
 use crate::cli::optmain::state_surface;
+use crate::cli::seam_kill::{off_the_saddle, seam_modes};
 use crate::cli::variable_cell::cell_states;
 use crate::domain::{EvalRequest, MolecularSystem, Quantity, SpinCharge};
 use crate::error::{MoptError, MoptResult};
@@ -42,14 +47,12 @@ use crate::opt::cell::gigapascal_per_atomic_unit;
 use crate::opt::state_machine::{GeometryOptimizer, Termination};
 use crate::pes::calculator::Calculator;
 use crate::pes::combine::{model_function, two_states_of, PesExpr, StateCombiner, TaskSpec};
-use crate::vib::{seam_analysis, SecondDirection};
 use crate::workflow::irc_cell::CellStates;
 use crate::workflow::mapper::network::{CrossingKind, SeamCheck};
 use crate::workflow::mapper::{
     crossing_kind, surface_name, Configuration, CrossingPath, CrossingSearch, ElectronicState,
-    FrameSink, MetaIrc, OptimizeRequest, Optimized, SeamVibrations, Stage,
+    FrameSink, MetaIrc, OptimizeRequest, Optimized, SeamExit, SeamVibrations, Stage,
 };
-use crate::workflow::CalculatorSet;
 
 /// The gradient projection of `-mf` for the crossing points of `kind`.
 fn projection_name(kind: CrossingKind) -> &'static str {
@@ -62,56 +65,6 @@ fn projection_name(kind: CrossingKind) -> &'static str {
 /// The trust radius `max` (Bohr) of the settings, at most `cap`.
 fn capped(max: Option<Quantity<crate::domain::Bohr>>, cap: f64) -> Quantity<crate::domain::Bohr> {
     Quantity::new(max.map_or(cap, |m| m.value().min(cap)))
-}
-
-/// The number of imaginary modes within the seam at the end `end` of the crossing search
-/// `opt` (its surface of two states), by the one criterion
-/// (`opt::mode_kill::IMAGINARY_CURVATURE`), and the vibrations within the seam: the analysis
-/// of `freqmain` at a crossing, the Hessians of both states and, for a conical intersection,
-/// the second direction of the branching plane from the gradients at displaced structures
-/// ([`crate::cli::freqmain::probed_plane`]; from the Hessians where that gives none; none
-/// where the two states cross without a cone, and where the search went on without one).
-/// The vibrations of a branching plane of two directions are an estimate (the curvature of
-/// the coupling within the seam is left out).
-fn seam_modes(
-    calc: &dyn Calculator,
-    opt: &GeometryOptimizer,
-    end: &MolecularSystem,
-) -> MoptResult<(usize, SeamVibrations)> {
-    let tasks = opt.hessian_tasks(end)?;
-    let results = CalculatorSet::single(calc).evaluate(&tasks)?;
-    let crossing = opt
-        .crossing(end, results)?
-        .ok_or_else(|| MoptError::calc("the surface is not a crossing of two states"))?;
-    // The rigid-body motions are projected as the search projected them.
-    let rigid = calc.is_rigid_body_invariant();
-    let probed = crate::cli::freqmain::probed_plane(opt, calc, end, &crossing, rigid)?;
-    let states = &crossing.states;
-    let hessians = states
-        .hessians
-        .as_ref()
-        .ok_or_else(|| MoptError::calc("the states of the crossing came without Hessians"))?;
-    let (plane, second) = match &probed {
-        Some(plane) => (&plane[..], SecondDirection::Given),
-        None => (&crossing.plane[..], SecondDirection::FromHessians),
-    };
-    let seam = seam_analysis(
-        end,
-        [states.energies[0], states.energies[1]],
-        [&states.gradients[0], &states.gradients[1]],
-        [&hessians[0], &hessians[1]],
-        plane,
-        second,
-        rigid,
-    )?;
-    let imaginary = seam.modes.imaginary_modes();
-    Ok((
-        imaginary,
-        SeamVibrations {
-            estimate: seam.plane.len() == 2,
-            wavenumbers: seam.modes.wavenumbers,
-        },
-    ))
 }
 
 /// `sys` with the charge and multiplicity of `state`.
@@ -159,7 +112,7 @@ impl CommandJobs<'_> {
         &self,
         calc: &dyn Calculator,
         sys: &MolecularSystem,
-        other: usize,
+        (other, leaving): (usize, bool),
         label: &str,
         frames: &mut dyn FrameSink,
     ) -> MoptResult<CrossingSearch> {
@@ -179,6 +132,7 @@ impl CommandJobs<'_> {
         let mut settings = o.settings.clone();
         settings.saddle_order = 0;
         settings.mode_kill = None;
+        settings.null_space_seam = models.null_space;
         settings.rigid_body_invariant = calc.is_rigid_body_invariant();
         settings.trust.max = Some(capped(settings.trust.max, models.max_step));
         // A crossing point is a minimum of the projected surface: the method and the exact
@@ -188,6 +142,18 @@ impl CommandJobs<'_> {
             settings.methods = vec![crate::cli::mapper_settings::CROSSING_METHOD.to_string()];
             settings.exact_hessian_interval = crate::cli::mapper_settings::CROSSING_EXACT_HESSIANS;
         }
+        // Off a saddle point on the seam the curvature that left it is known from the start.
+        if leaving {
+            settings
+                .exact_hessian_interval
+                .get_or_insert(crate::cli::optmain::HESSIAN_AT_THE_START_ONLY);
+        }
+        // The mode kill within the seam: as crossing_mode_kill says, else as the step does.
+        let kill = models
+            .mode_kill
+            .unwrap_or(o.settings.mode_kill.is_some())
+            .then(|| o.settings.mode_kill.unwrap_or_default());
+        let constrained = !settings.constraints.is_empty();
         let start = on_state(sys, &a)?;
         let mut searched: Option<GeometryOptimizer> = None;
         let mut seam_check_failed = false;
@@ -267,6 +233,8 @@ impl CommandJobs<'_> {
                 seam_check_failed: false,
                 seam: None,
                 vibrations: None,
+                leave: None,
+                mode_kill_refused: None,
             });
         }
         // Both states at the end.
@@ -317,6 +285,8 @@ impl CommandJobs<'_> {
         ));
         // The check to second order within the seam of an accepted point, and its vibrations
         // there for the free energy of the node (crossing_free_energy).
+        let mut leave = None;
+        let mut refused = None;
         let (seam, vibrations) = if converged {
             let (check, vibrations) = match (&searched, models.seam_check) {
                 (_, false) => (
@@ -332,13 +302,43 @@ impl CommandJobs<'_> {
                     None,
                 ),
                 (Some(opt), true) => match seam_modes(calc, opt, &end_a) {
-                    Ok((n, modes)) => (SeamCheck::Checked(n), Some(modes)),
+                    Ok((found, mean)) => {
+                        let n = found.modes.imaginary_modes();
+                        match kill {
+                            Some(_) if constrained && n > 0 => {
+                                refused = Some(
+                                    "the search has constraints, which the analysis within the \
+                                     seam does not know"
+                                        .to_string(),
+                                );
+                            }
+                            Some(kill) => {
+                                leave =
+                                    off_the_saddle(&found, &mean, &end_a, 0, kill.displacement)?
+                                        .map(|(start, wavenumbers)| SeamExit {
+                                            start: Configuration::Structure(start),
+                                            wavenumbers,
+                                        });
+                            }
+                            None => {}
+                        }
+                        // The vibrations of a branching plane of two directions are an estimate
+                        // (the curvature of the coupling within the seam is left out).
+                        let vibrations = SeamVibrations {
+                            estimate: found.plane.len() == 2,
+                            wavenumbers: found.modes.wavenumbers,
+                        };
+                        (SeamCheck::Checked(n), Some(vibrations))
+                    }
                     Err(e) => (
                         SeamCheck::NotChecked(format!("the analysis failed: {e}")),
                         None,
                     ),
                 },
             };
+            if kill.is_some() && !models.seam_check {
+                refused = Some("the check is switched off, crossing_seam_check=off".to_string());
+            }
             (Some(check), vibrations.filter(|_| models.free_energy))
         } else {
             (None, None)
@@ -356,6 +356,8 @@ impl CommandJobs<'_> {
             seam_check_failed,
             seam,
             vibrations,
+            leave,
+            mode_kill_refused: refused,
         })
     }
 
@@ -603,6 +605,7 @@ impl CommandJobs<'_> {
                 label: label.to_string(),
                 stage: Stage::Minimum,
                 terms: Vec::new(),
+                along: None,
             },
             frames,
             steps,
@@ -696,7 +699,22 @@ mod tests {
         .unwrap();
         let out = run_optimization(&mut opt, &SeamHill, &mut []).unwrap();
         assert_eq!(out.termination, Some(Termination::Converged));
-        let (n, vibrations) = seam_modes(&SeamHill, &opt, &out.system).unwrap();
+        let (seam, mean) = seam_modes(&SeamHill, &opt, &out.system).unwrap();
+        let n = seam.modes.imaginary_modes();
+        // Off a saddle point the structure moves along the seam alone (y); a minimum has no exit,
+        // nor has a saddle point of the order asked for.
+        let exit = |order| off_the_saddle(&seam, &mean, &out.system, order, 0.1).unwrap();
+        assert_eq!(exit(0).is_some(), n > 0);
+        assert!(exit(n).is_none());
+        if let Some((moved, left)) = exit(0) {
+            let d = &moved.coords_flat_bohr() - &out.system.coords_flat_bohr();
+            assert!((d[1].abs() - 0.1).abs() < 1e-9 && d[0].abs() < 1e-9 && d[2].abs() < 1e-9);
+            assert!(left.len() == 1 && left[0] < 0.0, "{left:?}");
+        }
+        let vibrations = SeamVibrations {
+            estimate: seam.plane.len() == 2,
+            wavenumbers: seam.modes.wavenumbers,
+        };
         (out.system, n, vibrations)
     }
 
@@ -777,6 +795,7 @@ mod tests {
             NodeKind::Crossing {
                 kind: CrossingKind::Mecp,
                 states,
+                order: 0,
             },
             Level::Exploration,
             Configuration::Structure(end.clone()),

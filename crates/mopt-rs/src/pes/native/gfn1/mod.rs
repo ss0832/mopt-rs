@@ -71,17 +71,16 @@ pub mod params;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Mutex;
-
 use faer::{Col, Mat};
 
 use self::hamiltonian::{diff, dot, gamma_derivative, pair_scale, Coordination};
 use self::params::{Gfn1Element, BOLTZMANN_HARTREE_PER_K, ELECTRONIC_TEMPERATURE_K};
-use crate::domain::{EvalOutput, EvalRequest, MolecularSystem, OrbitalSet, Orbitals, Quantity};
+use crate::domain::{EvalOutput, EvalRequest, MolecularSystem, Orbitals, Quantity};
 use crate::error::{MoptError, MoptResult};
 use crate::pes::calculator::Calculator;
 use crate::pes::dispersion::d3::D3Bj;
-use crate::pes::native::gfn0::basis::{overlap, pair_overlap_gradient, Basis};
+use crate::pes::native::earlier_charges::EarlierCharges;
+use crate::pes::native::gfn0::basis::{orbitals_over, overlap, pair_overlap_gradient, Basis};
 use crate::pes::native::gfn0::electronic::{
     lowdin_orthogonalizer, solve_at, solve_density_at, Electronic,
 };
@@ -202,9 +201,9 @@ pub struct Gfn1Xtb {
     /// response of the orbitals, `pes::native::tda_gradient`) or central differences of the
     /// excitation energy that follow the state.
     pub analytic_excited: bool,
-    /// The converged shell charges of the last structure, with its atomic numbers (the start
-    /// of the next SCC with [`SccGuess::Previous`]).
-    last: Mutex<Option<(Vec<u8>, i32, u32, Vec<f64>)>>,
+    /// The converged shell charges of earlier structures (the start of the next SCC with
+    /// [`SccGuess::Previous`]).
+    last: EarlierCharges,
 }
 
 /// When the SCC of GFN1-xTB also mixes the shell charges by the modified Broyden method and
@@ -259,8 +258,9 @@ pub enum SccGuess {
     /// Always the superposition of atomic densities: the reference occupations, the total
     /// charge spread over the atoms (the result does not depend on what was computed before).
     Sad,
-    /// The converged charges of the last structure with the same atoms and state, the
-    /// superposition otherwise (the default: fewer iterations along an optimization).
+    /// The converged charges of the last structure with the same atoms and state (of the nearest
+    /// one of the batch before, where several run at the same time), the superposition
+    /// otherwise (the default: fewer iterations along an optimization).
     #[default]
     Previous,
 }
@@ -299,7 +299,7 @@ impl Clone for Gfn1Xtb {
             excited: self.excited,
             excitation_step_bohr: self.excitation_step_bohr,
             analytic_excited: self.analytic_excited,
-            last: Mutex::new(None),
+            last: EarlierCharges::default(),
         }
     }
 }
@@ -322,7 +322,7 @@ impl Default for Gfn1Xtb {
             excited: ExcitedStates::Tda,
             excitation_step_bohr: crate::pes::native::gfn0::DEFAULT_EXCITATION_STEP_BOHR,
             analytic_excited: true,
-            last: Mutex::new(None),
+            last: EarlierCharges::default(),
         }
     }
 }
@@ -486,18 +486,7 @@ impl Gfn1Xtb {
         let previous = match (seeded, self.guess) {
             (Some(q), _) => Some(q),
             (None, SccGuess::Sad) => None,
-            (None, SccGuess::Previous) => self
-                .last
-                .lock()
-                .ok()
-                .and_then(|g| g.clone())
-                .filter(|(z, c, m, q)| {
-                    *z == numbers
-                        && *c == charge
-                        && *m == sys.spin_charge.multiplicity
-                        && q.len() == ns
-                })
-                .map(|(_, _, _, q)| q),
+            (None, SccGuess::Previous) => self.last.nearest(sys, &numbers, ns),
         };
         let q = previous.unwrap_or(sad);
 
@@ -756,14 +745,7 @@ impl Gfn1Xtb {
             .sum();
         let entropy = elec.energy - band;
         if remember {
-            if let Ok(mut g) = self.last.lock() {
-                *g = Some((
-                    numbers,
-                    charge,
-                    sys.spin_charge.multiplicity,
-                    q_shell.clone(),
-                ));
-            }
+            self.last.keep(sys, numbers, q_shell.clone());
         }
         Ok(Scc {
             el,
@@ -900,17 +882,7 @@ impl Gfn1Xtb {
     /// The orbitals of the converged SCC in the atomic orbitals.
     pub fn orbitals(&self, sys: &MolecularSystem) -> MoptResult<Orbitals> {
         let scc = self.scc(sys, None)?;
-        let atoms = scc.basis.atom_of_ao();
-        let elec = scc.elec;
-        let [alpha, beta] = elec.spin_occupations;
-        if scc.unpaired == 0 {
-            let both: Vec<f64> = alpha.iter().zip(&beta).map(|(a, b)| a + b).collect();
-            let set = OrbitalSet::new(elec.coefficients, elec.eigenvalues, both)?;
-            return Orbitals::new(scc.s, set, None)?.with_atoms(atoms);
-        }
-        let up = OrbitalSet::new(elec.coefficients.clone(), elec.eigenvalues.clone(), alpha)?;
-        let down = OrbitalSet::new(elec.coefficients, elec.eigenvalues, beta)?;
-        Orbitals::new(scc.s, up, Some(down))?.with_atoms(atoms)
+        orbitals_over(&scc.basis, sys, &scc.s, scc.elec, scc.unpaired != 0)
     }
 
     /// The orbitals of a closed-shell structure with integer occupations for its excited
@@ -932,7 +904,8 @@ impl Gfn1Xtb {
         let integer = occ[..occupied].iter().all(|o| (o - 2.0).abs() < 1e-6)
             && occ[occupied..].iter().all(|o| o.abs() < 1e-6);
         if !integer {
-            return Err(MoptError::unsupported(
+            // The structure's, not the settings': a job that meets it fails, its run goes on.
+            return Err(MoptError::calc(
                 "GFN1-xTB excited states need integer occupations: the occupations at the \
                  electronic temperature are fractional here (the gap between occupied and empty \
                  orbitals is too small for a closed-shell reference)",
@@ -1012,7 +985,7 @@ impl Gfn1Xtb {
             if ok {
                 Ok(n)
             } else {
-                Err(MoptError::unsupported(
+                Err(MoptError::calc(
                     "GFN1-xTB transitions need integer occupations of each spin (the gap at \
                      the electronic temperature is too small here)",
                 ))
@@ -1430,6 +1403,8 @@ impl Calculator for Gfn1Xtb {
             "S. Grimme, C. Bannwarth, P. Shushkov, J. Chem. Theory Comput. 2017, 13, 1989 \
              (GFN1-xTB)"
                 .to_string(),
+            "S. Grimme, S. Ehrlich, L. Goerigk, J. Comput. Chem. 2011, 32, 1456 (D3(BJ))"
+                .to_string(),
         ]
     }
 
@@ -1521,6 +1496,10 @@ impl Calculator for Gfn1Xtb {
 
     fn orbitals(&self, sys: &MolecularSystem) -> MoptResult<Option<Orbitals>> {
         Gfn1Xtb::orbitals(self, sys).map(Some)
+    }
+
+    fn orbital_basis(&self) -> bool {
+        true
     }
 
     fn supports_point_charges(&self) -> bool {

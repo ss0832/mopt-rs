@@ -106,3 +106,6 @@ the reference outputs of axtb), gxtb-rs, and differences of its own energy:
 - The SCF mixer (damping 0.2, DIIS with seven Fock matrices from iteration 4, sticky convergence flags)
   is that of the official program as axtb's specification documents it (section 4.17); it was checked
   against the program's energies and iteration counts (axtb's reference outputs).
+- Papers of its parts: the basis q-vSZP, M. Müller, A. Hansen, S. Grimme, J. Chem. Phys. 2023,
+  159, 164108; the charges EEQ-BC, T. Froitzheim, M. Müller, A. Hansen, S. Grimme, J. Chem.
+  Phys. 2025, 162, 214109; the integrals, S. Obara, A. Saika, J. Chem. Phys. 1986, 84, 3963.

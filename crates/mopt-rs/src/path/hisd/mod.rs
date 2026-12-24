@@ -15,7 +15,8 @@
 //! One iteration evaluates the gradient at the point and the products along the
 //! directions in one batch, updates the directions there, tests the ends, and takes a
 //! Barzilai-Borwein step along the reflected gradient (the steps of the optimization-based
-//! shrinking dimer, HiOSD): `beta = s^T y / y^T y` (`s`, `y`: the changes of the point and
+//! shrinking dimer, HiOSD; J. Barzilai, J. M. Borwein, IMA J. Numer. Anal. 1988, 8, 141):
+//! `beta = s^T y / y^T y` (`s`, `y`: the changes of the point and
 //! of the reflected gradient), the first step and every step with `s^T y <= 0` of a fixed
 //! length, every step at most a given length.
 //!

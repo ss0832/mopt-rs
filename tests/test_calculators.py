@@ -400,6 +400,11 @@ def test_tblite_engine_builds_its_calculator_once(monkeypatch: pytest.MonkeyPatc
             self.updates += 1
 
         def singlepoint(self, previous: Any = None) -> FakeResult:
+            if self.positions[0, 0] > 90.0:
+                assert previous is not None
+                previous.clear()
+                raise RuntimeError("(sygvd) failed to solve eigenvalue problem")
+            assert previous is None or previous, "a half-filled result ends the process"
             # A surface that depends on the structure, so that a stale one would be seen.
             energy = float((self.positions**2).sum())
             return FakeResult(
@@ -428,6 +433,11 @@ def test_tblite_engine_builds_its_calculator_once(monkeypatch: pytest.MonkeyPatc
     assert len(built) == 2
     engine.compute(Structure.build(["O", "H", "H"], WATER), hessian=False)
     assert len(built) == 2
+    # What a failed calculation left behind is not handed to the library again.
+    with pytest.raises(RuntimeError, match="sygvd"):
+        engine.compute(Structure.build(["O", "H", "H"], (water + 99.0).tolist()), hessian=False)
+    engine.compute(Structure.build(["O", "H", "H"], WATER), hessian=False)
+    assert len(built) == 3
     # A hook of the user runs before every calculation: the Calculator is built for each.
     seen: list[Any] = []
     hooked = TbliteEngine("GFN2-xTB", setup=ProgramSetup(hooks=(seen.append,)))

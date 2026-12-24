@@ -162,7 +162,15 @@ pub struct FileSink {
     out: BufWriter<File>,
     /// When the file was written out last ([`WRITE_PACE`]).
     written: std::time::Instant,
+    /// When the run of this log began: the log ends with its wall-clock time and the time of
+    /// its end ([`RUN_LOG`]; `None`: any other file).
+    run: Option<std::time::Instant>,
 }
+
+/// The name of the log of a run directory (`autots.log` for `run_autots`). However the run ends
+/// (completed, interrupted, with an error), the last lines of the file are its wall-clock time
+/// and the time of its end ([`crate::core_infra::clock::end_lines`]).
+pub const RUN_LOG: &str = "mopt.log";
 
 impl FileSink {
     /// Open `path` for appending, creating parent directories.
@@ -175,13 +183,32 @@ impl FileSink {
         Ok(Self {
             out: BufWriter::new(file),
             written: std::time::Instant::now(),
+            run: path
+                .file_name()
+                .is_some_and(|n| n == RUN_LOG || n == "autots.log")
+                .then(std::time::Instant::now),
         })
+    }
+}
+
+impl Drop for FileSink {
+    fn drop(&mut self) {
+        if let Some(start) = self.run {
+            let _ = writeln!(self.out, "{}", super::clock::end_lines(start));
+        }
+        let _ = self.out.flush();
     }
 }
 
 impl LogSink for FileSink {
     fn write_line(&mut self, level: Level, line: &str) -> std::io::Result<()> {
-        writeln!(self.out, "{}{line}", level.prefix())
+        // A log is sent on with a question: it does not carry the name of the home directory.
+        writeln!(
+            self.out,
+            "{}{}",
+            level.prefix(),
+            super::paths::hide_home(line)
+        )
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -376,6 +403,25 @@ mod tests {
         assert_eq!(all.lines().len(), 4);
         assert_eq!(info.lines().len(), 3);
         assert_eq!(info.lines()[0], (Level::Info, "a".to_string()));
+    }
+
+    #[test]
+    fn the_log_of_a_run_ends_with_its_time() {
+        let dir = std::env::temp_dir().join(format!("mopt_log_end_{}", std::process::id()));
+        let path = dir.join(RUN_LOG);
+        let log = Logger::silent();
+        log.add_file(&path, Level::Info).unwrap();
+        log.info("first");
+        // A clone (a worker) that ends does not end the log.
+        drop(log.clone());
+        log.warn("second");
+        drop(log);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 4, "{text}");
+        assert!(lines[2].starts_with("Total wall-clock time: "));
+        assert!(lines[3].starts_with("Ended at: ") && lines[3].ends_with(" GMT (UTC+00:00)"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -29,6 +29,7 @@
 
 use faer::{Col, Mat};
 
+use super::domain::Domain;
 use crate::error::{MoptError, MoptResult};
 use crate::math::linalg::symmetric_eigen;
 
@@ -59,6 +60,9 @@ pub struct BarrierSettings {
     pub lower: Vec<f64>,
     /// Upper bounds (`inf`: none).
     pub upper: Vec<f64>,
+    /// The part of the parameter space the parameters stay in, one more inequality; it is looked
+    /// at before the objective is evaluated.
+    pub domain: Option<Domain>,
     /// The first barrier weight `mu`; `None`: one hundredth of the largest component of the
     /// first gradient times the smallest distance of the start from a bound.
     pub mu: Option<f64>,
@@ -84,6 +88,7 @@ impl BarrierSettings {
         Self {
             lower,
             upper,
+            domain: None,
             mu: None,
             shrink: 0.2,
             mu_min: 1e-7,
@@ -138,6 +143,9 @@ impl Problem<'_> {
         p.iter()
             .zip(s.lower.iter().zip(&s.upper))
             .all(|(v, (l, u))| v.is_finite() && v > l && v < u)
+            && s.domain
+                .as_ref()
+                .is_none_or(|d| d.inequality(p).value < 0.0)
     }
 
     /// The scale of parameter `k` at `p`: its distance to the nearer bound, or `max(|p|, 1)`.
@@ -269,7 +277,7 @@ pub fn minimize(
     let problem = Problem { settings };
     if !problem.inside(start) {
         return Err(MoptError::config(
-            "the start must be strictly inside the ranges of the parameters",
+            "the start must be strictly inside the ranges of the parameters and their domain",
         ));
     }
     if !(settings.shrink > 0.0 && settings.shrink < 1.0) || settings.max_step <= 0.0 {
@@ -277,6 +285,13 @@ pub fn minimize(
             "the barrier needs a shrink factor between 0 and 1 and a positive largest step",
         ));
     }
+    // The domain is an inequality like those of the model.
+    let mut evaluate = |p: &[f64]| -> MoptResult<Evaluation> {
+        let mut e = evaluate(p)?;
+        e.inequalities
+            .extend(settings.domain.as_ref().map(|d| d.inequality(p)));
+        Ok(e)
+    };
     let mut p = start.to_vec();
     let mut current = evaluate(&p)?;
     let mut evaluations = 1;
@@ -373,7 +388,13 @@ pub fn minimize(
             let d = (0..n)
                 .map(|k| problem.scale(&p, k))
                 .fold(f64::INFINITY, f64::min);
-            if g0 > 0.0 && d.is_finite() {
+            if let Some(h) = settings
+                .domain
+                .as_ref()
+                .and_then(|d| d.curvature(&current.objective.gradient, settings.max_step))
+            {
+                approx = h;
+            } else if g0 > 0.0 && d.is_finite() {
                 approx = Mat::<f64>::identity(n, n) * faer::Scale(g0 / (settings.max_step * d));
             }
             scaled_start = true;

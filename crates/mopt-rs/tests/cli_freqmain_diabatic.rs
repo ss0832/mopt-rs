@@ -48,8 +48,34 @@ fn ozone(base: &Path) -> (MolecularSystem, MolecularSystem) {
     .unwrap();
     let s = start.to_string_lossy().into_owned();
     let read = |path: &Path| read_xyz_file(path, SpinCharge::default(), None).unwrap();
-    let first = optmain_run(base, &[&s, "-os", "gfn0xtb", "-es", "1", "-ns", "100"]);
-    let second = optmain_run(base, &[&s, "-os", "gfn0xtb", "-es", "2", "-ns", "30"]);
+    let first = optmain_run(
+        base,
+        &[
+            &s,
+            "-os",
+            "gfn0xtb",
+            "-es",
+            "1",
+            "-ns",
+            "100",
+            "-modelhess",
+            "identity",
+        ],
+    );
+    let second = optmain_run(
+        base,
+        &[
+            &s,
+            "-os",
+            "gfn0xtb",
+            "-es",
+            "2",
+            "-ns",
+            "30",
+            "-modelhess",
+            "identity",
+        ],
+    );
     (read(&first[0].optimized), read(&second[0].optimized))
 }
 

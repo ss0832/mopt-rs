@@ -31,6 +31,9 @@
 //! given width) and, per primitive cell, the zero-point energy, the free energy, the
 //! entropy, and the heat capacity of the harmonic crystal.
 //!
+//! Reference: the force constants of a supercell, Parlinski, Li, Kawazoe, Phys. Rev. Lett. 1997,
+//! 78, 4063, doi:10.1103/PhysRevLett.78.4063.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.

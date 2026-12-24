@@ -22,6 +22,9 @@
 //! [`lqa_step`], [`DwiSurface`], [`SphereMinimizer`], [`test_first_step`],
 //! [`convergence_check`], and the integrators through [`IntegratorRegistry`].
 //!
+//! References: K. Fukui, J. Phys. Chem. 1970, 74, 4161; K. Fukui, Acc. Chem. Res. 1981, 14, 363
+//! (the methods of the table name theirs in their modules).
+//!
 //! MultiOptPy: `irc.py:IRC` and `IRC/` (`lqa.py`, `hpc.py`, `dvv.py`, `euler.py`, `rk4.py`,
 //! `modekill.py`, `converge_criteria.py`).
 //!
@@ -49,6 +52,7 @@ pub mod settings;
 pub mod space;
 pub mod sphere;
 pub mod start;
+pub mod start_curvature;
 #[cfg(test)]
 mod tests;
 pub mod types;
@@ -67,6 +71,7 @@ pub use settings::{FirstStepSettings, IrcSettings, Masses, Sides, SphereSettings
 pub use space::{most_abundant_isotope_masses, IrcSpace};
 pub use sphere::{SphereMinimizer, SphereStatus};
 pub use start::{StartKind, StartReport};
+pub use start_curvature::StartCurvature;
 pub use types::{
     Branch, BranchEnd, PathCurvature, PointRequest, PointRole, PointValue, StepCounts, StepRecord,
 };

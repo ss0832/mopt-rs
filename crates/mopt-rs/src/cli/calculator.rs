@@ -117,7 +117,11 @@ pub fn calculator_options(p: &ParsedArgs) -> MoptResult<CalculatorOptions> {
         solvation,
         software_paths: read_software_paths(Path::new(spc))?,
         software_path_file: Path::new(spc).is_file().then(|| spc.to_string()),
-        extra: parse_calc_options(p.get_list("calc_option"))?,
+        extra: super::model_ligand::with_model_atoms(
+            p,
+            &calculator_name(p)?,
+            parse_calc_options(p.get_list("calc_option"))?,
+        )?,
         oniom: super::oniom::oniom_spec(p)?,
         follow_states: p.get_bool("follow_states", false),
         parallel: p.get_usize("parallel", 0)?,

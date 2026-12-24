@@ -53,6 +53,14 @@ pub struct FrequencySettings {
     /// the vibrations within the constraints are listed (`-constraint_method nullspace`; 2.5.0).
     /// Otherwise the directions are projected out and listed as modes of zero.
     pub null_space: bool,
+    /// Infrared intensities from differences of the dipole moment
+    /// ([`crate::vib::dipole_derivatives`]; `-ir`).
+    pub infrared: bool,
+    /// Write the Hessian of the analysis to `hessian.npy` (`-save_hessian`).
+    pub save_hessian: bool,
+    /// The structure has model atoms in place of substituents (`-mlig`, `-calc_opt caps=...`):
+    /// the thermochemistry is not that of the ligand, and its report says so.
+    pub model_atoms: bool,
 }
 
 impl Default for FrequencySettings {
@@ -66,6 +74,9 @@ impl Default for FrequencySettings {
             frames: 20,
             amplitude: 0.3,
             null_space: false,
+            infrared: false,
+            save_hessian: false,
+            model_atoms: false,
         }
     }
 }
@@ -159,6 +170,17 @@ fn analysis(
 /// The table of normal modes, three to a block: imaginary frequencies first (negative
 /// wavenumbers), then the others in ascending order.
 pub fn normal_modes_text(sys: &MolecularSystem, modes: &NormalModes, cutoff: f64) -> String {
+    normal_modes_table(sys, modes, cutoff, None)
+}
+
+/// [`normal_modes_text`] with a row of the infrared intensities (km/mol) of all modes, where
+/// they are known.
+pub fn normal_modes_table(
+    sys: &MolecularSystem,
+    modes: &NormalModes,
+    cutoff: f64,
+    infrared: Option<&[f64]>,
+) -> String {
     let shown = modes.vibrations(cutoff, true);
     let mut text = String::new();
     for block in shown.chunks(3) {
@@ -178,6 +200,9 @@ pub fn normal_modes_text(sys: &MolecularSystem, modes: &NormalModes, cutoff: f64
         text += &row("Reduced mass [amu]    ", &|k| modes.reduced_masses[k]);
         text += &row("Force const [mDyne/A] ", &|k| modes.force_constants[k]);
         text += &row("Char temp [K]         ", &|k| modes.temperatures[k]);
+        if let Some(intensities) = infrared {
+            text += &row("IR intens [km/mol]    ", &|k| intensities[k]);
+        }
         let _ = writeln!(
             text,
             "Normal mode            {}",

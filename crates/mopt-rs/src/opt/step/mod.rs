@@ -17,6 +17,7 @@ pub mod adam;
 pub mod ccqn;
 pub mod cone;
 pub mod conjugate_gradient;
+pub mod dimer;
 pub mod eve;
 pub mod fire;
 pub mod fire2;
@@ -218,6 +219,17 @@ pub trait StepGenerator: Send {
     fn lowest_mode_refinement(&self) -> Option<crate::opt::lowest_mode::LowestModeSettings> {
         None
     }
+
+    /// The axis that the method steps with, turned by the optimizer to the direction of lowest
+    /// curvature at every structure with gradients at displaced structures (the dimer method,
+    /// [`dimer`]). `None`: the method has none.
+    fn axis_wanted(&self) -> Option<dimer::AxisWanted> {
+        None
+    }
+
+    /// The axis of [`Self::axis_wanted`] (unit length) at the current structure and the curvature
+    /// along it.
+    fn take_axis(&mut self, _axis: Col<f64>, _curvature: f64) {}
 
     /// Whether the method reads the lowest mode of the Hessian at the start, so that a scaled
     /// identity does not do: without exact Hessians (`-fc`) and a model Hessian the optimizer

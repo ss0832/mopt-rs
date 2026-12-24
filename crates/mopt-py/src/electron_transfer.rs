@@ -428,7 +428,10 @@ fn et_apparent_barrier(rate: f64, temperature: f64) -> f64 {
 /// (`method` `edeel`). With `-et_method hopping` (`method` `hopping`): the transfer integral
 /// `coupling` (`J_eff`), `coupling_raw`, `overlap`, `site_energies`, `degeneracy`, the
 /// four-point `reorganization` both ways and their mean, the `reaction_energy` of the hop,
-/// the `rates` both ways, and their `apparent_barriers`.
+/// the `rates` both ways, and their `apparent_barriers`. For two separate molecules (`method`
+/// `pair`; Bohr, Hartree, L/mol/s): the `reaction_energy`, the `four_point_reorganization`, the
+/// `radii`, the `crossings` (one per `distance`), `best` as `(distance, log10 k)`, and
+/// `log10_k_with_diffusion`.
 #[pyfunction]
 #[pyo3(signature = (args, console = true))]
 fn run_etmain<'py>(
@@ -463,6 +466,35 @@ fn run_etmain<'py>(
             d.set_item("reaction_energy", h.reaction_energy)?;
             d.set_item("rates", h.rates.to_vec())?;
             d.set_item("apparent_barriers", h.apparent_barriers.to_vec())?;
+            all.push(d);
+            continue;
+        }
+        if let Some(r) = &run.pair {
+            d.set_item("method", "pair")?;
+            d.set_item("reaction_energy", r.reaction_energy)?;
+            d.set_item("four_point_reorganization", r.four_point.to_vec())?;
+            d.set_item("radii", r.radii.to_vec())?;
+            let mut crossings = Vec::with_capacity(r.crossings.len());
+            for c in &r.crossings {
+                let x = PyDict::new(py);
+                x.set_item("distance", c.distance)?;
+                x.set_item("converged", c.converged)?;
+                x.set_item("distortion", c.distortion.to_vec())?;
+                x.set_item("contact", c.contact)?;
+                x.set_item("work", c.work)?;
+                x.set_item("outer_reorganization", c.outer)?;
+                x.set_item("solvent", c.solvent)?;
+                x.set_item("barrier", c.barrier)?;
+                x.set_item("coupling", c.coupling.as_ref().ok().copied())?;
+                x.set_item("adiabatic_barrier", c.adiabatic_barrier)?;
+                x.set_item("log10_gamma", c.tunnelling.map(|t| t.log10()))?;
+                x.set_item("transmission", c.transmission)?;
+                x.set_item("rate", c.rate)?;
+                crossings.push(x);
+            }
+            d.set_item("crossings", crossings)?;
+            d.set_item("best", r.best)?;
+            d.set_item("log10_k_with_diffusion", r.with_diffusion)?;
             all.push(d);
             continue;
         }

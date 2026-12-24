@@ -20,7 +20,7 @@
 //! checks count. A surface without masses (plain variables) has unit masses. It replaced a
 //! threshold on the curvature without masses, scaled to the largest curvature of the surface,
 //! which let collective modes of heavy fragments with imaginary frequencies of 10 cm^-1 pass as
-//! minima (molecules of a crystal pulled apart; user, 2026-11-20).
+//! minima (molecules of a crystal pulled apart).
 //!
 //! The gradient decides the side to which a mode is left when it has a component along it;
 //! at an exactly symmetric point it has none, both sides are equivalent, and the positive
@@ -65,6 +65,21 @@ pub struct ModeKillSettings {
     /// same and this costs one more Hessian where the convergence falls on an iteration with an
     /// exact one. Off by default (`cli::oniom_micro::verified_saddle_points` turns it on).
     pub checked_hessian: bool,
+}
+
+impl ModeKillSettings {
+    /// The settings after `rounds` displacements: the first two are of the length
+    /// [`Self::displacement`], every further one is twice as long as the one before, up to five
+    /// times it. Next to the top of a soft mode (a methyl group that turns, 20 to 60 cm^-1) the
+    /// forces after a short step are below every threshold, and the search converges again on
+    /// the slope: with steps of one length ten of them did not lead off it.
+    pub fn after(&self, rounds: usize) -> Self {
+        let doublings = rounds.saturating_sub(1).min(3);
+        Self {
+            displacement: self.displacement * [1.0, 2.0, 4.0, 5.0][doublings],
+            ..*self
+        }
+    }
 }
 
 impl Default for ModeKillSettings {
@@ -331,6 +346,16 @@ mod tests {
             examine(&h, &g, 2, &s, None, None).unwrap(),
             ModeKillVerdict::Accept { negative: 2 }
         ));
+    }
+
+    #[test]
+    fn repeated_displacements_grow_to_a_limit() {
+        let s = ModeKillSettings::default();
+        let lengths: Vec<f64> = (0..7).map(|k| s.after(k).displacement).collect();
+        for (a, b) in lengths.iter().zip([0.1, 0.1, 0.2, 0.4, 0.5, 0.5, 0.5]) {
+            assert!((a - b).abs() < 1e-12, "{lengths:?}");
+        }
+        assert_eq!(s.after(3).max_rounds, s.max_rounds);
     }
 
     #[test]

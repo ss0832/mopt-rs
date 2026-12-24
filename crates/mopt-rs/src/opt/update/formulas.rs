@@ -4,11 +4,22 @@
 //! `s = x_{k+1} - x_k`, and gradient change `y = g_{k+1} - g_k`. Denominator guards follow
 //! MultiOptPy (`|denominator| < 1e-10` drops the corresponding term).
 //!
-//! References: BFGS / SR1 / PSB (Nocedal & Wright); FSB and Bofill (Bofill, J. Chem. Phys.
-//! 1999, 111, 10806); MSP (THEOCHEM 2002, 591, 35); CFD variants (J. Chem. Theory Comput. 2013,
-//! 9, 54); double damping (arXiv:2006.08877); flowchart (Theor. Chem. Acc. 2016, 135, 84);
-//! TS-BFGS (Bofill, Int. J. Quantum Chem. 2003, 94, 324; Anglada and Bofill, J. Comput. Chem.
-//! 2005, 26, 1366; in the form of Wu and Wang, J. Chem. Theory Comput. 2025, eqn (5) and (6)).
+//! References:
+//! - BFGS: C. G. Broyden, J. Inst. Math. Appl. 1970, 6, 76; R. Fletcher, Comput. J. 1970, 13,
+//!   317; D. Goldfarb, Math. Comput. 1970, 24, 23; D. F. Shanno, Math. Comput. 1970, 24, 647;
+//! - SR1: B. A. Murtagh, R. W. H. Sargent, Comput. J. 1970, 13, 185;
+//! - PSB: M. J. D. Powell, in Nonlinear Programming (Academic Press, 1970), p. 31;
+//! - Bofill (SR1 and PSB mixed) and MSP (the same mixture of Murtagh-Sargent and Powell):
+//!   J. M. Bofill, J. Comput. Chem. 1994, 15, 1;
+//! - FSB: Ö. Farkas, H. B. Schlegel, J. Chem. Phys. 1999, 111, 10806;
+//! - CFD variants: Y. Zhuang, M. R. Siebert, W. L. Hase, K. G. Kay, M. Ceotto, J. Chem. Theory
+//!   Comput. 2013, 9, 54;
+//! - double damping: D. Goldfarb, Y. Ren, A. Bahamou, arXiv:2006.08877 (2020);
+//! - flowchart: A. B. Birkholz, H. B. Schlegel, Theor. Chem. Acc. 2016, 135, 84;
+//! - TS-BFGS: J. M. Anglada, J. M. Bofill, J. Comput. Chem. 1998, 19, 349; S. D. Bungay,
+//!   R. A. Poirier, J. Mol. Struct. (Theochem) 2002, 591, 35; J. M. Bofill, Int. J. Quantum
+//!   Chem. 2003, 94, 324; in the form of Y. Wu, H. Wang, J. Chem. Theory Comput. 2025, 21,
+//!   9054, eqn (5) and (6).
 //!
 //! MultiOptPy: `Optimizer/hessian_update.py:ModelHessianUpdate`.
 //!

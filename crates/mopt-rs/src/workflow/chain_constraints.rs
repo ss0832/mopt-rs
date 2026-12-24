@@ -208,6 +208,23 @@ pub fn project_image(
     Ok((projected, hessian))
 }
 
+/// The directions that the constraints of `set` hold at `sys`, as orthonormal columns (what
+/// [`project_image`] takes out of a gradient); `None` where it holds none.
+///
+/// MultiOptPy: no counterpart (new in mopt-rs).
+pub fn held_directions(
+    set: &ConstraintSet,
+    sys: &MolecularSystem,
+    gradient: &Col<f64>,
+) -> MoptResult<Option<Mat<f64>>> {
+    let jacobian = set.frame(sys, gradient)?.jacobian;
+    let rows: Vec<Col<f64>> = (0..jacobian.nrows())
+        .map(|k| Col::from_fn(jacobian.ncols(), |i| jacobian[(k, i)]))
+        .collect();
+    let held = crate::math::linalg::orthonormalize_columns(jacobian.ncols(), &rows, 1e-8);
+    Ok((held.ncols() > 0).then_some(held))
+}
+
 /// The resolved constraints of the images of `after`, a chain made from `before` whose images
 /// hold `resolved`: every image holds the values interpolated at its fraction of the length of
 /// its chain, in `before` (chains of the kind `kind`).

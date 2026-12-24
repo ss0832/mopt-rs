@@ -16,7 +16,8 @@ use std::path::PathBuf;
 use crate::core_infra::arg_parser::ParsedArgs;
 use crate::core_infra::json::JsonValue;
 use crate::error::{MoptError, MoptResult};
-use crate::workflow::mapper::{AfirSettings, Schedule, ScheduleMode};
+use crate::workflow::mapper::peak::{DEFAULT_FAST_MARGIN_KJMOL, DEFAULT_FAST_RATE};
+use crate::workflow::mapper::{AfirSettings, FastSteps, SaddleSearches, Schedule, ScheduleMode};
 
 /// Two points of plain variables closer than this (in the units of the variables) are the
 /// same, as structures within `rmsd_threshold` are: a hundredth of the smallest distance
@@ -62,6 +63,8 @@ pub const MOPT_KEYS: &[&str] = &[
     "store",
     "html_report",
     "save_job_steps",
+    // What becomes of the directory of a job that is kept (job_files=keep).
+    "job_files",
     // Whether the journal of a job stays when the job is kept (journal=keep).
     "journal",
     "mirror",
@@ -80,7 +83,9 @@ pub const MOPT_KEYS: &[&str] = &[
     "crossing_parallel_stop",
     "crossing_parallel_gradient",
     "crossing_parallel_steps",
+    "crossing_null_space",
     "crossing_seam_check",
+    "crossing_mode_kill",
     "crossing_free_energy",
     "crossing_descend",
     "crossing_direct",
@@ -121,6 +126,10 @@ pub const MOPT_KEYS: &[&str] = &[
     "confirm_bifurcations",
     "ts_conformers",
     "path_peaks",
+    // Which transition states are searched, and when a step is fast enough to be left out.
+    "ts_searches",
+    "fast_rate",
+    "fast_margin_kJmol",
     "entrance_structures",
     "entrance_contact",
     "smiles",
@@ -231,6 +240,9 @@ pub struct MapperSettings {
     pub html_report: bool,
     /// Save live per-job progress and completed NEB iterations.
     pub save_job_steps: bool,
+    /// What becomes of the directory of a job (`jobs/job_NNNNNN/`) when its results are in the
+    /// network.
+    pub job_files: super::mapper_job_files::JobFiles,
     /// The journal of the evaluations of a job (`jobs/job_NNNNNN/evaluations.journal`) stays
     /// when the job is kept in the network file (`journal=keep`); by default it is removed
     /// then (`journal=remove`).
@@ -277,6 +289,9 @@ pub struct MapperSettings {
     /// The temperature (K) of the acceptance filter of new minima (`accept_temperature`;
     /// with `priority=rrt` [`DEFAULT_ACCEPT_TEMPERATURE`] when it is not given).
     pub accept_temperature: Option<f64>,
+    /// Settings of a priority of one's own and of `priority=pareto` (`priority_KEY=VALUE`,
+    /// without the prefix).
+    pub own_priority_options: BTreeMap<String, String>,
     /// Settings of `priority=rrt` (`rrt_KEY=VALUE`, without the prefix).
     pub rrt_options: BTreeMap<String, String>,
     /// Saddle points of order 2 or more are optimized and descended from (`higher_saddles`,
@@ -289,6 +304,10 @@ pub struct MapperSettings {
     /// (`ts_conformers`, off by default; the settings of the search are the block
     /// `ts_conformer_settings` of the settings file).
     pub ts_conformers: bool,
+    /// For which guesses of a path transition states are searched and their IRCs computed
+    /// (`ts_searches`: `all`, the default; `none`; `unless_fast` with `fast_rate` and
+    /// `fast_margin_kJmol`).
+    pub saddle_searches: crate::workflow::mapper::SaddleSearches,
     /// Which path peaks are saved (`path_peaks`: `failed`, the default; `all`; `off`).
     pub path_peaks: crate::workflow::mapper::PeakMode,
     /// The structures of the entrance channel of the first input (`entrance_structures`; 0:
@@ -583,6 +602,11 @@ impl Values {
         }
     }
 
+    /// Whether the key is there at all, whatever its value.
+    fn given(&self, key: &str) -> bool {
+        !matches!(self.map.get(key), None | Some(JsonValue::Null))
+    }
+
     /// A text or a list of texts (none: an empty list).
     fn texts(&self, key: &str) -> MoptResult<Vec<String>> {
         let bad = |other: &JsonValue| {
@@ -702,6 +726,70 @@ fn schedule(p: &ParsedArgs, v: &Values) -> MoptResult<Schedule> {
     Ok(schedule)
 }
 
+/// The settings whose keys start with `prefix`, without it, as text.
+fn prefixed(v: &Values, prefix: &str) -> BTreeMap<String, String> {
+    v.map
+        .iter()
+        .filter(|(_, x)| !x.is_null())
+        .filter_map(|(k, x)| {
+            let text = x
+                .as_str()
+                .map_or_else(|| x.to_string_compact(), str::to_string);
+            k.strip_prefix(prefix).map(|key| (key.to_string(), text))
+        })
+        .collect()
+}
+
+/// `ts_searches` with `fast_rate` and `fast_margin_kJmol`, at the temperature of the run.
+fn saddle_searches(v: &Values, temperature: f64) -> MoptResult<SaddleSearches> {
+    let rate = v.number("fast_rate")?;
+    let margin = v.number("fast_margin_kJmol")?;
+    let text = v.text("ts_searches")?.unwrap_or_default();
+    let out = match text.trim().to_ascii_lowercase().as_str() {
+        "" | "all" | "on" | "true" => SaddleSearches::All,
+        "none" | "off" | "false" => SaddleSearches::None,
+        "unless_fast" => {
+            let fast = FastSteps {
+                rate: rate.unwrap_or(DEFAULT_FAST_RATE),
+                temperature,
+                margin: margin.unwrap_or(DEFAULT_FAST_MARGIN_KJMOL)
+                    / crate::domain::Units::HARTREE_TO_KJ_MOL,
+            };
+            if !(fast.rate.is_finite() && fast.rate > 0.0) {
+                return Err(MoptError::parse(
+                    "fast_rate is a rate constant above 0 (1/s)",
+                ));
+            }
+            if !(fast.margin.is_finite() && fast.margin >= 0.0) {
+                return Err(MoptError::parse("fast_margin_kJmol is at least 0 (kJ/mol)"));
+            }
+            let limit = fast.largest_barrier() * crate::domain::Units::HARTREE_TO_KJ_MOL;
+            if limit <= 0.0 {
+                return Err(MoptError::parse(format!(
+                    "ts_searches=unless_fast: no step can be shown to be faster than {:.1e} 1/s \
+                     at {temperature} K with a margin of {:.1} kJ/mol (the largest barrier would \
+                     be {limit:.1} kJ/mol); lower fast_rate or fast_margin_kJmol",
+                    fast.rate,
+                    fast.margin * crate::domain::Units::HARTREE_TO_KJ_MOL
+                )));
+            }
+            SaddleSearches::UnlessFast(fast)
+        }
+        other => {
+            return Err(MoptError::parse(format!(
+                "ts_searches={other}: all (the default), none (the exploration stops at the \
+                 paths and keeps their maxima), or unless_fast"
+            )))
+        }
+    };
+    if (rate.is_some() || margin.is_some()) && !matches!(out, SaddleSearches::UnlessFast(_)) {
+        return Err(MoptError::parse(
+            "fast_rate and fast_margin_kJmol are settings of ts_searches=unless_fast",
+        ));
+    }
+    Ok(out)
+}
+
 /// The settings of `mapper_settings` with `-map_opt` and the command line `p` over them.
 pub(super) fn mapper_settings(
     p: &ParsedArgs,
@@ -713,9 +801,9 @@ pub(super) fn mapper_settings(
             .split_once('=')
             .ok_or_else(|| MoptError::parse(format!("-map_opt takes KEY=VALUE, not '{item}'")))?;
         let k = k.trim();
-        if !MOPT_KEYS.contains(&k) && !k.starts_with("method_") {
+        if !MOPT_KEYS.contains(&k) && !k.starts_with("method_") && !k.starts_with("priority_") {
             return Err(MoptError::parse(format!(
-                "-map_opt {k}: unknown key (keys: {}, method_KEY; MultiOptPy's keys stand in \
+                "-map_opt {k}: unknown key (keys: {}, method_KEY, priority_KEY; MultiOptPy's keys stand in \
                  mapper_settings of the settings file or have their own options)",
                 MOPT_KEYS.join(", ")
             )));
@@ -728,11 +816,12 @@ pub(super) fn mapper_settings(
             !MULTIOPTPY_KEYS.contains(&k.as_str())
                 && !MOPT_KEYS.contains(&k.as_str())
                 && !k.starts_with("method_")
+                && !k.starts_with("priority_")
         })
         .collect();
     if !unknown.is_empty() {
         return Err(MoptError::parse(format!(
-            "unknown key(s) in mapper_settings: {} (known: {}, {}, method_KEY)",
+            "unknown key(s) in mapper_settings: {} (known: {}, {}, method_KEY, priority_KEY)",
             unknown
                 .iter()
                 .map(|k| k.as_str())
@@ -963,9 +1052,20 @@ pub(super) fn mapper_settings(
     if v.flag("crossing_parallel_stop")?.unwrap_or(false) {
         crossing_models.parallel = Some(parallel);
     }
+    if let Some(on) = v.flag("crossing_null_space")? {
+        crossing_models.null_space = on;
+    }
     // The check within the seam of every accepted crossing point: on unless switched off.
     if let Some(on) = v.flag("crossing_seam_check")? {
         crossing_models.seam_check = on;
+    }
+    // The mode kill within the seam, which the check decides on.
+    crossing_models.mode_kill = v.flag("crossing_mode_kill")?;
+    if crossing_models.mode_kill == Some(true) && !crossing_models.seam_check {
+        return Err(MoptError::parse(
+            "crossing_mode_kill=on needs the check within the seam, which crossing_seam_check=off \
+             switches off",
+        ));
     }
     // The free energies of the crossing points from their vibrations within the seam: on
     // unless switched off (2.4.1).
@@ -1003,7 +1103,9 @@ pub(super) fn mapper_settings(
         "crossing_parallel_stop",
         "crossing_parallel_gradient",
         "crossing_parallel_steps",
+        "crossing_null_space",
         "crossing_seam_check",
+        "crossing_mode_kill",
         "crossing_free_energy",
         "crossing_descend",
         "crossing_direct",
@@ -1013,7 +1115,7 @@ pub(super) fn mapper_settings(
     ];
     if states.is_empty() {
         for key in model_keys {
-            if v.text(key)?.is_some() {
+            if v.given(key) {
                 return Err(MoptError::parse(format!(
                     "{key} needs the states of the run (states=C,M;C,M)"
                 )));
@@ -1060,6 +1162,7 @@ pub(super) fn mapper_settings(
             .or(v.number("dist_upper_ang")?)
             .unwrap_or(defaults.dist_upper),
         active_atoms: active,
+        idle_atoms: Vec::new(),
         negative_gamma: p.get_bool("negative_gamma", false)
             || v.flag("include_negative_gamma")?.unwrap_or(false),
         cell_pushes: v.flag("cell_pushes")?.unwrap_or(false),
@@ -1118,10 +1221,11 @@ pub(super) fn mapper_settings(
             })
             .unwrap_or_default())
     };
+    let temperature = cli_f64("temperature")?
+        .or(v.number("temperature_K")?)
+        .unwrap_or(300.0);
     let settings = MapperSettings {
-        temperature: cli_f64("temperature")?
-            .or(v.number("temperature_K")?)
-            .unwrap_or(300.0),
+        temperature,
         pressure: match v.number("pressure_Pa")? {
             Some(x) if !(x.is_finite() && x > 0.0) => {
                 return Err(MoptError::parse(format!(
@@ -1188,6 +1292,10 @@ pub(super) fn mapper_settings(
         stores: list("store", ',')?,
         html_report: v.flag("html_report")?.unwrap_or(true),
         save_job_steps: v.flag("save_job_steps")?.unwrap_or(true),
+        job_files: match v.text("job_files")? {
+            Some(word) => super::mapper_job_files::JobFiles::parse(&word)?,
+            None => super::mapper_job_files::JobFiles::default(),
+        },
         keep_journals: match v.text("journal")?.as_deref().map(str::to_ascii_lowercase) {
             None => false,
             Some(word) if word == "keep" => true,
@@ -1250,6 +1358,7 @@ pub(super) fn mapper_settings(
         },
         confirm_bifurcations: v.flag("confirm_bifurcations")?.unwrap_or(false),
         ts_conformers: v.flag("ts_conformers")?.unwrap_or(false),
+        saddle_searches: saddle_searches(&v, temperature)?,
         path_peaks: match v.map.get("path_peaks") {
             None | Some(JsonValue::Null) => crate::workflow::mapper::PeakMode::default(),
             Some(JsonValue::Bool(true)) => crate::workflow::mapper::PeakMode::Failed,
@@ -1260,9 +1369,15 @@ pub(super) fn mapper_settings(
         },
         entrance_structures: v.whole("entrance_structures")?.unwrap_or(0),
         smiles: v.texts("smiles")?,
-        entrance_contact: v
-            .number("entrance_contact")?
-            .unwrap_or(crate::workflow::mapper::entrance::DEFAULT_ENTRANCE_CONTACT),
+        entrance_contact: match v.number("entrance_contact")? {
+            Some(x) if !(x.is_finite() && x > 0.0) => {
+                return Err(MoptError::parse(format!(
+                    "entrance_contact must be positive (got {x})"
+                )))
+            }
+            Some(x) => x,
+            None => crate::workflow::mapper::entrance::DEFAULT_ENTRANCE_CONTACT,
+        },
         max_bond_changes: v.limit("max_bond_changes")?,
         max_species_changes: v.limit("max_species_changes")?,
         irc_hessian_interval: match v.whole("irc_hessian_interval")? {
@@ -1314,10 +1429,13 @@ pub(super) fn mapper_settings(
         crossing_models,
         upward: if v.flag("upward")?.unwrap_or(false) {
             Some(crate::workflow::mapper::UpwardSettings {
-                modes: v
-                    .whole("upward_modes")?
-                    .filter(|&n| n >= 1)
-                    .unwrap_or(crate::workflow::mapper::upward::DEFAULT_MODES),
+                modes: match v.whole("upward_modes")? {
+                    Some(0) => {
+                        return Err(MoptError::parse("upward_modes is at least 1"));
+                    }
+                    Some(n) => n,
+                    None => crate::workflow::mapper::upward::DEFAULT_MODES,
+                },
                 displacement: crate::workflow::mapper::upward::DEFAULT_DISPLACEMENT,
             })
         } else {
@@ -1342,6 +1460,7 @@ pub(super) fn mapper_settings(
         goal,
         accept_temperature,
         rrt_options,
+        own_priority_options: prefixed(&v, "priority_"),
         verify_minima: v.flag("verify_minima")?.unwrap_or(true),
         irc_hessians: v.flag("irc_hessians")?.unwrap_or(true),
         irc_end_threshold_cm1: v

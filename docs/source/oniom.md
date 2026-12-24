@@ -269,12 +269,12 @@ relaxed to a minimum before every evaluation (Vreven et al., J. Comput. Chem. 20
   searches kept (below) the transition state of chorismate mutase converged at 1 as at 0.1,
   with fewer gradients, and at 0.1 the mapper found another transition state in its test of
   vinyl alcohol with two waters; 1 stays the default, and `micro_tolerance_factor=0.1` is
-  the setting for a search whose core gradient is too noisy to converge (the proxy below). A relaxation that ends above its
+  the setting for a search whose core gradient is too noisy to converge (the proxy below). A saddle search
+  on the same molecule with its hydroxy group turned made 200 iterations at 1 without converging, and 10 at 0.3 and at 0.1. A relaxation that ends above its
   tolerance (stopped where its energy no longer falls, a lowest level at its precision) says
   so in the log with the gradient it reached. The low layer is not
   mode-killed by default: the core is, by the mode kill of its optimizer, and the
-  environment is relaxed to its thresholds without a check of its curvature (user,
-  2026-11-20: on chorismate mutase with OpenMM's Reference platform the check took 40
+  environment is relaxed to its thresholds without a check of its curvature (on chorismate mutase with OpenMM's Reference platform the check took 40
   Hessian-vector products, 80 gradients of 5696 atoms, after every relaxation).
   `micro_mode_kill=N` turns the check on for the first relaxation and every Nth: the lowest
   curvature of the environment is checked, and a negative-curvature mode is followed

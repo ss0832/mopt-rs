@@ -14,6 +14,7 @@
 //! | `accuracy` | scale of the SCF thresholds (> 0) | 1 |
 //! | `max_iterations` | SCF iteration limit | 250 |
 //! | `etemp` | electronic temperature (K, >= 0; not with RO) | 0 |
+//! | `caps` | `ATOMS@FILE.json` or `ATOMS@level=-0.02,sigma=0.9`, separated by `;`: atoms (1-based, written as hydrogen) that are model substituents, with their parameters ([`super::caps`]) | none |
 //! | `hessian_memory` | memory budget of the analytic Hessian (GiB) | half of the free memory |
 //! | `eeqbc_hessian` | how the analytic Hessian and the third derivatives have the derivatives of the EEQ-BC charges: `stored` (Jacobians over all coordinates), `adjoint` (one solve of the charge equations per displacement, no Jacobian), `auto` (`adjoint` from [`super::tangent::EEQBC_ADJOINT_FROM`] atoms on); the results are the same ([`super::tangent::ChargeForm`]) | `auto` |
 //! | `scf` | `auto`, `diis`, `second_order` ([`super::scf::ScfAlgorithm`]) | `auto` |
@@ -36,6 +37,7 @@
 //! Copyright (C) 2023-2026 ss0832
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
+use super::caps::Caps;
 use super::eeqbc::{EeqbcModel, EeqbcSetup, Fragments, DEFAULT_STIFFNESS};
 use super::scf::{Precondition, ScfAlgorithm, ScfSettings};
 use super::spin::SpinTexture;
@@ -48,7 +50,7 @@ use crate::pes::registry::CalculatorOptions;
 /// The settings this calculator knows.
 pub const KNOWN: &str = "reference, eeqbc, eeqbc_s, eeqbc_fragments, eeqbc_fragment_charges, \
                          spin_texture, spin_search, broken_symmetry, guess, accuracy, max_iterations, \
-                         etemp, hessian_memory, eeqbc_hessian, scf, scf_precondition, \
+                         etemp, caps, hessian_memory, eeqbc_hessian, scf, scf_precondition, \
                          scf_trust_radius, scf_micro_iterations, scf_stability, scf_log";
 
 /// The reference of the wavefunction.
@@ -148,6 +150,8 @@ pub struct GxtbOptions {
     pub guess_previous: bool,
     /// SCF settings.
     pub scf: ScfSettings,
+    /// `caps`: the model substituents.
+    pub caps: Caps,
     /// Memory budget of the analytic Hessian (GiB).
     pub hessian_memory_gib: Option<f64>,
     /// `eeqbc_hessian`: the form of the derivatives of the charges (`None`: by the number of
@@ -253,6 +257,7 @@ impl GxtbOptions {
             broken_symmetry: false,
             guess_previous: true,
             scf: ScfSettings::default(),
+            caps: Caps::none(),
             hessian_memory_gib: None,
             eeqbc_hessian: None,
             stability: StabilitySettings {
@@ -264,7 +269,7 @@ impl GxtbOptions {
         if let Some((kind, solvent)) = &options.solvation {
             return Err(MoptError::unsupported(format!(
                 "{name}: no implicit solvation ({kind} {solvent}): g-xTB here is for molecules \
-                 in the gas phase"
+                 in the gas phase; -os gxtb_rs has solvents"
             )));
         }
         for (key, value) in &options.extra {
@@ -326,6 +331,7 @@ impl GxtbOptions {
                     }
                     out.scf.temperature = v;
                 }
+                "caps" => out.caps = Caps::parse(value).map_err(|e| e.context(name))?,
                 "hessian_memory" => out.hessian_memory_gib = Some(positive(key, value)?),
                 "eeqbc_hessian" => {
                     out.eeqbc_hessian = match value.trim().to_ascii_lowercase().as_str() {
@@ -555,7 +561,10 @@ impl GxtbOptions {
     /// Whether the settings name atoms of the first structure (`eeqbc_fragments`,
     /// `eeqbc_fragment_charges`, `spin_texture`), so that they say nothing about other atoms.
     pub fn name_atoms(&self) -> bool {
-        self.fragments.is_some() || self.fragment_charges.is_some() || !self.spin_texture.is_empty()
+        self.fragments.is_some()
+            || self.fragment_charges.is_some()
+            || !self.spin_texture.is_empty()
+            || !self.caps.is_empty()
     }
 
     /// The form of the derivatives of the charges in a Hessian of `n_atoms` atoms

@@ -540,7 +540,7 @@ pub(crate) mod tests {
             let reference: f64 = key.split('|').map(|k| f.step_term(k)).sum();
             let dev = (value - reference).abs();
             println!("  {:<40} {value:>22.12} {reference:>22.12} {dev:.1e}", key);
-            // revD4 two-body: WP5 leaves out gxtb-rs's non-smooth screening of reference pairs
+            // revD4 two-body: left out is gxtb-rs's non-smooth screening of reference pairs
             // (1.06e-9 Eh for benzene, reproduced to 4e-13 in its tests); checked to 2e-9.
             let scaled = if key == "charge.d4" { 0.5 * dev } else { dev };
             worst = worst.max(scaled);

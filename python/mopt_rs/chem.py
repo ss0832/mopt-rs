@@ -52,7 +52,7 @@ def call(op: str, **arguments: Any) -> dict[str, Any]:
     """One request of the chemistry layer: ``op`` with its arguments (the table of
     ``mopt_wasm::api``); returns the results. Raises ``ValueError`` with the message of the
     layer when the request is refused."""
-    answer = json.loads(_core.chem_call(json.dumps({"op": op, **arguments})))
+    answer: dict[str, Any] = json.loads(_core.chem_call(json.dumps({"op": op, **arguments})))
     if not answer.pop("ok", False):
         raise ValueError(f"{op}: {answer.get('error', 'refused')}")
     return answer

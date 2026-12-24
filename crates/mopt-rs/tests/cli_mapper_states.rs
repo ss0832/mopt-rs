@@ -400,6 +400,7 @@ fn check(run: &MapperRun, kind: CrossingKind, excited: bool) {
     let crossing = NodeKind::Crossing {
         kind,
         states: [pes1, pes2],
+        order: 0,
     };
     let found: Vec<&Node> = net.of_kind(&crossing).collect();
     assert_eq!(found.len(), 2, "{s}");
@@ -621,6 +622,40 @@ fn crossing_points_have_free_energies_from_their_vibrations_within_the_seam() {
     assert!(off.network.minima().all(|n| n.free_energy.is_some()));
 }
 
+/// GFN2-xTB has no excited states here: said before the run directory is made.
+#[test]
+fn a_calculator_without_the_excited_state_is_refused_before_the_run() {
+    let dir = scratch("no_excited_state");
+    let start = start_file(&dir, "He");
+    let cfg = dir.join("config.json");
+    std::fs::write(
+        &cfg,
+        r#"{"mapper_settings": {"method": "barrier_guess"}, "step1_settings": {"othersoft": "gfn2xtb"},
+            "step2_settings": {}, "step3_settings": {}, "step4_settings": {}}"#,
+    )
+    .unwrap();
+    let args = vec![
+        start.display().to_string(),
+        "-cfg".to_string(),
+        cfg.display().to_string(),
+        "-map_opt".to_string(),
+        "states=0,1;0,1,1".to_string(),
+    ];
+    let parsed = parser("run_mapper", RUN_MAPPER).parse(args).unwrap();
+    let c = MapperConfig::from_args(&parsed, None).unwrap();
+    let e = run_with_parts(&c, &dir, None, &registry(), &parts(), &mut []).unwrap_err();
+    let text = e.to_string();
+    assert!(
+        text.contains("has no excited states") && text.contains("gfn1xtb"),
+        "{text}"
+    );
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().count(),
+        2,
+        "input and settings only"
+    );
+}
+
 #[test]
 fn transition_states_and_conical_intersections_of_two_roots() {
     let dir = scratch("meci");
@@ -682,7 +717,7 @@ fn three_states_give_crossing_points_of_every_pair() {
     // Every crossing point lies at a minimum of the seam of its pair, and every pair has one.
     let mut pairs = Vec::new();
     for n in net.nodes.iter() {
-        let NodeKind::Crossing { kind, states } = &n.kind else {
+        let NodeKind::Crossing { kind, states, .. } = &n.kind else {
             continue;
         };
         let i = net.states.iter().position(|x| x == &states[0]).unwrap();
@@ -1434,7 +1469,24 @@ fn a_run_stopped_during_the_crossing_jobs_continues_to_the_same_network() {
             assert_eq!((x.kind, x.state), (y.kind, y.state), "{at}");
             assert!((x.energy - y.energy).abs() < 1e-9, "{at}: {}", x.label());
         }
-        assert_eq!(a.crossing_edges, b.crossing_edges, "{at}");
+        // The structures of the first part are read from files: the last digit may differ.
+        let near = |x: Option<f64>, y: Option<f64>| match (x, y) {
+            (Some(x), Some(y)) => (x - y).abs() < 1e-9,
+            _ => x == y,
+        };
+        assert_eq!(a.crossing_edges.len(), b.crossing_edges.len(), "{at}");
+        for (x, y) in a.crossing_edges.iter().zip(&b.crossing_edges) {
+            assert_eq!(
+                (x.id, x.crossing, x.ends),
+                (y.id, y.crossing, y.ends),
+                "{at}"
+            );
+            assert!(
+                near(x.barriers[0], y.barriers[0]) && near(x.barriers[1], y.barriers[1]),
+                "{at}: {x:?} {y:?}"
+            );
+            assert!(near(x.gradient_difference, y.gradient_difference), "{at}");
+        }
         assert_eq!(a.ts_edges.len(), b.ts_edges.len(), "{at}");
     }
     assert!(

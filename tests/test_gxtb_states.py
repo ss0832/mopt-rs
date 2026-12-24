@@ -261,3 +261,72 @@ def test_the_orbitals_of_a_molden_file() -> None:
     with pytest.raises(ValueError, match="no orbitals"):
         read_molden_orbitals("[Molden Format]\n")
     assert HARTREE_TO_EV > 27.2
+
+
+@needs_wheel
+def test_a_solvent_is_in_the_energy_and_in_its_gradient() -> None:
+    """``-cpcm`` with a name and with a dielectric constant, and ``-alpb``."""
+    from mopt_rs.calculators import CalculatorOptions
+
+    ion = structure(charge=1, multiplicity=2)
+    gas = calculator().evaluate_structure(ion).energy
+    energy = {}
+    for kind, solvent in (
+        ("cpcm", "water"),
+        ("cpcm", "78.355"),
+        ("cpcm", "dichloromethane"),
+        ("alpb", "water"),
+    ):
+        calc = create("gxtb_rs", CalculatorOptions(solvation=(kind, solvent)))
+        assert "solvent: " in calc.engine.describe(), (kind, solvent)
+        energy[kind, solvent] = calc.evaluate_structure(ion).energy
+        assert (gas - energy[kind, solvent]) * HARTREE_TO_EV > 1.0, (kind, solvent)
+        assert largest_error(calc, ion) < 5e-5, (kind, solvent)
+    # The name and the constant are one solvent; a less polar one holds the ion less.
+    named, constant = energy["cpcm", "water"], energy["cpcm", "78.355"]
+    assert abs(named - constant) * HARTREE_TO_EV < 0.01
+    assert named < energy["cpcm", "dichloromethane"]
+
+
+@pytest.mark.parametrize("name", ["gxtb", "gfn1xtb", "ase:ase.calculators.lj:LennardJones"])
+def test_a_solvent_is_not_ignored(name: str) -> None:
+    from mopt_rs.calculators import CalculatorOptions
+
+    with pytest.raises(Exception, match="gxtb_rs"):
+        create(name, CalculatorOptions(solvation=("cpcm", "water")))
+
+
+@needs_wheel
+def test_an_unconverged_field_says_what_to_try() -> None:
+    with pytest.raises(CalculatorError, match="mixer=gdm"):
+        calculator(scf_max_cycles=1).evaluate_structure(structure())
+    # Not to somebody who has chosen the mixer.
+    with pytest.raises(CalculatorError) as e:
+        calculator(scf_max_cycles=1, mixer="cdiis").evaluate_structure(structure())
+    assert "mixer=gdm" not in str(e.value)
+
+
+@needs_wheel
+def test_third_derivatives_are_the_slopes_of_the_hessian() -> None:
+    """The third derivatives of the package along displacements ``u``, ``v``, ``w`` against
+    differences of its Hessian, in the units of mopt-rs."""
+    calc = calculator()
+    symbols = ["O", "H", "H"]
+    s = Structure.build(symbols, [[0.0, 0.0, 0.22], [0.0, 1.43, -0.89], [0.0, -1.43, -0.89]])
+    rng = np.random.default_rng(3)
+    patterns = rng.normal(size=(2, 3, 3))
+    triples = [(0, 0, 0), (0, 0, 1), (0, 1, 1)]
+    found = calc.cubic_contractions(s, patterns, triples)
+    if found is None:
+        pytest.skip("this version of the package has no third derivatives")
+    h = 5e-3
+    for (a, b, c), value in zip(triples, found, strict=True):
+        ends = []
+        for sign in (1.0, -1.0):
+            moved = Structure.build(symbols, s.positions_bohr + sign * h * patterns[c])
+            hessian = calc.evaluate_structure(moved, need_hessian=True).hessian
+            ends.append(patterns[a].ravel() @ hessian @ patterns[b].ravel())
+        numeric = (ends[0] - ends[1]) / (2.0 * h)
+        assert value == pytest.approx(numeric, rel=2e-2, abs=2e-3), (a, b, c)
+    with pytest.raises(CalculatorError, match="not there"):
+        calc.cubic_contractions(s, patterns, [(0, 0, 5)])

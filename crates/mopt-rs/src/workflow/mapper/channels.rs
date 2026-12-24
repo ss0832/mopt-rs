@@ -104,6 +104,9 @@ pub struct ChannelSettings {
     /// Whether a fragment and its mirror image are one kind of fragment (`mirror`, as for the
     /// minima).
     pub mirror_images: bool,
+    /// In a cell, the directions that the molecules of the inputs span ([`CellContacts::lowest`]);
+    /// `None`: as many as the cell is periodic in.
+    pub span: Option<usize>,
 }
 
 /// The default margin of the separation test (Angstrom): 1, so that hydrogen-bonded and van
@@ -118,6 +121,7 @@ impl Default for ChannelSettings {
             margin: DEFAULT_CHANNEL_MARGIN_ANGSTROM * crate::domain::Units::ANGSTROM_TO_BOHR,
             bond_scale: crate::workflow::explore::identity::DEFAULT_BOND_SCALE,
             mirror_images: false,
+            span: None,
         }
     }
 }
@@ -206,9 +210,11 @@ pub struct CellContacts {
 
 impl CellContacts {
     /// The structure came apart in its cell: a group of its molecules in contact spans fewer
-    /// directions than the cell is periodic in.
-    pub fn apart(&self) -> bool {
-        self.lowest < self.periodic
+    /// directions than those of the inputs of the run (`span`; `None`: than the cell is periodic
+    /// in). A slab with vacuum above it spans two directions of a cell that is periodic in three,
+    /// and did not come apart.
+    pub fn apart(&self, span: Option<usize>) -> bool {
+        self.lowest < span.map_or(self.periodic, |s| s.min(self.periodic))
     }
 
     /// What it came apart into, for a log.
@@ -719,12 +725,13 @@ mod tests {
             (crystal.lowest, crystal.periodic, crystal.groups),
             (3, 3, 1)
         );
-        assert!(!crystal.apart());
+        assert!(!crystal.apart(None));
         // The same layer with 20 Angstrom of vacuum along c: layers.
         let layers =
             cell_contacts(&water_cell([2, 2, 1], [6.2, 6.2, 26.2]), scale, margin).unwrap();
         assert_eq!((layers.lowest, layers.groups), (2, 1));
-        assert!(layers.apart() && layers.describe().contains("layers"));
+        assert!(!layers.apart(Some(2)) && layers.apart(Some(3)));
+        assert!(layers.apart(None) && layers.describe().contains("layers"));
         // A chain along a, and one molecule alone in a large cell.
         let chain =
             cell_contacts(&water_cell([2, 1, 1], [6.2, 26.2, 26.2]), scale, margin).unwrap();

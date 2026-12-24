@@ -65,7 +65,7 @@ impl Models {
                 .collect(),
         )
         .to_string_compact()
-        .replace("</", "<\\/")
+        .replace('<', super::autots_report::JSON_LESS_THAN)
     }
 }
 
@@ -288,6 +288,7 @@ pub(crate) fn write(
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{kind} {name}</title>
 <style>{style}</style>

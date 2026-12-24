@@ -219,6 +219,7 @@ fn driver_with(network: Network, max: usize, method: Box<dyn ExplorationMethod>)
             environments: false,
             environment_tolerance: 1.0 * crate::domain::Units::KCAL_MOL_TO_HARTREE,
             cell_contact_margin: None,
+            cell_contact_span: None,
             verify_minima: false,
             free_energies: None,
             queue_free_energies: true,
@@ -1464,6 +1465,7 @@ fn path_peaks_are_records_beside_the_network() {
         },
         path: Vec::new(),
         settles: [Vec::new(), Vec::new()],
+        bound: None,
     };
     let mut d = driver(fresh(), 100);
     d.add_input(0, dimer(4.0), energy(4.0)).unwrap();
@@ -1904,4 +1906,166 @@ fn another_environment_of_a_core_is_listed_and_the_lowest_is_the_node() {
         Some(9)
     );
     assert_eq!(back.whole_elements, net.whole_elements);
+}
+
+/// The jobs of [`EndpointJobs`] whose backward side converges at 4.5 Angstrom, a point with one
+/// imaginary mode of `lowest` cm^-1; a search for a transition state goes to `found` (Angstrom,
+/// Hartree), and a minimization from there slides to 4.6 Angstrom.
+struct LinkJobs {
+    lowest: f64,
+    found: (f64, f64),
+}
+
+impl MapperJobs for LinkJobs {
+    fn optimize(
+        &self,
+        start: &Configuration,
+        request: &OptimizeRequest,
+        frames: &mut dyn FrameSink,
+    ) -> MoptResult<Optimized> {
+        let mut out = EndpointJobs {
+            backward_frequency: Some(&[120.0]),
+        }
+        .optimize(start, request, frames)?;
+        let d = length(start);
+        if (d - 4.5).abs() < 1e-8 {
+            let (to, e) = match request.stage {
+                crate::workflow::mapper::Stage::Saddle => self.found,
+                _ => (4.6, energy(4.5) - 0.001),
+            };
+            out.system = dimer(to);
+            out.energy = e;
+        }
+        Ok(out)
+    }
+
+    fn irc(&self, ts: &Configuration, frames: &mut dyn FrameSink) -> MoptResult<IrcOutcome> {
+        let mut out = EndpointJobs {
+            backward_frequency: None,
+        }
+        .irc(ts, frames)?;
+        if length(ts) < 4.4 {
+            out.branches[0].side.end = "converged".to_string();
+        }
+        Ok(out)
+    }
+
+    fn negative_curvatures(
+        &self,
+        point: &Configuration,
+    ) -> MoptResult<Option<crate::workflow::mapper::Curvatures>> {
+        let at = (length(point) - 4.5).abs() < 1e-8;
+        Ok(Some(crate::workflow::mapper::Curvatures {
+            negative: usize::from(at),
+            lowest_cm1: at.then_some(self.lowest),
+        }))
+    }
+
+    fn stop_requested(&self) -> bool {
+        false
+    }
+
+    fn note(&self, _message: &str) {}
+}
+
+fn follow_link(jobs: &LinkJobs, known: bool) -> JobOutcome {
+    let mut d = driver(fresh(), 100);
+    d.add_input(0, dimer(3.9), energy(3.9)).unwrap();
+    let MapperAction::Run(job) = d.ask().unwrap() else {
+        panic!("a job was expected");
+    };
+    if known {
+        let at = |x: f64, e: f64| Stationary {
+            index_wavenumbers: None,
+            system: dimer(x),
+            energy: e,
+            wavenumbers: None,
+            dissociation: None,
+        };
+        let there = FoundReaction {
+            ts: at(4.5, energy(4.5)),
+            imaginary_wavenumber: Some(jobs.lowest),
+            ends: [Some(at(4.8, -0.3)), Some(at(5.1, -0.3))],
+            branches: Vec::new(),
+            saddle_ends: [None, None],
+            bifurcation_ends: Vec::new(),
+            mode: None,
+        };
+        let outcome = JobOutcome {
+            reactions: vec![there],
+            ..JobOutcome::default()
+        };
+        d.tell(&outcome, None).unwrap();
+    }
+    let matcher = mapper_matcher(0.125, 0.05, false);
+    let mut frames = crate::workflow::mapper::dissociation::Discard;
+    let mut outcome = JobOutcome::default();
+    let mut ctx = JobContext {
+        jobs,
+        network: d.network(),
+        matcher: &matcher,
+        frames: &mut frames,
+        state: None,
+    };
+    let guesses = [crate::workflow::mapper::follow::Guess {
+        system: dimer(4.2),
+        origin: "a test".to_string(),
+    }];
+    let done =
+        crate::workflow::mapper::follow::follow_guesses(&job, &mut ctx, &guesses, &mut outcome);
+    assert!(done.unwrap());
+    outcome
+}
+
+/// The reaction of the transition state at 4.2 Angstrom among those of `outcome`.
+fn first_reaction(outcome: &JobOutcome) -> &FoundReaction {
+    let mut found = outcome.reactions.iter();
+    found
+        .find(|r| (length(&r.ts.system) - 4.2).abs() < 1e-8)
+        .unwrap()
+}
+
+#[test]
+fn a_side_that_converged_at_a_transition_state_ends_there() {
+    let end = |r: &FoundReaction| length(&r.ends[0].as_ref().unwrap().system);
+    // A strong mode: the transition state is optimized and followed, and is the end.
+    let strong = LinkJobs {
+        lowest: -80.0,
+        found: (4.5, energy(4.5)),
+    };
+    let outcome = follow_link(&strong, false);
+    assert_eq!(outcome.reactions.len(), 2);
+    let r = first_reaction(&outcome);
+    assert!(matches!(r.saddle_ends[0], Some(SaddleEnd::Reaction(_))));
+    assert!((end(r) - 4.5).abs() < 1e-8);
+    // A weak one: the minimization decides, unless the network has the transition state.
+    let weak = LinkJobs {
+        lowest: -20.0,
+        ..strong
+    };
+    let outcome = follow_link(&weak, false);
+    let r = first_reaction(&outcome);
+    assert!(r.saddle_ends[0].is_none() && (end(r) - 4.6).abs() < 1e-8);
+    let outcome = follow_link(&weak, true);
+    let r = first_reaction(&outcome);
+    assert!(matches!(r.saddle_ends[0], Some(SaddleEnd::Known(_))));
+}
+
+#[test]
+fn a_transition_state_that_the_path_does_not_reach_is_no_end_of_it() {
+    // Far from the point of the path, or above it: a reaction of its own, and the side keeps
+    // all its points and ends at the minimum.
+    for found in [(5.6, energy(4.5) - 0.001), (4.52, energy(4.5) + 0.004)] {
+        let jobs = LinkJobs {
+            lowest: -80.0,
+            found,
+        };
+        let outcome = follow_link(&jobs, false);
+        assert_eq!(outcome.reactions.len(), 2, "{found:?}");
+        let r = first_reaction(&outcome);
+        assert!(r.saddle_ends[0].is_none(), "{found:?}");
+        let end = length(&r.ends[0].as_ref().unwrap().system);
+        assert!((end - 4.6).abs() < 1e-8, "{end}");
+        assert_eq!(r.branches[0].side.arc_lengths.len(), 2);
+    }
 }

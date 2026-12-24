@@ -165,7 +165,15 @@ class TbliteEngine(Engine):
         calc = self._calculator(structure, keep_integrals)
         key = (structure.symbols, state, structure.pbc)
         prev = self._last.get(key) if self.restart else None
-        res = calc.singlepoint(prev) if prev is not None else calc.singlepoint()
+        try:
+            res = calc.singlepoint(prev) if prev is not None else calc.singlepoint()
+        except Exception:
+            # The library fills the previous result in place. One left half filled by a failed
+            # diagonalization ends the whole process when it is handed over again (tblite
+            # 0.4.0): the next calculation starts afresh.
+            self._last.pop(key, None)
+            self._calculators.pop((structure.symbols, state, structure.pbc, keep_integrals), None)
+            raise
         if self.restart:
             self._last[key] = res
         return res

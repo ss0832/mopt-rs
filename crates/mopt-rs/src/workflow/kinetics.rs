@@ -91,6 +91,20 @@ pub fn kinetic_network(net: &Network, level: Level) -> KineticNetwork {
         source: "mopt-rs reaction network".to_string(),
         ..KineticNetwork::default()
     };
+    // The path peaks that stand for transition states take part with their upper bounds.
+    let whole = net.with_bounds().unwrap_or(std::borrow::Cow::Borrowed(net));
+    let net: &Network = &whole;
+    for n in net
+        .nodes
+        .iter()
+        .filter(|n| n.level == level && n.path_peak.is_some())
+    {
+        out.notes.push(format!(
+            "{} stands for a transition state that was not searched: its energy is an upper \
+             bound, and the rate constants through it are lower bounds",
+            n.label()
+        ));
+    }
     let mut index = vec![usize::MAX; net.nodes.len()];
     for n in net.minima().filter(|n| n.level == level) {
         index[n.id] = out.states.len();
@@ -947,6 +961,13 @@ pub fn apply_annotations_in(
                     }
                 }
             }
+        }
+        // As for the transition states of the mapper: the lowest negative wavenumber.
+        if b.imaginary_wavenumber.is_none() {
+            b.imaginary_wavenumber = b
+                .frequencies
+                .as_ref()
+                .and_then(|f| f.iter().copied().filter(|w| *w < 0.0).reduce(f64::min));
         }
         match (transfer, reorganization) {
             (None, None) => {}

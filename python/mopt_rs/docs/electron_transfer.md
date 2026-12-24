@@ -94,9 +94,228 @@ mopt etmain anion.xyz -os gfn1xtb -elec -1 -spin 2 \
   - the Landau-Zener transmission of the RSC Adv. paper (eqn (1)-(5)) as a part
     (`kinetics::rate::electron_transfer::edeel_rate`).
 
+## Between two separate molecules
+
+A donor and an acceptor that no bond joins follow the RSC Adv. paper
+(`workflow::electron_transfer_pair`, from 2.6.0):
+
+```bash
+# The self-exchange of [V(H2O)6]3+/2+ with g-xTB, in vacuum
+mopt etmain V_aq.xyz -os gxtb -elec 5 -spin 6 -et_donor 1-19 -et_acceptor 20-38 \
+    -et_charges 3 3 -et_mult 5 3 4 3 4
+```
+
+1. Each molecule alone is optimized with and without the moving electron. Their energies are
+   the initial and the final state, and their four combinations the four-point reorganization
+   energies.
+2. At every donor-acceptor distance (`-et_distance`, five around that of the input by
+   default; between `-et_centers`, the metal atoms by default) the minimum of the crossing of
+   the diabatic states of the whole pair is searched with the distance held:
+   `V11 = E(n+m) - E_D(n) + E_D(n+1)` and `V22` in the same way with the acceptor.
+   `-et_mult_crossing` gives other multiplicities there than for the molecules alone (the paper has
+   Co(bpy)3 with 1 and 4 alone, and 1 and 2 at the crossing).
+3. The coupling at the crossing is `V12 = V11 - E(n+m+1)` (`-et_coupling edeel`, what `auto` takes
+   here); `projection` or a value can be given.
+4. The rate constant at each distance is
+   `k = kappa (R T / p) (k_B T / h) exp(-dG / k_B T)`, `dG = G(SX) - G(D) - G(A) - V12`, and its largest
+   value comes from a parabola through three distances. The free energies (`-et_free_energy on`)
+   are harmonic at 298.15 K and 1 atm, with frequencies below 100 cm^-1 raised to it, those of the
+   crossing without the directions across the seam and between the two metals; -4.3 kcal/mol is
+   added to the pair as in the paper. `kappa` is the Landau-Zener transmission with
+   `lambda = 2 G(SX) - G_i - G_f + 2 sqrt((G(SX) - G_i) (G(SX) - G_f))`. There is no tunnelling factor and no
+   diffusion.
+
+**What differs from the calculations of the paper.** The paper has UwB97X-D with def2-TZVP and
+def2-SV(P) and C-PCM water. The energies here are those of the calculator, and a calculator
+without a solvent model gives the pair in vacuum. No search of conformers is done: the equilibria are
+those found from the input. The electronic entropy of the spin states is left out on both sides.
+
+**Two other rate constants** (`-et_rate`):
+
+- `pair`: the barrier is counted from the minimum of the initial state at the same distance,
+  `G(SX) - G(pair)`, not from the two molecules alone. `V11` and `V22` have the attraction between the moving
+  electron and the charge of the other molecule (as points at the distance of the centres) added. The
+  free energies of both leave out the direction across the seam and the line between the centres, and
+  `lambda` is that of the electronic energies. The coupling is that of `projection`. The table has the first-order constant within the pair,
+  `kappa Gamma (k_B T / h) exp(-dG / k_B T)`, and the second-order one, which is that times the
+  constant of the precursor complex `4 pi N_A r^2 dr exp(-w / k_B T)`; without `-et_medium` the work `w` is zero.
+- `encounter`: the electronic barrier from the molecules alone,
+  `k = 4 pi N_A r^2 dr kappa Gamma (k_B T / h) exp(-dE / k_B T)` (`dr` 0.8 Angstrom), with the
+  tunnelling factor `Gamma` of Scher and Holstein, the coupling of `projection`, and, with
+  `-et_contact off`, crossings of the energies of the molecules alone (one search for all distances).
+
+**No solvent is taken unasked**: which one is right depends on the system, so the default is the
+vacuum. Two ions of like charge then repel each other with nothing in between (13.7 eV for +3 and +2 at 6.3
+Angstrom), and the rate constant is no number to compare with a measurement in solution; the log warns
+about it.
+
+**A solvent in the calculations**, as in the paper, is that of the calculator: with
+`-et_rate edeel` the crossings, the coupling and the barrier are then those in the solvent. (`pair` refuses
+it, as it has the attraction between the moving electron and the other charge as that of two points in
+vacuum, and `-et_medium` together with it would count the solvent twice.)
+
+```bash
+# As above in water, and in acetonitrile (the CPCM of gxtb-rs-python; a name or a dielectric constant)
+mopt etmain V_aq.xyz -os gxtb_rs -cpcm water ...
+mopt etmain V_aq.xyz -os gxtb_rs -cpcm acetonitrile ...
+```
+
+`-cpcm` with `gxtb_rs` is the electrostatic part of the CPCM alone, in the self-consistent field; its
+solvents and their dielectric constants are those of that package. It is not the C-PCM of the paper
+(density functional theory, of a quantum chemistry program): see
+[Solvents](calculators.md#solvents--cpcm--alpb). `-alpb NAME` is its ALPB; both options are
+those of tblite as well (`-xtb GFN2-xTB -alpb water`), and any other calculator refuses them. The built-in
+g-xTB has no solvent. Where the self-consistent field of an open-shell ion does not converge with
+`gxtb_rs`, as for [Fe(H2O)6]2+ in water, `-calc_opt mixer=gdm` (direct minimization) can.
+
+**A solvent as parts of the barrier**: `-et_medium` with `pair` and `encounter`, for calculators
+without one: the work of bringing the
+screened charges together (Debye and Hueckel with `-et_ionic`) and the outer sphere of Marcus,
+`(lambda_s + dG)^2 / 4 lambda_s` for two spheres (`-et_radii`; of the van der Waals volumes of the
+molecules, the mean of both charges, at most half the distance), and the limit of the diffusion where the
+viscosity is known. It takes one of these names, or the numbers
+`EPS,EPS_OPT[,VISCOSITY]` of any other solvent:
+
+| Solvent | dielectric constant | refractive index | viscosity (mPa s) |
+|---|---|---|---|
+| water | 78.36 | 1.3327 | 0.890 |
+| acetone | 20.493 | 1.3588 | 0.306 |
+| acetonitrile (mecn, ch3cn) | 35.688 | 1.3442 | 0.369 |
+| benzene | 2.2706 | 1.5011 | 0.604 |
+| benzonitrile (phcn) | 25.592 | 1.5289 | 1.267 |
+| chloroform (chcl3) | 4.7113 | 1.4459 | 0.537 |
+| cyclohexane | 2.0165 | 1.4266 | 0.894 |
+| dichloroethane (dce, 1,2-dichloroethane) | 10.125 | 1.4448 | 0.779 |
+| dichloromethane (dcm, ch2cl2) | 8.93 | 1.4242 | 0.413 |
+| diethylether (ether) | 4.24 | 1.3526 | 0.224 |
+| dimethylformamide (dmf) | 37.219 | 1.4305 | 0.794 |
+| dimethylsulfoxide (dmso) | 46.826 | 1.4783 | 1.987 |
+| ethanol (etoh) | 24.852 | 1.3611 | 1.074 |
+| ethylacetate | 5.9867 | 1.3723 | 0.423 |
+| formamide | 108.94 | 1.4472 | 3.343 |
+| methanol (meoh) | 32.613 | 1.3288 | 0.544 |
+| nitromethane | 36.562 | 1.3817 | 0.630 |
+| pyridine | 12.978 | 1.5095 | 0.879 |
+| tetrahydrofuran (thf) | 7.4257 | 1.405 | 0.456 |
+| toluene | 2.3741 | 1.4961 | 0.560 |
+
+Where these numbers are from:
+
+- **Dielectric constant (298 K) and refractive index (293 K; its square is the optical dielectric
+  constant)**: the Minnesota Solvent Descriptor Database, the values of the SMD solvation model
+  (A. V. Marenich, C. J. Cramer, D. G. Truhlar, J. Phys. Chem. B 2009, 113, 6378). They were compared
+  with the copy in PySCF (`pyscf.solvent.smd`) on 2026-12-23.
+- **Viscosity (298 K)**: compared to two decimals, the precision there, with the table of liquids of
+  Diversified Enterprises ([table of viscosities](https://accudynetest.com/visc_table.html), read on 2026-12-23).
+  Only solvents found there are in the list. The viscosity enters the limit of the diffusion alone.
+- **Water** has the values this option had before the list (78.36, 1.776 for the optical constant,
+  0.890 mPa s); their source was not recorded. The database has 78.355 and 1.3328 (1.776).
+
+**The complexes of the paper with g-xTB.** Ten of the thirteen pairs were calculated with
+the default procedure in vacuum (five distances each, `-et_free_energy on`; the pairs of bipyridine complexes, with 122
+atoms, were not). The distance is that of the largest rate constant; it is the longest of the five for every
+pair, as two ions of like charge repel each other in vacuum:
+
+| pair (3+/2+) | distance (Angstrom) | dG without coupling (eV) | V12 (eV) | lambda (eV) | log10 k |
+|---|---|---|---|---|---|
+| V(H2O)6 | 6.36 | 17.81 | 5.56 | 71.2 | -193 |
+| Cr(H2O)6 | 6.34 | 18.20 | 5.72 | 72.8 | -197 |
+| Fe(H2O)6 | 6.32 | 17.67 | 5.56 | 70.7 | -191 |
+| Co(H2O)6 | 6.13 | 18.15 | 5.74 | 72.6 | -196 |
+| Ru(H2O)6 | 6.38 | 17.72 | 5.68 | 70.9 | -189 |
+| Co(NH3)6 | 8.28 | 16.12 | 4.90 | 64.5 | -175 |
+| Ru(NH3)6 | 7.99 | 15.77 | 4.90 | 63.1 | -169 |
+| Ru(NH3)5py | 10.11 | 12.27 | 3.57 | 49.1 | -133 |
+| Co(en)3 | 8.56 | 15.18 | 4.59 | 60.7 | -165 |
+| Ru(en)3 | 8.62 | 14.35 | 4.33 | 57.4 | -155 |
+
+These are no rates to compare with measurements in water: nothing screens the charges, `V12` is mostly the
+attraction between the moving electron and the charge of the acceptor, and `lambda`, four times the barrier of a
+self-exchange, holds the repulsion as well. Farther apart, the energies become those of point charges: for Fe(H2O)6 the
+electronic barrier `V11 - V12` is 11.52, 7.08 and 2.29 eV at 6.3, 12 and 40 Angstrom, and that of the molecules with
+`6 e^2 / r` between them is 15.00, 7.56 and 2.29 eV. The solutions are those of the spins that were asked for (`<S^2>` within 0.06 of
+`S(S+1)`, alone and at the crossing).
+
+With a solvent in the calculations (`-os gxtb_rs -cpcm`), the electronic energies of Fe(H2O)6 at 6.32 Angstrom at one
+and the same structure, the crossing in vacuum:
+
+| | dielectric constant | V11 from the molecules (eV) | V12 (eV) |
+|---|---|---|---|
+| vacuum | 1 | 17.13 | 5.56 |
+| dichloromethane | 8.9 | 2.59 | 0.83 |
+| acetonitrile | 35.7 | 0.53 | 0.14 |
+| water | 78.4 | 0.14 | 0.01 |
+
+Crossings and rate constants in a solvent have not been calculated for these complexes: in water, the search of
+the first one had not converged after 200 iterations.
+
+With `-et_rate pair` in vacuum, for the two pairs that were calculated:
+
+| pair (3+/2+) | distance (Angstrom) | dG from the relaxed pair, without coupling (eV) | V12 (meV) | lambda (eV) | log10 k in the pair (1/s) | log10 k |
+|---|---|---|---|---|---|---|
+| V(H2O)6 | 5.46 | 0.10 | 6.4 | 0.60 | 11.8 | 11.0 |
+| Cr(H2O)6 | 6.34 | 0.39 | 1.4 | 1.73 | 5.0 | 4.4 |
+
+The work of bringing the two ions together is not in these; `-et_medium` adds it.
+
+With `-et_rate encounter -et_contact off -et_medium water`, from the electronic energies (experiment and the DFT results of EDEEL as the
+paper lists them; bond: the change of the metal-ligand distance between the two charges;
+`lambda` in eV, the coupling in meV):
+
+| pair (3+/2+) | bond (Angstrom) | lambda inner / total | lambda DFT | coupling | log10 k g-xTB | log10 k DFT | log10 k experiment |
+|---|---|---|---|---|---|---|---|
+| V(H2O)6 | 0.063 | 0.35 / 1.66 | 4.02 | 10 | 2.2 | 1.1 | -2.0 |
+| Cr(H2O)6 | 0.104 | 1.21 / 2.50 | 5.45 | 3 | -2.0 | -4.3 | -4.7 |
+| Fe(H2O)6 | 0.056 | 0.31 / 1.62 | 4.29 | 2 | 0.7 | 0.2 | 0.0 |
+| Co(H2O)6 | 0.071 | 0.46 / 1.89 | 4.10 | 8 | 0.7 | 1.0 | 0.7 |
+| Ru(H2O)6 | 0.066 | 0.07 / 1.37 | 4.01 | 7 | 2.7 | 1.1 | 1.8 |
+| Co(NH3)6 | 0.262 | 3.53 / 4.83 | 5.26 | 2 | -11.9 | -6.9 | -7.0 |
+| Ru(NH3)6 | -0.001 | 0.06 / 1.32 | 2.01 | 14 | 3.8 | 6.9 | 3.6 |
+| Ru(NH3)5py | 0.003 | 0.10 / 1.38 | 1.65 | 1 | 2.1 | 8.6 | 5.7 |
+| Co(en)3 | 0.240 | 3.40 / 4.47 | 4.86 | 1 | -10.9 | -5.5 | -4.1 |
+| Ru(en)3 | 0.006 | 0.08 / 1.15 | 1.90 | 6 | 4.1 | 7.1 | 4.4 |
+| Fe(bpy)3 | 0.016 | 0.06 / 0.90 | 0.87 | <1 | 3.4 | 11.9 | 8.5 |
+| Co(bpy)3 | 0.210 | 3.34 / 4.27 | 3.24 | 2 | -9.0 | 2.2 | 1.3 |
+| Ru(bpy)3 | 0.000 | 0.07 / 0.96 | 0.97 | 1 | 4.0 | 11.8 | 9.1 |
+
+The mean absolute error against the experiment is 3.5 in `log10 k` (DFT 1.7) and the rank
+correlation 0.80 (DFT 0.97); every molecule is in the spin state that was asked for (`<S^2>`
+within 0.03 of `S(S+1)`). The errors have three sources:
+
+- **The coupling is too small**, most where the ligands carry it: a few meV or less where the
+  paper has 50 to 270 meV (its coupling holds an electrostatic part). The rates of the
+  bipyridine complexes come out five orders of magnitude too low.
+- **The couples of cobalt that change their spin** (high-spin Co(II), low-spin Co(III)) have an
+  inner reorganization of 3.3 to 3.5 eV, and rates 5 to 10 orders of magnitude too low.
+- **The aqua ions relax too little**: their bonds change by about half of what is measured, and
+  the reorganization energies are 1.4 to 2.5 eV where DFT has 4.0 to 5.5. With the small
+  coupling the two errors cancel in part, so that a rate close to the experiment (iron, cobalt)
+  is no sign that the parts are right.
+
+Suitable: the order of the rates among complexes of one kind of ligand without a change of the
+spin, and equilibrium structures as starts for a better method. Not suitable: absolute rates, cobalt
+couples with a change of the spin, and couplings through extended ligands. There, take the
+calculator of the energies with a hybrid functional (`-os` with a Python calculator), or give
+the coupling (`-et_coupling`).
+
+The pairs without a metal ion in water, in acetonitrile (no experimental values are given
+here): `log10 k` ferrocene 6.0, cobaltocene 5.7, TCNE 6.0, *p*-benzoquinone 5.2, TTF 8.1, TMPD
+4.0, with inner reorganization energies of 0.02, 0.86, 0.41, 0.67, 0.37, and 0.71 eV and
+couplings of 4 and 101 meV for the metallocenes at 7.0 Angstrom, and of 94 to 389 meV for the
+organic molecules at their contact distances.
+
+Within one molecule (gas phase, `-et_alpha 1,0,0.25`): the radical anion of 1,4-pentadiene with
+`-et_lambda_s 0.6 0.6` gives an apparent free energy of activation of 0.17 eV at the best
+crossing, and the electron on biphenyl that goes to naphthalene across *trans*-1,4-cyclohexane
+(`examples/electron_transfer/biphenyl_cyclohexane_naphthalene.xyz`, `-et_lambda_s 0.75 0.75`,
+7 minutes) an inner reorganization energy of 0.45 to 0.67 eV and a barrier `dE` of 0.34 eV. The
+coupling is that of EDEEL there; it grows along the crossings from 0.07 to 0.83 eV, which no pair of
+rings at that distance has, so that the rates of these runs are those of a transfer without
+the bottleneck of the coupling.
+
 ## Barriers
 
-Each crossing reports:
+Each crossing of the transfer within one molecule reports:
 
 - **`dE`** (`barrier_eV`): the electronic barrier with the solvent activation, `V11(SX) -
   V11(EQ_i) + G_SA^i`, as in the thesis.
@@ -155,10 +374,7 @@ the RSC Adv. paper, which is larger by `Q_n`).
 1. **Fragments.** Donor and acceptor atoms are given (`-et_donor`, `-et_acceptor`). With a
    bond between them, the other atoms are the bridge (or `-et_bridge`), and the fragments
    donor-bridge and bridge-acceptor have the bonds they cut capped by hydrogens. Separate
-   molecules (no bond between them) are refused for now: chapter 3 of the thesis takes their
-   initial and final states as the isolated molecules and the crossings at fixed
-   donor-acceptor distances, which is not built yet (an equilibrium of the complex on `V11`
-   would let two molecules of like charge fly apart). `-et_charges` are the charges of the two fragments without the
+   molecules (no bond between them) take the way of the next section. `-et_charges` are the charges of the two fragments without the
    moving electron; the multiplicities are the lowest ones unless `-et_mult` gives them. The
    input structure is the system with the moving electron.
 2. **Equilibria** of the initial and final states on `V11` and `V22` (`-et_final` gives a
@@ -239,8 +455,8 @@ the RSC Adv. paper, which is larger by `Q_n`).
 - **The four-point reorganization energy** (S. F. Nelsen, S. C. Blackstock, Y. Kim, J. Am.
   Chem. Soc. 1987, 109, 677) and **the Marcus rate of a hop**.
 
-The orbitals must say which atom each atomic orbital is on: the built-in GFN0-xTB and
-GFN1-xTB and PySCF (`calculators.pyscf`, from `Mole.aoslice_by_atom`) do; a Python engine adds
+The orbitals must say which atom each atomic orbital is on: the built-in GFN0-xTB,
+GFN1-xTB, and g-xTB and PySCF (`calculators.pyscf`, from `Mole.aoslice_by_atom`) do; a Python engine adds
 `"atom_of_ao"` to its orbitals.
 
 **The workflow** (`etmain -et_method hopping`, `workflow::hopping`): the input is the pair in
@@ -279,9 +495,15 @@ calculators against the references:
 |---|---|---|---|
 | GFN1-xTB | 0.256 / 0.155 / 0.087 / 0.046 | 171 | 2.66 |
 | GFN0-xTB | 0.177 / 0.088 / 0.041 / 0.019 | 185 | 3.40 |
+| g-xTB | 0.671 / 0.466 / 0.267 / 0.169 | 100 | 2.50 (to 4.5 Angstrom) |
 | reference | 1 | | 1.43 |
 
-Every coupling of both is below its reference and falls with the distance. The minimal bases
+g-xTB is the best of the three at contact, but its coupling changes the sign between 4 and
+5 Angstrom, where the direct term and the term of the overlap cancel (ethylene: 290, 75, -5,
+and -20 meV): beyond about 4 Angstrom it is of no use. The projection is exact there too: half
+the splitting of the highest occupied orbitals of the pair is `|J_eff|` within 2 %.
+
+Every coupling of the GFN methods is below its reference and falls with the distance. The minimal bases
 of the GFN methods give a quarter (GFN1) or a sixth (GFN0) of the coupling at 3.5 Angstrom and
 decay about twice as fast, so that at 5 Angstrom GFN1 gives a twentieth. This is the
 Hamiltonian, not the projection: for ethylene at 3.5 Angstrom the HOMO pair of the GFN1 dimer
@@ -326,11 +548,6 @@ same, and a deuteron slower than a proton when the proton moves.
 
 ## Planned
 
-- Separate molecules by thesis chapter 3: the isolated molecules as the initial and final
-  states (with their free energies), the crossings at fixed donor-acceptor distances (the
-  centroids, or two given atoms such as the metals), the rate constants of eqn (3.1)-(3.5)
-  with the standard state of a bimolecular step, and the largest along the distance by the
-  parabola through three of them.
 - The solvent reorganization energies from a calculator with nonequilibrium solvation (eqn
   (4.10), (4.11); `kinetics::rate::solvent_activation::solvent_reorganization` is the part).
 - Thermal corrections of the reaction energy of a hop, and hopping networks of molecular
@@ -370,8 +587,8 @@ still to be decided, so that the work can start from here later:
 or `mopt etmain` of the binary) computes the rate constant of an electron transfer from one
 structure, the system with the moving electron on the donor: the diabatic states of EDEEL on
 the donor-bridge and bridge-acceptor fragments it builds, with hydrogen caps on the bonds
-they cut (donor and acceptor in separate molecules are refused for this method: the
-procedure of chapter 3 of the thesis is not built), the
+they cut (donor and acceptor in separate molecules: see "Between two separate molecules"
+below), the
 equilibria of the two states, their crossings along the solvent coordinate of SAES
 (`-et_lambda_s LI LF` in eV, `-et_alpha START,END,STEP`; one crossing in the gas phase), and at
 each crossing the coupling (`-et_coupling auto | mulliken_hush | gmh | fcd | edeel | VALUE_EV`), the

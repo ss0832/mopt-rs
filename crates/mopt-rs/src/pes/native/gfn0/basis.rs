@@ -13,9 +13,14 @@
 
 use faer::Mat;
 
+use super::electronic::Electronic;
 use super::params::ElementParams;
 use super::sto::{slater_to_gauss, Primitive};
+use crate::domain::{
+    structure_hash, GaussianBasis, GaussianShell, MolecularSystem, OrbitalSet, Orbitals,
+};
 use crate::error::{MoptError, MoptResult};
+use crate::pes::native::gxtb::basis::primitive_norm;
 
 /// `x^a y^b z^c` with a coefficient.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -75,6 +80,63 @@ pub struct Basis {
 /// Gaussian product screening: pairs with `alpha beta / (alpha + beta) r^2` above this are
 /// below `exp(-40)`.
 pub const OVERLAP_SCREEN: f64 = 40.0;
+
+/// The functions of a p and of a d shell of this basis (with their signs) in the order of
+/// [`GaussianBasis`]: y, z, x and xy, yz, 2z^2 - x^2 - y^2, xz, x^2 - y^2.
+const STANDARD_P: [(usize, f64); 3] = [(1, 1.0), (2, 1.0), (0, 1.0)];
+const STANDARD_D: [(usize, f64); 5] = [(2, 1.0), (4, 1.0), (1, -1.0), (3, 1.0), (0, 1.0)];
+
+/// The orbitals `elec` of `sys` over the functions of `basis` (overlap `s`) for the rest of
+/// mopt-rs: in the order and with the signs of [`GaussianBasis`], which they carry, so that
+/// integrals over them (dipole moments, potentials) come from the density itself. Without
+/// `unpaired` electrons one set with the occupations of both spins.
+pub(crate) fn orbitals_over(
+    basis: &Basis,
+    sys: &MolecularSystem,
+    s: &Mat<f64>,
+    elec: Electronic,
+    unpaired: bool,
+) -> MoptResult<Orbitals> {
+    let mut order: Vec<(usize, f64)> = Vec::with_capacity(basis.len());
+    let mut shells = Vec::with_capacity(basis.shells.len());
+    for sh in &basis.shells {
+        let within: &[(usize, f64)] = match sh.l {
+            0 => &[(0, 1.0)],
+            1 => &STANDARD_P,
+            _ => &STANDARD_D,
+        };
+        order.extend(within.iter().map(|(k, sign)| (sh.first_ao + k, *sign)));
+        shells.push(GaussianShell {
+            atom: sh.atom,
+            l: sh.l,
+            exponents: sh.primitives.iter().map(|p| p.exponent).collect(),
+            coefficients: sh
+                .primitives
+                .iter()
+                .map(|p| p.coefficient / primitive_norm(sh.l, p.exponent))
+                .collect(),
+            cartesian: false,
+        });
+    }
+    let n = order.len();
+    let overlap = Mat::from_fn(n, n, |i, j| {
+        order[i].1 * order[j].1 * s[(order[i].0, order[j].0)]
+    });
+    let c = Mat::from_fn(n, elec.coefficients.ncols(), |i, k| {
+        order[i].1 * elec.coefficients[(order[i].0, k)]
+    });
+    let [alpha, beta] = elec.spin_occupations;
+    let sets = if unpaired {
+        let up = OrbitalSet::new(c.clone(), elec.eigenvalues.clone(), alpha)?;
+        (up, Some(OrbitalSet::new(c, elec.eigenvalues, beta)?))
+    } else {
+        let both = alpha.iter().zip(&beta).map(|(a, b)| a + b).collect();
+        (OrbitalSet::new(c, elec.eigenvalues, both)?, None)
+    };
+    Orbitals::new(overlap, sets.0, sets.1)?
+        .with_atoms(basis.atom_of_ao())?
+        .with_basis(GaussianBasis { shells }, structure_hash(sys))
+}
 
 /// Primitive counts of xtb's GFN0 basis (`setGFN0NumberOfPrimitives` of `gfn0.f90`: STO-6G
 /// for the 6s and 6p shells of the sixth period).

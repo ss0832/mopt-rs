@@ -18,6 +18,7 @@ use mopt_rs::opt::crossing_check::CrossingCheckSettings;
 use mopt_rs::opt::state_machine::{Action, GeometryOptimizer, OptimizerSettings, Termination};
 use mopt_rs::pes::combine::{model_function, two_states, TaskSpec};
 use mopt_rs::pes::constraint::{Constraint, ConstraintKind, ConstraintMethod};
+use mopt_rs::pes::registry::CalculatorRegistry;
 use mopt_rs::pes::Calculator;
 use mopt_rs::workflow::CalculatorSet;
 
@@ -156,6 +157,8 @@ fn settings() -> OptimizerSettings {
         criteria: ConvergenceCriteria::TIGHT,
         rigid_body_invariant: false,
         dissociation_distance: None,
+        // Points in a model potential, not the atoms of a molecule: no model Hessian fits them.
+        start_from_model: false,
         ..OptimizerSettings::default()
     }
 }
@@ -287,6 +290,67 @@ fn the_cost_of_crossing_searches_by_their_settings() {
     let (old, new) = (totals[0], totals[COMPARED.len() - 1]);
     assert_eq!(new.2, 0, "{totals:?}");
     assert!(new.0 <= old.0 && new.1 <= old.1, "{totals:?}");
+}
+
+/// Without hard constraints as well, `-constraint_method nullspace` given explicitly takes the
+/// steps of a crossing search in the null space of the branching plane and closes the gap by a
+/// Newton step (2.6.0); the default is the projected gradient in the full coordinates.
+#[test]
+fn a_crossing_search_without_constraints_steps_within_the_seam_by_default() {
+    let starts = [[0.3, 0.2, 0.15], [0.7, -0.3, 0.25], [0.1, 0.5, -0.2]];
+    let coupled = Wells {
+        spring: 0.0,
+        parallel: false,
+    };
+    let mut totals = [0usize; 2];
+    for name in ["opt_meci", "opt_mesx"] {
+        for start in starts {
+            for (k, null_space) in [false, true].into_iter().enumerate() {
+                let mut s = settings();
+                s.methods = vec!["rsirfo_block_fsb".to_string()];
+                s.null_space_seam = null_space;
+                let second = if name == "opt_meci" {
+                    TaskSpec::whole("State2").excited_state(1)
+                } else {
+                    TaskSpec::whole("State2").spin_charge(SpinCharge::new(0, 3))
+                };
+                let surface = || {
+                    two_states(model_function(name, None, None).unwrap(), second.clone()).unwrap()
+                };
+                let calc: &dyn Calculator = if name == "opt_meci" {
+                    &coupled
+                } else {
+                    &SpinWells
+                };
+                let mut opt = GeometryOptimizer::new(s.clone(), structure(&[start])).unwrap();
+                opt.set_surface(surface()).unwrap();
+                let (termination, notes) = run(&mut opt, calc).unwrap();
+                assert_eq!(termination, Some(Termination::Converged), "{notes:?}");
+                assert_eq!(
+                    notes.iter().any(|n| n.starts_with("Null-space method:")),
+                    null_space,
+                    "{notes:?}"
+                );
+                let p = position(opt.current(), 0);
+                assert!(
+                    (p[0] - 0.52).abs() < 1e-4 && p[1].abs() < 1e-3 && p[2].abs() < 1e-3,
+                    "{name} {start:?} null space {null_space}: {p:?}"
+                );
+                let mut opt = GeometryOptimizer::new(s, structure(&[start])).unwrap();
+                opt.set_surface(surface()).unwrap();
+                let cost = counted(opt, calc).unwrap();
+                println!(
+                    "{name} {start:?} null space {null_space}: {} gradients",
+                    cost.gradients
+                );
+                totals[k] += cost.gradients;
+            }
+        }
+    }
+    println!(
+        "gradients: projected {}, null space {}",
+        totals[0], totals[1]
+    );
 }
 
 fn position(sys: &MolecularSystem, atom: usize) -> [f64; 3] {
@@ -779,4 +843,135 @@ fn a_difference_gradient_along_the_constraints_is_refused() {
             method.name()
         );
     }
+}
+
+/// [`Wells`] whose seam of the conical intersection has a barrier: both states share
+/// `-0.6 y^2 + 0.05 y^4` beside the wells, so that along the seam (`y`) the energy has a maximum at
+/// 0 and minima at -1 and 1, 0.05 Hartree below it.
+struct BarrierOnTheSeam;
+
+impl Calculator for BarrierOnTheSeam {
+    fn name(&self) -> &str {
+        "barrier_on_the_seam"
+    }
+
+    fn evaluate(&self, sys: &MolecularSystem, req: &EvalRequest) -> MoptResult<EvalOutput> {
+        let wells = Wells {
+            spring: 0.0,
+            parallel: false,
+        };
+        let x: Vec<f64> = sys.coords_flat_bohr().iter().copied().collect();
+        let (e, g, h) = eval_value_grad_hessian(&x, None, |r: &[HyperDual]| {
+            let y2 = r[1] * r[1];
+            wells.energy(req.excited_state, r)
+                + y2 * (y2 * HyperDual::from_f64(0.05) - HyperDual::from_f64(0.6))
+        });
+        Ok(EvalOutput {
+            energy: Quantity::new(e),
+            gradient_bohr: g,
+            hessian_bohr: req.need_hessian.then_some(h),
+            orbitals: None,
+            stress: None,
+            strain_hessian: None,
+        })
+    }
+
+    fn is_rigid_body_invariant(&self) -> bool {
+        false
+    }
+
+    fn supports_excited_states(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn the_mode_kill_goes_down_the_seam_of_a_conical_intersection() {
+    let dir = std::env::temp_dir().join(format!("mopt_seam_kill_ci_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let start = dir.join("he.xyz");
+    // On the symmetry plane y = 0 of the seam: the gradient along it is zero all the way.
+    std::fs::write(&start, "1\n\nHe 0.2 0.0 0.05\n").unwrap();
+    let mut registry = CalculatorRegistry::native();
+    registry.register("barrier_on_the_seam", |_| Ok(Box::new(BarrierOnTheSeam)));
+    let mut ends = Vec::new();
+    for kill in [false, true] {
+        let start = start.display().to_string();
+        let mut arguments = vec![
+            start.as_str(),
+            "-os",
+            "barrier_on_the_seam",
+            "-mf",
+            "opt_meci",
+            "0",
+            "1",
+            "1",
+            "-tcc",
+            "-ns",
+            "300",
+        ];
+        if kill {
+            arguments.push("-modekill");
+        }
+        let config = mopt_rs::cli::optmain::config_from_cli(&arguments).unwrap();
+        let out = dir.join(if kill { "kill" } else { "plain" });
+        std::fs::create_dir_all(&out).unwrap();
+        let run = mopt_rs::cli::optmain::run_with(&config, &out, None, &registry).unwrap();
+        assert!(run[0].converged, "{kill}");
+        assert_eq!(run[0].directory.join("seam_saddle_1.xyz").is_file(), kill);
+        assert!(!run[0].directory.join("seam_saddle_2.xyz").exists());
+        let summary = run[0].summary.as_ref().unwrap();
+        ends.push((position(&summary.system, 0), summary.energy.value()));
+    }
+    let [(saddle, high), (point, low)] = ends[..] else {
+        panic!("{ends:?}");
+    };
+    // The line of the intersection is x = 0.52, z = 0.
+    for p in [saddle, point] {
+        assert!((p[0] - 0.52).abs() < 1e-3 && p[2].abs() < 1e-3, "{p:?}");
+    }
+    assert!(saddle[1].abs() < 1e-3, "{saddle:?}");
+    assert!((point[1].abs() - 1.0).abs() < 1e-3, "{point:?}");
+    assert!((high - low - 0.05).abs() < 1e-5, "{high} {low}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The start from a model Hessian, the default of the library too, is for one state of two or more
+/// atoms: a surface that combines states keeps the unit matrix (but for the searches for a crossing
+/// point, `cli_optmain.rs`).
+#[test]
+fn a_surface_of_two_states_does_not_start_from_the_default_model() {
+    let second_structure = |model: bool, states: bool| -> Vec<f64> {
+        let start = MolecularSystem::from_flat_bohr(
+            vec![Element::parse_token("Ar").unwrap(); 3],
+            &faer::Col::from_fn(9, |i| [0.0, 0.0, 0.0, 7.6, 0.0, 0.0, 3.5, 6.9, 0.0][i]),
+            SpinCharge::default(),
+            None,
+        )
+        .unwrap();
+        let calc = CalculatorRegistry::native()
+            .create("lj", &Default::default(), &start)
+            .unwrap();
+        let settings = OptimizerSettings {
+            methods: vec!["rsirfo_bfgs".to_string()],
+            max_iterations: 2,
+            start_from_model: model,
+            ..OptimizerSettings::default()
+        };
+        let mut opt = GeometryOptimizer::new(settings, start).unwrap();
+        if states {
+            let second = TaskSpec::whole("State2").spin_charge(SpinCharge::new(0, 3));
+            let combined = two_states(model_function("seam", None, None).unwrap(), second);
+            opt.set_surface(combined.unwrap()).unwrap();
+        }
+        let out = mopt_rs::workflow::run_optimization(&mut opt, calc.as_ref(), &mut []).unwrap();
+        out.system.coords_flat_bohr().iter().copied().collect()
+    };
+    assert!(OptimizerSettings::default().start_from_model);
+    assert_ne!(
+        second_structure(true, false),
+        second_structure(false, false)
+    );
+    assert_eq!(second_structure(true, true), second_structure(false, true));
 }

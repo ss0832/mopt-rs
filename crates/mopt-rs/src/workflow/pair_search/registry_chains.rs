@@ -108,6 +108,7 @@ impl ChainSurface for ChainOnSearch<'_> {
             energy: v.biased_energy,
             gradient: v.biased_gradient,
             hessian,
+            held: v.held,
         })
     }
 

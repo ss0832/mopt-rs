@@ -20,7 +20,7 @@ use crate::parameters::covalent::covalent_radius_bohr;
 
 /// The colours of the elements after the CPK convention (as in Jmol), the same as the
 /// script of the report.
-fn color(symbol: &str) -> &'static str {
+pub(super) fn color(symbol: &str) -> &'static str {
     match symbol {
         "H" => "#e8e8e8",
         "C" => "#505050",
@@ -47,7 +47,7 @@ fn color(symbol: &str) -> &'static str {
 }
 
 /// The covalent radius of `symbol` in Angstrom (1 Angstrom for what is not an element).
-fn radius(symbol: &str) -> f64 {
+pub(super) fn radius(symbol: &str) -> f64 {
     Element::parse_token(symbol).map_or(1.0, |e| covalent_radius_bohr(e) * Units::BOHR_TO_ANGSTROM)
 }
 
@@ -70,7 +70,7 @@ fn first_frame(xyz: &str) -> Vec<(String, [f64; 3])> {
 
 /// The axes along which the atoms spread most, least: the eigenvectors of their scatter
 /// matrix by Jacobi rotations (3 x 3), largest first.
-fn principal_axes(points: &[[f64; 3]], centre: [f64; 3]) -> [[f64; 3]; 3] {
+pub(super) fn principal_axes(points: &[[f64; 3]], centre: [f64; 3]) -> [[f64; 3]; 3] {
     let mut a = [[0.0; 3]; 3];
     for p in points {
         let d = [p[0] - centre[0], p[1] - centre[1], p[2] - centre[2]];

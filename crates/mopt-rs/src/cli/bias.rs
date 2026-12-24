@@ -30,7 +30,8 @@ use crate::pes::bias::{
     Cone, ConeRepulsive, DihedralForm, Ellipsoid, EllipsoidVariant, ExpressionBias, Flux,
     ForceSpec, KeepAngle, KeepDihedral, KeepDistance, KeepOutOfPlane, LjCenter, LjGaussian,
     LjParameters, LjRepulsive, Metadynamics, MetadynamicsCv, MicroBias, MorseDistance, NanoReactor,
-    PullingForce, Ramp, SpacerModel, Universal, VoidPoint, Well, WellGeometry, WellPotential,
+    PullingForce, Ramp, SoftBodies, SoftBody, SpacerModel, Universal, VoidPoint, Well,
+    WellGeometry, WellPotential,
 };
 use crate::pes::PesTerm;
 
@@ -185,6 +186,8 @@ pub enum BiasKind {
     Metadynamics(Vec<MetadynamicsCv>),
     /// `-aerp` / `-aerpv2` (all ellipsoids of an option in one bias).
     Ellipsoids(Vec<Ellipsoid>, EllipsoidVariant),
+    /// `-softbody` (all bodies of an option in one bias).
+    SoftBodies(Vec<SoftBody>),
     /// `-nrp`; masses are taken from the structure.
     NanoReactor(NanoReactor),
     /// `-ubias`: an expression.
@@ -329,6 +332,7 @@ const PARSERS: &[(&str, &str, Parser)] = &[
         "-aerpv2",
         parse_aerpv2,
     ),
+    ("soft_body", "-softbody", parse_soft_body),
     ("nano_reactor_potential", "-nrp", parse_nrp),
     ("user_bias_expression", "-ubias", parse_ubias),
     ("artificial_force", "-af", parse_af),
@@ -375,6 +379,60 @@ fn describe_once(key: &str, term: &crate::pes::bias::ArtificialForce, sys: &Mole
     }
 }
 
+/// The atoms (0-based) bonded to the root of a soft body that it acts on, apart from metals: the
+/// bridge of a chelating ligand, say, which the parameters of a substituent do not include. One
+/// entry for each root that has any.
+fn unnamed_neighbours(sys: &MolecularSystem, list: &[SoftBody]) -> Vec<(usize, Vec<usize>)> {
+    let graph = crate::workflow::scan::rigid::bond_graph(sys);
+    let mut out: Vec<(usize, Vec<usize>)> = Vec::new();
+    for body in list.iter().filter(|b| b.root.index() < sys.n_atoms()) {
+        let root = body.root.index();
+        if out.iter().any(|(r, _)| *r == root) {
+            continue;
+        }
+        let found: Vec<usize> = (0..sys.n_atoms())
+            .filter(|&a| {
+                a != root
+                    && a != body.axis_atom.index()
+                    && !body.off_targets.iter().any(|t| t.index() == a)
+                    && graph.adjacency[root].iter().any(|n| n.index() == a)
+                    && !crate::analysis::geometric_descriptors::is_metal(
+                        sys.elements[a].atomic_number(),
+                    )
+            })
+            .collect();
+        if !found.is_empty() {
+            out.push((root, found));
+        }
+    }
+    out
+}
+
+/// Warn, once for each set of atoms, of [`unnamed_neighbours`].
+fn warn_of_bridges(sys: &MolecularSystem, list: &[SoftBody]) {
+    static SAID: std::sync::Mutex<Vec<(usize, Vec<usize>)>> = std::sync::Mutex::new(Vec::new());
+    for entry in unnamed_neighbours(sys, list) {
+        let Ok(mut said) = SAID.lock() else {
+            break;
+        };
+        if said.contains(&entry) {
+            continue;
+        }
+        let atoms: Vec<String> = entry.1.iter().map(|a| (a + 1).to_string()).collect();
+        crate::core_infra::log::notice(
+            crate::core_infra::log::Level::Warn,
+            &format!(
+                "-softbody: the bodies of atom {} act on its neighbour(s) {}. If these belong to the \
+                 same ligand (the bridge between two donors), name all atoms of the bridge: own=ATOMS \
+                 behind the atoms of -mlig, or the ninth value of -softbody",
+                entry.0 + 1,
+                atoms.join(",")
+            ),
+        );
+        said.push(entry);
+    }
+}
+
 /// Option keys handled here.
 pub fn bias_keys() -> impl Iterator<Item = &'static str> {
     PARSERS.iter().map(|p| p.0)
@@ -383,8 +441,13 @@ pub fn bias_keys() -> impl Iterator<Item = &'static str> {
 /// All built-in bias options of `p`.
 pub fn parse_biases(p: &ParsedArgs) -> MoptResult<Vec<BiasSpec>> {
     let mut out = Vec::new();
+    let bodies = super::model_ligand::soft_bodies(p)?;
     for &(key, flag, parse) in PARSERS {
-        let tokens = p.get_list(key);
+        let tokens = if key == "soft_body" {
+            bodies.as_slice()
+        } else {
+            p.get_list(key)
+        };
         if tokens.is_empty() {
             continue;
         }
@@ -402,15 +465,20 @@ pub fn parse_biases(p: &ParsedArgs) -> MoptResult<Vec<BiasSpec>> {
 }
 
 /// The built-in bias options of `p` as written: flag and arguments, in the order they are
-/// applied.
-pub fn present_bias_options(p: &ParsedArgs) -> Vec<(String, Vec<String>)> {
-    PARSERS
+/// applied (the bodies of `-mlig` as the `-softbody` they stand for).
+pub fn present_bias_options(p: &ParsedArgs) -> MoptResult<Vec<(String, Vec<String>)>> {
+    let bodies = super::model_ligand::soft_bodies(p)?;
+    Ok(PARSERS
         .iter()
         .filter_map(|&(key, flag, _)| {
-            let tokens = p.get_list(key);
+            let tokens = if key == "soft_body" {
+                bodies.as_slice()
+            } else {
+                p.get_list(key)
+            };
             (!tokens.is_empty()).then(|| (flag.to_string(), tokens.to_vec()))
         })
-        .collect()
+        .collect())
 }
 
 /// Built-in bias option given by flag (`"-kp"`) or key and its tokens, e.g. from Python.
@@ -483,6 +551,10 @@ impl BiasSpec {
                 AsymmetricEllipsoids::new(el, list.clone(), *variant),
                 auxiliary_relaxation(),
             )),
+            BiasKind::SoftBodies(list) => {
+                warn_of_bridges(sys, list);
+                Arc::new(AdBias::new(SoftBodies::new(el, list.clone())))
+            }
             BiasKind::NanoReactor(n) => {
                 let mut n = n.clone();
                 n.atoms = sys
@@ -1001,6 +1073,45 @@ fn parse_lmefpv2(opt: &'static str, t: &[String]) -> MoptResult<Vec<BiasKind>> {
     Ok(out)
 }
 
+/// The ellipsoids of `-aerp` (`t`: its values), checked as `optmain` checks them; atoms beyond
+/// `n_atoms` are an error (0: any).
+pub(crate) fn ellipsoids_of_option(
+    opt: &str,
+    t: &[String],
+    n_atoms: usize,
+) -> MoptResult<Vec<Ellipsoid>> {
+    let mut out = Vec::new();
+    for kind in parse_ellipsoids(opt, t, EllipsoidVariant::Gnb)? {
+        if let BiasKind::Ellipsoids(list, _) = kind {
+            out.extend(list);
+        }
+    }
+    for e in &out {
+        let named = [e.root, e.axis_atom];
+        let beyond = named
+            .iter()
+            .chain(&e.off_targets)
+            .find(|a| n_atoms > 0 && a.index() >= n_atoms);
+        if let Some(a) = beyond {
+            return Err(MoptError::parse(format!(
+                "{opt}: atom {} of a structure of {n_atoms} atoms",
+                a.index() + 1
+            )));
+        }
+        if e.root == e.axis_atom {
+            return Err(MoptError::parse(format!(
+                "{opt}: the root and the axis atom are the same"
+            )));
+        }
+        if e.sigma.iter().any(|s| *s <= 0.0) {
+            return Err(MoptError::parse(format!(
+                "{opt}: the six semi-axes must be positive"
+            )));
+        }
+    }
+    Ok(out)
+}
+
 fn parse_ellipsoids(
     opt: &str,
     t: &[String],
@@ -1032,6 +1143,76 @@ fn parse_aerp(opt: &'static str, t: &[String]) -> MoptResult<Vec<BiasKind>> {
 
 fn parse_aerpv2(opt: &'static str, t: &[String]) -> MoptResult<Vec<BiasKind>> {
     parse_ellipsoids(opt, t, EllipsoidVariant::Uff)
+}
+
+/// `-softbody ATTRACTION REPULSION AGOSTIC CROWDING DISTANCE RATIO ROOT,AXIS OFF METALS [...]`: the
+/// bulk of a substituent ([`SoftBody`]); carbon atoms, kJ/mol, kJ/mol, (kJ/mol)^(1/2), Angstrom, the
+/// ratio of the axes, and atoms (0: none).
+fn parse_soft_body(opt: &'static str, t: &[String]) -> MoptResult<Vec<BiasKind>> {
+    let listed = |s: &String| match s.trim() {
+        "" | "0" => Ok(Vec::new()),
+        _ => atoms(s),
+    };
+    let list = chunks(opt, t, 10)?
+        .map(|c| {
+            let [root, axis_atom] = fixed(opt, &c[7])?;
+            let body = SoftBody {
+                root,
+                axis_atom,
+                attraction: num(opt, &c[0])?,
+                repulsion: num(opt, &c[1])? * KJ,
+                agostic: num(opt, &c[2])? * KJ,
+                crowding: num(opt, &c[3])? * KJ.sqrt(),
+                distance: num(opt, &c[4])? * A2B,
+                ratio: num(opt, &c[5])?,
+                flat: num(opt, &c[6])?,
+                face: None,
+                off_targets: listed(&c[8])?,
+                metals: listed(&c[9])?,
+            };
+            if root == axis_atom {
+                return Err(MoptError::parse(format!(
+                    "{opt}: the root and the axis atom are the same"
+                )));
+            }
+            if [body.attraction, body.repulsion, body.agostic, body.crowding]
+                .iter()
+                .any(|v| *v < 0.0)
+            {
+                return Err(MoptError::parse(format!(
+                    "{opt}: the four strengths of a body are not negative"
+                )));
+            }
+            if [body.ratio, body.flat].iter().any(|v| v.is_nan() || *v <= 0.0) {
+                return Err(MoptError::parse(format!(
+                    "{opt}: the ratios of the axes of a body are positive numbers (1 and 1: a sphere)"
+                )));
+            }
+            Ok(body)
+        })
+        .collect::<MoptResult<Vec<_>>>()?;
+    Ok(vec![BiasKind::SoftBodies(list)])
+}
+
+/// The soft bodies of `-softbody` (`t`: its values), checked as `optmain` checks them; atoms beyond
+/// `n_atoms` are an error.
+pub(crate) fn check_soft_bodies(opt: &'static str, t: &[String], n_atoms: usize) -> MoptResult<()> {
+    for kind in parse_soft_body(opt, t)? {
+        let BiasKind::SoftBodies(list) = kind else {
+            continue;
+        };
+        for b in &list {
+            let named = [b.root, b.axis_atom];
+            let mut all = named.iter().chain(&b.off_targets).chain(&b.metals);
+            if let Some(a) = all.find(|a| a.index() >= n_atoms) {
+                return Err(MoptError::parse(format!(
+                    "{opt}: atom {} of a structure of {n_atoms} atoms",
+                    a.index() + 1
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `name=value` after an expression of `-ubias`: a named parameter of that expression.
@@ -1630,6 +1811,39 @@ mod tests {
         ] {
             assert!(term.evaluate(&sys, &ctx, false).is_err(), "{}", term.name());
         }
+    }
+
+    /// H2P-CH3 with model atoms on two bonds: the carbon atom is named, or it is found.
+    #[test]
+    fn a_bridge_that_is_not_named_is_found() {
+        use crate::domain::{positions, Angstrom, Element, SpinCharge};
+        let sys = MolecularSystem::new(
+            [46, 15, 6, 1, 1]
+                .map(|z| Element::from_atomic_number(z).unwrap())
+                .to_vec(),
+            &positions::<Angstrom>(&[
+                [0.0, 0.0, -2.3],
+                [0.0, 0.0, 0.0],
+                [1.75, 0.0, 0.6],
+                [-0.67, 1.16, 0.45],
+                [-0.67, -1.16, 0.45],
+            ]),
+            SpinCharge::default(),
+            None,
+        )
+        .unwrap();
+        let found = |others: &str| {
+            let t: Vec<String> = ["1", "10", "0", "0", "2.5", "1", "1", "2,4", others, "0"]
+                .map(String::from)
+                .to_vec();
+            let BiasKind::SoftBodies(list) = parse_soft_body("-softbody", &t).unwrap().remove(0)
+            else {
+                unreachable!()
+            };
+            unnamed_neighbours(&sys, &list)
+        };
+        assert_eq!(found("5"), [(1, vec![2])]);
+        assert!(found("3,5").is_empty());
     }
 
     /// `-af`, `-pull`, and `-orient`: the words, the units, what is skipped, and the errors.

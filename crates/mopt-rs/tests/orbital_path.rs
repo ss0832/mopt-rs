@@ -76,6 +76,16 @@ fn reaction_orbitals_and_orbital_energies_along_an_inversion() {
         // The occupied orbitals are followed safely at this step.
         assert!(*here.last().unwrap() > 0.999);
     }
+    // Half the displacement of the differences gives the same sums.
+    let half = ["-nro", "-orbital_step", "0.005"];
+    let cfg = config_from_cli(&[&[input.as_str(), "-os", "gfn0xtb"][..], &half].concat()).unwrap();
+    let finer = run_with(&cfg, &dir, None, &CalculatorRegistry::native()).unwrap();
+    let finer = table(&std::fs::read_to_string(finer[0].directory.join("nro.csv")).unwrap());
+    for (a, b) in rows.iter().zip(&finer) {
+        assert!((a[2] - b[2]).abs() < 1e-3 * a[2], "{} {}", a[2], b[2]);
+    }
+    assert!(rows.iter().zip(&finer).any(|(a, b)| a[2] != b[2]));
+    assert!(config_from_cli(&[&input, "-nro", "-orbital_step", "0"]).is_err());
     let sets = found.reaction_orbitals.as_ref().unwrap();
     assert_eq!(sets[4].len(), 1);
     // Four occupied and six empty orbitals: four pairs.

@@ -13,6 +13,10 @@
 //! globally with two eigendecompositions. The paper solves eqn (9) with an augmented Lagrangian
 //! method (a local solution); see [`super::ccqn::AlmSettings`].
 //!
+//! References: Y. Wu, H. Wang, J. Chem. Theory Comput. 2025, 21, 9054; J. J. Moré, D. C.
+//! Sorensen, SIAM J. Sci. Stat. Comput. 1983, 4, 553; J. M. Martínez, SIAM J. Optim. 1994, 4,
+//! 159.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs) (part of CCQN).
 //!
 //! This file is part of mopt-rs.

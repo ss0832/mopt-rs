@@ -153,6 +153,10 @@
 //! **Temperature.** The second-order method holds the occupations fixed: it is used at 0 K
 //! only (`scf=second_order` with `etemp > 0` is refused, `auto` uses the mixer).
 //!
+//! References: the electronic free energy, Mermin, Phys. Rev. 1965, 137, A1441,
+//! doi:10.1103/PhysRev.137.A1441; the truncated conjugate gradients, Steihaug, SIAM J. Numer.
+//! Anal. 1983, 20, 626, doi:10.1137/0720042.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs 2.2.0).
 //!
 //! This file is part of mopt-rs.
@@ -440,7 +444,7 @@ pub struct ScfState {
 pub enum Guess {
     /// EEQ-BC charges on the shells (the program's start).
     Eeqbc,
-    /// The converged state of the previous structure (same atoms, charge, multiplicity and
+    /// The converged state of an earlier structure (same atoms, charge, multiplicity and
     /// reference).
     Previous(ScfState),
     /// G at its first structure: the collinear guess rotated per atom.
@@ -951,7 +955,7 @@ fn metric_times(s: &Mat<f64>, c: &Mat<c64>) -> Mat<c64> {
 
 /// The columns of `c` orthonormalized in the metric `1 (x) s` by the symmetric (Loewdin)
 /// transformation `c (c^dagger S c)^-1/2`.
-fn orthonormalized(s: &Mat<f64>, c: &Mat<c64>) -> MoptResult<Mat<c64>> {
+pub(super) fn orthonormalized(s: &Mat<f64>, c: &Mat<c64>) -> MoptResult<Mat<c64>> {
     if c.ncols() == 0 {
         return Ok(c.clone());
     }
@@ -5359,7 +5363,7 @@ pub(crate) mod gates {
         }
     }
 
-    /// WP11, second half: the charge preconditioner on AuCl and TbCl3. Iterations at accuracy 1
+    /// The charge preconditioner on AuCl and TbCl3. Iterations at accuracy 1
     /// without it, with it in every iteration, and `auto` (which must not take it: no charges
     /// slosh): AuCl 32, 28, 32, the same energy; TbCl3 32, 19, 32, but the preconditioned mixer
     /// ends on another solution, 3.3e-4 Eh above the program's, so that the gate (the same

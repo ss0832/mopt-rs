@@ -9,6 +9,9 @@
 //! user-defined variable). [`Umbrella`] is the restraint `k / 2 (xi - xi_0)^2` of one window
 //! of umbrella sampling.
 //!
+//! Reference: the coordination number, Iannuzzi, Laio, Parrinello, Phys. Rev. Lett. 2003, 90,
+//! 238302, doi:10.1103/PhysRevLett.90.238302.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.

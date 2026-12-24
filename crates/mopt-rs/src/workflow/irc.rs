@@ -27,6 +27,13 @@ use crate::pes::term::{check_term_output, PesTerm, TermContext};
 pub trait IrcSurface {
     /// The surface at the point of `request`.
     fn evaluate(&self, request: &IrcRequest) -> MoptResult<PointValue>;
+
+    /// Why the Hessian that [`IrcSurface::evaluate`] gave last at the start is not the exact one
+    /// there (`None`, the default: it is); the transition vector is then measured from gradients
+    /// ([`crate::irc::start_curvature`]).
+    fn approximate_start(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The surface of a calculator with bias potentials for the atoms of a structure.
@@ -49,6 +56,8 @@ pub struct MoleculeSurface<'a> {
     /// the path: the surface of the iteration of the optimization that found the start, so
     /// that a ramped bias does not start over (0 for a path from a given structure).
     pub iteration: usize,
+    /// What [`IrcSurface::approximate_start`] says of the last start (none so far: the default).
+    pub doubt: Mutex<Option<String>>,
 }
 
 impl MoleculeSurface<'_> {
@@ -109,20 +118,25 @@ impl IrcSurface for MoleculeSurface<'_> {
             // goes on with the Hessian of the steps, and its order is not confirmed.
             if let Some(log) = self.log {
                 log.warn(
-                    "IRC: the Hessian at the start could not be had to convergence; the order \
-                     of the transition state is not confirmed, and the direction is taken from \
-                     the Hessian of the steps",
+                    "IRC: the Hessian at the start could not be had to convergence; the \
+                     direction and the order of the transition state are taken from gradients at \
+                     displaced structures, starting from the Hessian of the steps",
                 );
             }
             out = self.output(&sys, &EvalRequest::ENERGY_GRAD_HESS, &of, self.iteration)?;
+            if let Ok(mut doubt) = self.doubt.lock() {
+                *doubt = Some("the Hessian of the start did not converge".to_string());
+            }
         }
         let hessian = if point.need_hessian {
-            Some(out.hessian_bohr.clone().ok_or_else(|| {
-                MoptError::calc(format!(
+            if out.hessian_bohr.is_none() && !base.for_stability {
+                return Err(MoptError::calc(format!(
                     "calculator '{}' returned no Hessian",
                     self.calc.name()
-                ))
-            })?)
+                )));
+            }
+            // (Without one at the start its lowest curvature is measured from gradients.)
+            out.hessian_bohr.clone()
         } else {
             None
         };
@@ -153,6 +167,10 @@ impl IrcSurface for MoleculeSurface<'_> {
             hessian,
             bias_hessian,
         })
+    }
+
+    fn approximate_start(&self) -> Option<String> {
+        self.doubt.lock().ok().and_then(|mut d| d.take())
     }
 }
 
@@ -285,6 +303,11 @@ pub fn run_irc(
                     }
                     Err(e) => return Err(e.context(of())),
                 };
+                if request.point.role == crate::irc::PointRole::TransitionState {
+                    if let Some(reason) = surface.approximate_start() {
+                        irc.refine_start(reason);
+                    }
+                }
                 irc.tell(value)?;
                 notify(irc, observers)?;
                 // Every observer is asked, so that each sees the question.
@@ -469,6 +492,7 @@ mod tests {
             log: Some(&log),
             states: None,
             iteration: 0,
+            doubt: Mutex::default(),
         };
         let value = told.evaluate(&request).unwrap();
         let lines: Vec<String> = sink.lines().into_iter().map(|(_, line)| line).collect();
@@ -488,6 +512,7 @@ mod tests {
             log: None,
             states: None,
             iteration: 0,
+            doubt: Mutex::default(),
         };
         assert_eq!(silent.evaluate(&request).unwrap().energy, value.energy);
         assert_eq!(sink.lines().len(), 2);

@@ -344,6 +344,7 @@ class GxtbRsEngine(AseEngine):
         elif ionic_multiplicity is not None:
             raise ValueError("gxtb_rs: ionic_multiplicity needs td_method=ionic")
         super().__init__(calculator, kwargs=settings, **rest)
+        self._given = frozenset(settings)
         self.capabilities = dataclasses.replace(self.capabilities, excited_states=True)
         self._said: set[str] = set()
         self._energies_of: tuple[Any, list[float]] | None = None
@@ -814,6 +815,19 @@ class GxtbRsEngine(AseEngine):
         hessian: bool,
         stress: bool = False,
         gradient: bool = True,
+    ) -> EngineResult:
+        try:
+            return self._compute(structure, hessian, stress, gradient)
+        except Exception as e:
+            if "SCF did not converge" in str(e) and "mixer" not in self._given:
+                raise CalculatorError(
+                    f"{self.name}: {e}; -calc_opt mixer=gdm (direct minimization) often converges "
+                    "where the mixing of the package does not"
+                ) from e
+            raise
+
+    def _compute(
+        self, structure: Structure, hessian: bool, stress: bool, gradient: bool
     ) -> EngineResult:
         if not self._uses_response(structure):
             if gradient or hessian or stress:

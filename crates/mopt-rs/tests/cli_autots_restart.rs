@@ -136,9 +136,6 @@ fn a_run_made_again_takes_what_was_evaluated_and_computes_the_rest() {
     for file in &lost {
         std::fs::remove_file(file).unwrap();
     }
-    // The Hessians the run kept for reuse (`pes::hessian_cache`) went with them: the IRC
-    // evaluates a Hessian at every point, and the cache would answer all of them.
-    std::fs::remove_file(work.join(mopt_rs::pes::hessian_cache::CACHE_FILE)).unwrap();
     let third = CalculatorRegistry::native();
     let code = run_command_with(
         "run_autots",

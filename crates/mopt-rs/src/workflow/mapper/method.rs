@@ -18,6 +18,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use faer::Col;
+
 use super::channels::ChannelSettings;
 use super::configuration::Configuration;
 use super::dissociation::Dissociation;
@@ -91,6 +93,9 @@ pub struct OptimizeRequest {
     pub stage: Stage,
     /// Bias potentials on top of the surface of the run, with their labels.
     pub terms: Vec<(String, Arc<dyn PesTerm>)>,
+    /// The direction of the path that the start lies on (of any length, in the coordinates of
+    /// the start), for a transition-state search that starts from a direction (`dimer`).
+    pub along: Option<Col<f64>>,
 }
 
 /// A point of an optimization path.
@@ -261,7 +266,7 @@ pub struct DynamicsRequest {
     pub frame_every: usize,
     /// The starting velocities (Bohr per atomic unit of time; `None`: drawn at the
     /// temperature): a trajectory that goes on from where another ended.
-    pub velocities: Option<faer::Col<f64>>,
+    pub velocities: Option<Col<f64>>,
 }
 
 /// Where molecular dynamics ended: the last structure, its velocities, and its energies
@@ -271,7 +276,7 @@ pub struct DynamicsEnd {
     /// The structure.
     pub point: Configuration,
     /// The velocities (Bohr per atomic unit of time).
-    pub velocities: faer::Col<f64>,
+    pub velocities: Col<f64>,
     /// The energy of the surface (Hartree).
     pub energy: f64,
     /// The same with the bias potentials.
@@ -337,11 +342,11 @@ pub trait MapperJobs {
         )))
     }
 
-    /// The number of negative curvatures of the Hessian at `system`, the last point of a side
-    /// of an IRC that ended with a small gradient, with the projection and the threshold of the
-    /// check of a minimum: one means a transition state (a TS–TS link). `None` (the default):
-    /// these calculations do not check, and the end is minimized as it is.
-    fn negative_curvatures(&self, system: &Configuration) -> MoptResult<Option<usize>> {
+    /// The negative curvatures of the Hessian at `system`, a point of a side of an IRC with a
+    /// small gradient, with the projection and the threshold of the check of a minimum: one
+    /// means a transition state (a TS–TS link). `None` (the default): these calculations do not
+    /// check, and the end is minimized as it is.
+    fn negative_curvatures(&self, system: &Configuration) -> MoptResult<Option<Curvatures>> {
         let _ = system;
         Ok(None)
     }
@@ -372,7 +377,7 @@ pub trait MapperJobs {
         &self,
         start: &Configuration,
         order: usize,
-        follow: &[faer::Col<f64>],
+        follow: &[Col<f64>],
         label: &str,
         frames: &mut dyn FrameSink,
     ) -> MoptResult<OrderedSaddle> {
@@ -402,7 +407,7 @@ pub trait MapperJobs {
         &self,
         start: &Configuration,
         order: usize,
-        directions: &[faer::Col<f64>],
+        directions: &[Col<f64>],
         label: &str,
         frames: &mut dyn FrameSink,
     ) -> MoptResult<HisdOutcome> {
@@ -417,7 +422,7 @@ pub trait MapperJobs {
     fn displace_mode(
         &self,
         start: &Configuration,
-        direction: &faer::Col<f64>,
+        direction: &Col<f64>,
         sign: f64,
         step: f64,
     ) -> MoptResult<Configuration> {
@@ -434,15 +439,17 @@ pub trait MapperJobs {
 
     /// The minimum-energy crossing point of the state of the job and the state `other` (its
     /// index among the states of the run) from `start`: MECP for states of different spin or
-    /// charge, MECI for two roots of one spin. Not available by default.
+    /// charge, MECI for two roots of one spin. With `leaving` the start was moved off a saddle
+    /// point on the seam ([`SeamExit`]) and gets an exact Hessian. Not available by default.
     fn crossing(
         &self,
         start: &Configuration,
         other: usize,
+        leaving: bool,
         label: &str,
         frames: &mut dyn FrameSink,
     ) -> MoptResult<CrossingSearch> {
-        let _ = (start, other, frames);
+        let _ = (start, other, leaving, frames);
         Err(MoptError::unsupported(format!(
             "these calculations of the mapper do not optimize crossing points ({label})"
         )))
@@ -524,6 +531,11 @@ pub trait MapperJobs {
         Err(MoptError::unsupported(format!(
             "these calculations of the mapper give no energy of a point alone ({label})"
         )))
+    }
+
+    /// For which guesses of a path transition states are searched (`ts_searches`).
+    fn saddle_searches(&self) -> super::peak::SaddleSearches {
+        super::peak::SaddleSearches::All
     }
 
     /// Which path peaks the run saves (`path_peaks`).
@@ -779,7 +791,17 @@ pub struct PointMode {
     /// The displacement of a step of length 1 along the mode in mass-weighted coordinates
     /// (Bohr per amu^(1/2) Bohr; the unit eigenvector for plain variables), in the
     /// coordinates of the point.
-    pub displacement: faer::Col<f64>,
+    pub displacement: Col<f64>,
+}
+
+/// The negative curvatures of the Hessian at a point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Curvatures {
+    /// How many there are.
+    pub negative: usize,
+    /// The wavenumber of the lowest one (cm^-1, negative); `None` where there is none, or
+    /// where the point has no masses (plain variables).
+    pub lowest_cm1: Option<f64>,
 }
 
 /// The modes of the Hessian at a point, the lowest curvature first, and how many of them are
@@ -844,7 +866,7 @@ pub struct HisdOutcome {
     pub end: String,
     /// The tracked unstable directions there (displacements in the coordinates of the point,
     /// one per order), to follow in the optimization that refines it.
-    pub directions: Vec<faer::Col<f64>>,
+    pub directions: Vec<Col<f64>>,
     /// Whether the run was stopped during it.
     pub interrupted: bool,
 }
@@ -976,6 +998,21 @@ pub struct CrossingSearch {
     /// its free energy (`crossing_free_energy`, on by default; `None` where the check was not
     /// made or failed, or the free energy is switched off).
     pub vibrations: Option<SeamVibrations>,
+    /// An accepted point that is a saddle point on the seam, with the mode kill of the crossing
+    /// searches on (`crossing_mode_kill`): where the search goes on from.
+    pub leave: Option<SeamExit>,
+    /// Why the mode kill that was asked for could not be done at an accepted point.
+    pub mode_kill_refused: Option<String>,
+}
+
+/// The way off a saddle point on the seam: its structure moved along the imaginary modes within
+/// the seam, down the mean energy of the two states.
+#[derive(Debug, Clone)]
+pub struct SeamExit {
+    /// The displaced structure.
+    pub start: Configuration,
+    /// The wavenumbers of the modes that are left (cm^-1, negative).
+    pub wavenumbers: Vec<f64>,
 }
 
 /// The vibrations within the seam of a crossing point, from its check to second order

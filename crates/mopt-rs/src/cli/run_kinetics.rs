@@ -298,7 +298,10 @@ fn extras(p: &ParsedArgs) -> MoptResult<KineticsExtras> {
             Some(MdTrajectory {
                 path: PathBuf::from(path),
                 time_step: fs * 1e-15,
-                lag: p.get_usize("md_lag", 1)?.max(1),
+                lag: match p.get_usize("md_lag", 1)? {
+                    0 => return Err(MoptError::parse("--md-lag must be at least 1 (frame)")),
+                    lag => lag,
+                },
             })
         }
     };
@@ -351,6 +354,12 @@ impl KineticsConfig {
             .filter(|c| !c.is_empty() && c != "none")
             .collect();
         let kappa = p.get_opt_f64("kappa")?;
+        let cutoff = p.get_f64("qrrho_cutoff", 100.0)?;
+        if !(cutoff.is_finite() && cutoff >= 0.0) {
+            return Err(MoptError::config(format!(
+                "--qrrho-cutoff: a wavenumber of zero (none) or more is needed, not {cutoff}"
+            )));
+        }
         let mut corrections = corrections;
         if kappa.is_some() && !corrections.iter().any(|c| c == "kappa") {
             corrections.push("kappa".to_string());
@@ -362,7 +371,7 @@ impl KineticsConfig {
             rate: RateSettings {
                 qrrho: QrrhoSettings {
                     method: QuasiHarmonic::parse(p.get_str("qrrho", "grimme"))?,
-                    cutoff: p.get_f64("qrrho_cutoff", 100.0)?,
+                    cutoff,
                     symmetry: SymmetryChoice::parse(p.get_str("symmetry", "auto"))?,
                 },
                 kappa,

@@ -74,9 +74,10 @@ tasks): follow it with job_status or job_wait, read its run directory with job_r
 resources/read, stop it with job_stop (a STOP file), end it with job_cancel, and continue it \
 with job_restart (--restart). The arguments of a command tool are its command-line options by \
 their long names, as in settings files (command_help lists them with their schemas); INPUT \
-names the input files, with paths relative to the root. list_calculators names the \
-calculators; single_point, model_hessian, vibrations, coordinates, interpolate, superpose, \
-bond_graph, dispersion, hessian_update, units and elements answer at once.";
+names the input files, with paths relative to the root. For a question about a chemical \
+property call find_property with it first: it answers with the tools to call, their arguments, \
+and where the numbers are. list_calculators names the calculators; single_point, \
+model_hessian, vibrations, coordinates, interpolate, superpose, bond_graph, dispersion, hessian_update, units and elements answer at once.";
 
 /// What a request is answered with.
 enum Answer {

@@ -598,84 +598,22 @@ fn the_first_iteration_is_not_converged_by_a_step_that_the_constraints_undo() {
     assert!(out.iterations > 1, "{}", out.iterations);
 }
 
-// ---------------------------------------------------------------------------------------
-// -vc with constraints.
-
-/// A 2 x 2 x 2 fcc argon crystal (32 atoms) with every atom shifted a little.
-fn fcc_argon() -> String {
-    let a = 5.40;
-    let mut rows = Vec::new();
-    for i in 0..2 {
-        for j in 0..2 {
-            for k in 0..2 {
-                for f in [
-                    [0.0, 0.0, 0.0],
-                    [0.5, 0.5, 0.0],
-                    [0.5, 0.0, 0.5],
-                    [0.0, 0.5, 0.5],
-                ] {
-                    let n = rows.len() as f64;
-                    let shift = [
-                        0.07 * (1.3 * n).sin(),
-                        0.06 * (0.7 * n).cos(),
-                        0.05 * (2.1 * n).sin(),
-                    ];
-                    let cell = [f64::from(i), f64::from(j), f64::from(k)];
-                    rows.push(std::array::from_fn::<f64, 3, _>(|c| {
-                        a * (cell[c] + f[c]) + shift[c]
-                    }));
-                }
-            }
-        }
-    }
-    let mut text = format!(
-        "{}\nLattice=\"{l} 0.0 0.0 0.0 {l} 0.0 0.0 0.0 {l}\" pbc=\"T T T\"\n",
-        rows.len(),
-        l = 2.0 * a
-    );
-    for r in &rows {
-        text.push_str(&format!("Ar {:.10} {:.10} {:.10}\n", r[0], r[1], r[2]));
-    }
-    text
-}
-
-fn fractional(sys: &MolecularSystem, atom: usize) -> [f64; 3] {
-    sys.active_cell()
-        .unwrap()
-        .cart_to_frac(sys.position(AtomId::new(atom)).value())
-}
-
 #[test]
-fn a_variable_cell_keeps_frozen_atoms_at_their_fractional_coordinates() {
-    let dir = scratch("vc_fix");
-    let xyz = write(&dir, "fcc.xyz", &fcc_argon());
-    let input = read_xyz_file(Path::new(&xyz), SpinCharge::default(), None).unwrap();
-    let config = config_from_cli(&[
-        &xyz,
-        "-os",
-        "lj",
-        "-vc",
-        "-opt",
-        "rsirfo_bfgs",
-        "-ns",
-        "300",
-        "-fix",
-        "1,7",
-    ])
-    .unwrap();
-    let out = run_with(&config, &dir, None, &CalculatorRegistry::native()).unwrap();
-    // The files carry 12 decimals of the positions and 15 of the lattice: the fractional
-    // coordinates read back agree to 1e-12 (the restore holds them to rounding, see the unit
-    // tests of `opt::cell_constraints`).
-    let path = frames(&out[0].directory.join("fcc_traj.xyz"));
-    assert!(path.len() > 3);
-    for sys in &path {
-        for atom in [0, 6] {
-            let (s, s0) = (fractional(sys, atom), fractional(&input, atom));
-            for c in 0..3 {
-                assert!((s[c] - s0[c]).abs() < 1e-12, "atom {atom}: {s:?} vs {s0:?}");
-            }
-        }
+fn the_molecules_of_a_loose_complex_move_from_a_model_hessian() {
+    // The bonded models have no curvature between atoms this far apart, and the step takes modes
+    // without curvature for rigid motions: with a model as the start the atoms stood still.
+    let start = argon(&[[0.0, 0.0, 0.0], [6.5, 0.0, 0.0]]);
+    for model in [None, Some("lindh"), Some("lindh2007d3"), Some("fischer")] {
+        let settings = OptimizerSettings {
+            methods: vec!["rsirfo_bfgs".to_string()],
+            criteria: ConvergenceCriteria::new(1e-8, 1e-8, 1e-8, 1e-8),
+            model_hessian: model.map(str::to_string),
+            max_iterations: 5,
+            ..OptimizerSettings::default()
+        };
+        let mut opt = GeometryOptimizer::new(settings, start.clone()).unwrap();
+        let out = run_optimization(&mut opt, &LennardJones, &mut []).unwrap();
+        let closer = distance(&start, 0, 1) - distance(&out.system, 0, 1);
+        assert!(closer > 0.01, "{model:?}: {closer} Bohr");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }

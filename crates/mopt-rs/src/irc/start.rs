@@ -33,6 +33,7 @@ use super::integrator::unit;
 use super::modekill::eigenvalue_to_wavenumber;
 use super::settings::{IrcSettings, Sides};
 use super::space::IrcSpace;
+use super::start_curvature::StartCurvature;
 use super::types::{max_abs, rms, Branch, PointValue};
 use crate::error::{MoptError, MoptResult};
 use crate::math::linalg::symmetric_eigen;
@@ -91,6 +92,9 @@ pub struct StartReport {
     pub biased_energy: f64,
     /// RMS of the gradient without bias potentials.
     pub rms_raw_gradient: f64,
+    /// Where the exact Hessian was not there: how the lowest curvature was measured from
+    /// gradients ([`super::start_curvature`]). `None`: `hessian` was taken as it is.
+    pub measured: Option<StartCurvature>,
 }
 
 /// What the sides need of the starting structure.
@@ -188,6 +192,7 @@ pub(crate) fn examine(
         energy: value.raw_energy,
         biased_energy: value.energy,
         rms_raw_gradient: rms(&value.raw_gradient),
+        measured: None,
     };
     Ok(Start {
         report,

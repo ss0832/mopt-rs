@@ -394,6 +394,8 @@ fn optimizations_ask_for_o1numhess_every_mfc_iterations() {
             methods: vec!["rsirfo_bfgs".to_string()],
             model_hessian: model.map(str::to_string),
             model_hessian_interval: 10,
+            // Without the measured Hessian: from the unit matrix.
+            start_from_model: false,
             ..OptimizerSettings::default()
         };
         let calc: Box<dyn Calculator> = Box::new(Gfnff::starting_from(&start));

@@ -5,7 +5,12 @@
 //! the surface term `E*(x) = min_y E(x, y)`: the inner minimization runs through the same
 //! microiteration machinery as ONIOM ([`crate::pes::microiter`], with mode kill), the gradient is
 //! `dE/dx` at the relaxed `y`, and the Hessian is the Schur complement
-//! `H_xx - H_xy H_yy^+ H_yx`, all from automatic differentiation over `(x, y)`.
+//! `H_xx - H_xy H_yy^+ H_yx`, all from automatic differentiation over `(x, y)`. A bias that names
+//! its constants `c` ([`AuxiliaryBias::constants`]) has the derivatives in them as well, with the
+//! response of the relaxed variables, `y_p = -H_yy^+ H_yp` for `p` a coordinate or a constant:
+//! `dE*/dc = E_c`, `d2E*/dp dc = E_pc + E_py y_c`, and the third derivatives `d3E*/dx dx' dc` as
+//! those of `E` along the directions `(e_p, y_p)` (the first-order response is enough for them,
+//! because `E` is stationary in `y`).
 //!
 //! MultiOptPy: `Potential/asym_elllipsoidal_potential.py`, `Potential/spacer_model_potential.py`
 //!  (the biases whose auxiliary positions MultiOptPy optimizes).
@@ -21,9 +26,14 @@ use faer::{Col, Mat};
 use super::engine::{local_coordinates, scatter_local, Clock, Geom};
 use crate::domain::{AtomId, EvalOutput, MolecularSystem, PeriodicCell, Quantity};
 use crate::error::{MoptError, MoptResult};
-use crate::math::ad::{eval_value_and_gradient, eval_value_grad_hessian, Dual, HyperDual, Scalar};
+use crate::math::ad::{
+    eval_value_and_gradient, eval_value_grad_hessian, Dual, HyperDual, Nested, Scalar,
+};
+use crate::math::linalg::pseudo_inverse;
 use crate::pes::microiter::{effective_hessian, relax, MicroEval, MicroProblem, MicroSettings};
-use crate::pes::term::{check_term_output, Frame, History, PesTerm, TermContext};
+use crate::pes::term::{
+    check_term_output, ConstantDerivatives, Frame, History, PesTerm, TermContext,
+};
 
 /// A bias written as an energy of atom positions and auxiliary variables.
 pub trait AuxiliaryBias: Send + Sync {
@@ -38,6 +48,24 @@ pub trait AuxiliaryBias: Send + Sync {
 
     /// Energy (Hartree) at `g` and auxiliary variables `aux`.
     fn energy<T: Scalar>(&self, g: &Geom<'_, T>, aux: &[T], clock: Clock) -> T;
+
+    /// The constants of the energy that it can be differentiated in, in the units it uses (see
+    /// [`super::engine::GeometricBias::constants`]). The default is none.
+    fn constants(&self) -> Vec<f64> {
+        Vec::new()
+    }
+
+    /// The energy with `constants` in the place of the values of [`Self::constants`]. A bias
+    /// with constants overrides both and has [`Self::energy`] call this one.
+    fn energy_with<T: Scalar>(
+        &self,
+        g: &Geom<'_, T>,
+        aux: &[T],
+        clock: Clock,
+        _constants: &[T],
+    ) -> T {
+        self.energy(g, aux, clock)
+    }
 
     /// Starting values of the auxiliary variables when there is no previous solution (or as a
     /// second candidate next to it).
@@ -204,6 +232,28 @@ impl<B: AuxiliaryBias + 'static> PesTerm for MicroBias<B> {
         Some(self.bias.atoms())
     }
 
+    fn constants(&self, _ctx: &TermContext<'_>) -> Vec<f64> {
+        self.bias.constants()
+    }
+
+    fn constant_derivatives(
+        &self,
+        sys: &MolecularSystem,
+        ctx: &TermContext<'_>,
+        need_hessian: bool,
+    ) -> MoptResult<Option<ConstantDerivatives>> {
+        let values = self.bias.constants();
+        if values.is_empty() {
+            return Ok(None);
+        }
+        let (atoms, x) = local_coordinates(self.bias.atoms(), sys)?;
+        let cell = sys.active_cell();
+        let clock = Clock::of(ctx);
+        let y = self.relax_aux(&atoms, &x, cell, clock)?;
+        relaxed_constant_derivatives(&self.bias, atoms, &x, &y, cell, clock, values, need_hessian)
+            .map(Some)
+    }
+
     fn evaluate(
         &self,
         sys: &MolecularSystem,
@@ -242,4 +292,107 @@ impl<B: AuxiliaryBias + 'static> PesTerm for MicroBias<B> {
         check_term_output(self.bias.name(), &out)?;
         Ok(out)
     }
+}
+
+/// The derivatives of `min_y E(x, y; c)` in the constants `c = values`, at the relaxed `y` (see the
+/// module documentation).
+#[allow(clippy::too_many_arguments)]
+fn relaxed_constant_derivatives<B: AuxiliaryBias>(
+    bias: &B,
+    atoms: Vec<AtomId>,
+    x: &[f64],
+    y: &[f64],
+    cell: Option<&PeriodicCell>,
+    clock: Clock,
+    values: Vec<f64>,
+    need_hessian: bool,
+) -> MoptResult<ConstantDerivatives> {
+    let (nx, ny, nc) = (x.len(), y.len(), values.len());
+    let n = nx + ny + nc;
+    let z: Vec<f64> = x.iter().chain(y).chain(&values).copied().collect();
+    // The rows of the second derivatives of E in the auxiliary variables and the constants.
+    let mut v: Vec<HyperDual> = z.iter().map(|&a| HyperDual::constant(a)).collect();
+    let mut first = vec![0.0; ny + nc];
+    let mut second = Mat::<f64>::zeros(ny + nc, n);
+    for r in 0..ny + nc {
+        v[nx + r].f1 = 1.0;
+        for k in 0..n {
+            v[k].f2 = 1.0;
+            let e = bias.energy_with(
+                &Geom::new(&atoms, &v[..nx], x, cell),
+                &v[nx..nx + ny],
+                clock,
+                &v[nx + ny..],
+            );
+            v[k].f2 = 0.0;
+            first[r] = e.f1;
+            second[(r, k)] = e.f12;
+        }
+        v[nx + r].f1 = 0.0;
+    }
+    // y_p for every coordinate and constant p (columns; zero for the variables themselves).
+    let inverse = pseudo_inverse(&Mat::from_fn(ny, ny, |i, j| second[(i, nx + j)]))?;
+    let response = -(&inverse * &second.as_ref().subrows(0, ny).to_owned());
+    let relaxed = |c: usize, p: usize| -> f64 {
+        second[(ny + c, p)]
+            + (0..ny)
+                .map(|i| second[(ny + c, nx + i)] * response[(i, p)])
+                .sum::<f64>()
+    };
+    let d_energy = first[ny..].to_vec();
+    let d2_energy = Mat::from_fn(nc, nc, |a, b| {
+        0.5 * (relaxed(a, nx + ny + b) + relaxed(b, nx + ny + a))
+    });
+    let d_gradient = (0..nc)
+        .map(|c| Col::from_fn(nx, |p| relaxed(c, p)))
+        .collect();
+    let d_hessian = need_hessian.then(|| {
+        // The third derivative along (e_a, y_a), (e_b, y_b), (e_c, y_c).
+        let direction = |p: usize, k: usize| -> f64 {
+            if (nx..nx + ny).contains(&k) {
+                response[(k - nx, p)]
+            } else if k == p {
+                1.0
+            } else {
+                0.0
+            }
+        };
+        (0..nc)
+            .map(|c| {
+                let mut h = Mat::<f64>::zeros(nx, nx);
+                for a in 0..nx {
+                    for b in a..nx {
+                        let v: Vec<Nested<HyperDual>> = (0..n)
+                            .map(|k| Nested {
+                                re: HyperDual {
+                                    f0: z[k],
+                                    f1: direction(a, k),
+                                    f2: direction(b, k),
+                                    f12: 0.0,
+                                },
+                                eps: HyperDual::constant(direction(nx + ny + c, k)),
+                            })
+                            .collect();
+                        let e = bias.energy_with(
+                            &Geom::new(&atoms, &v[..nx], x, cell),
+                            &v[nx..nx + ny],
+                            clock,
+                            &v[nx + ny..],
+                        );
+                        h[(a, b)] = e.eps.f12;
+                        h[(b, a)] = e.eps.f12;
+                    }
+                }
+                h
+            })
+            .collect()
+    });
+    Ok(ConstantDerivatives {
+        atoms,
+        values,
+        d_energy,
+        d2_energy,
+        d_gradient,
+        d_hessian,
+    })
 }

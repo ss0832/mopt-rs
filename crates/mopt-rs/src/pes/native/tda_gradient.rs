@@ -14,7 +14,7 @@
 //! Loewdin charges of atoms) and the kernel `K` of the sites. The excitation energy is
 //! stationary in `X`, so its derivative is that of `w` at fixed `X` with the orbitals
 //! following the structure, `dC = C U` (Furche, Ahlrichs, J. Chem. Phys. 2002, 117, 7433, for
-//! the Lagrangian of TDDFT; Heringer, Niehaus, Frauenheim, J. Comput. Chem. 2007, 28, 2589,
+//! the Lagrangian of TDDFT; Heringer, Niehaus, Wanko, Frauenheim, J. Comput. Chem. 2007, 28, 2589,
 //! for its tight-binding form). The blocks of `U` within the occupied and within the empty
 //! orbitals are taken as `-S^x / 2` (a rotation within them changes only the representation of
 //! the state); the occupied-empty block follows from the ground state staying converged, a

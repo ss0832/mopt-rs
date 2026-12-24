@@ -1,5 +1,7 @@
 //! Hyper-dual numbers for exact second derivatives.
 //!
+//! Reference: J. Fike, J. Alonso, 49th AIAA Aerospace Sciences Meeting 2011, AIAA paper 2011-886.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs) (MultiOptPy differentiates with torch).
 //!
 //! This file is part of mopt-rs.

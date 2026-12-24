@@ -221,7 +221,7 @@ pub struct ModelSpec {
 }
 
 /// The name MultiOptPy uses when `-modelhess` is given without a value.
-pub const DEFAULT_MODEL: &str = "fischerd3old";
+pub const DEFAULT_MODEL: &str = "lindh2007d3";
 
 impl ModelSpec {
     /// Parse `name` (case-insensitive).
@@ -323,8 +323,20 @@ fn base_model(spec: &ModelSpec) -> MoptResult<Box<dyn ModelHessian>> {
     })
 }
 
+/// Whether `name` asks for the unit matrix as the first Hessian of an optimization, which is no
+/// model (it is not renewed during the run).
+pub fn is_identity(name: &str) -> bool {
+    name.trim().eq_ignore_ascii_case("identity")
+}
+
 /// The model Hessian called `name` (see the module documentation for the syntax).
 pub fn resolve(name: &str) -> MoptResult<Box<dyn ModelHessian>> {
+    if is_identity(name) {
+        return Err(MoptError::config(
+            "-modelhess identity is the unit matrix that an optimization starts from; this \
+             calculation has no such start",
+        ));
+    }
     let spec = ModelSpec::parse(name)?;
     let base = base_model(&spec)?;
     if !(spec.ts || spec.short_range || spec.clip) {
@@ -361,5 +373,7 @@ mod tests {
         assert_eq!((s.base, s.legacy, s.ts), ("gfn1xtb", false, true));
         assert!(resolve("legacy_gfn1xtb").is_err());
         assert!(ModelSpec::parse("nonsense").is_err());
+        assert!(is_identity("Identity") && !is_identity("lindh"));
+        assert!(resolve("identity").is_err());
     }
 }

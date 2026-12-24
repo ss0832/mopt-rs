@@ -27,6 +27,13 @@
 //! in both charges, and the Marcus rates both ways; the run writes `mopt.log`,
 //! `hop_summary.json`, and the equilibria `molecule_{a,b}_{without,with}.xyz`.
 //!
+//! A donor and an acceptor that no bond joins are two separate molecules
+//! ([`crate::workflow::electron_transfer_pair`]): the crossings at the donor-acceptor distances
+//! `-et_distance` between `-et_centers` and the bimolecular rate constant, by the procedure of
+//! the paper of EDEEL (`-et_rate edeel`, the default) or from the constant of the precursor
+//! complex, in the gas phase or in `-et_medium` (`-et_rate encounter`); the run writes `et_pair.csv` (one row per distance),
+//! `et_pair.json`, `crossings.xyz`, and `{donor,acceptor}_{without,with}.xyz`.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.
@@ -42,16 +49,20 @@ use crate::core_infra::log::{Level, Logger};
 use crate::domain::{AtomId, MolecularSystem, Quantity, SpinCharge, Units};
 use crate::error::{MoptError, MoptResult, ResultExt};
 use crate::io::xyz::{format_xyz_system, read_xyz_file};
+use crate::kinetics::rate::outer_sphere::Medium;
 use crate::kinetics::rate::transfer_integral::Carrier;
 use crate::pes::combine::{EdeelLayout, EdeelStates};
 use crate::pes::oniom::layout::LinkPlacement;
-use crate::pes::registry::CalculatorRegistry;
-use crate::vib::ThermoSettings;
+use crate::pes::registry::{CalculatorOptions, CalculatorRegistry};
+use crate::vib::{QuasiHarmonic, ThermoSettings};
 use crate::workflow::driver::CalculatorSet;
 use crate::workflow::electron_transfer::{
     apparent_barrier, run_transfer, AutoCoupling, CouplingSource, CrossingResult, CrossingSearch,
     EdeelCoupling, ExcitedStateCoupling, ExcitedStateFormula, GivenCoupling, MullikenHushCoupling,
     TransferResult, TransferSettings,
+};
+use crate::workflow::electron_transfer_pair::{
+    centre_distance, run_pair_transfer, PairRate, PairResult, PairSettings, ProjectionCoupling,
 };
 use crate::workflow::hopping::{run_hopping, HoppingResult, HoppingSettings};
 use crate::workflow::journal::RunJournal;
@@ -94,6 +105,8 @@ pub enum CouplingChoice {
     GeneralizedMullikenHush,
     /// Fragment charge difference.
     FragmentChargeDifference,
+    /// The orbitals of the moving electron on two separate molecules, projected on the pair.
+    Projection,
     /// A given value (Hartree).
     Given(f64),
 }
@@ -135,10 +148,179 @@ pub struct EtmainConfig {
     /// `-et_free_energy`: the free energies of activation (Hessians at the initial
     /// equilibrium and at the crossings).
     pub free_energy: bool,
+    /// Whether `-et_free_energy` was given.
+    pub free_energy_given: bool,
     /// The settings of their thermochemistry.
     pub thermo: ThermoSettings,
+    /// Whether `-freq_corr` was given.
+    pub frequency_correction_given: bool,
     /// `-et_crossing`: how the crossings are searched.
     pub crossing_search: CrossingSearch,
+    /// What two separate molecules take besides.
+    pub pair: PairOptions,
+}
+
+/// The rate constant of two separate molecules (`-et_rate`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RateChoice {
+    /// That of the paper of EDEEL.
+    Edeel,
+    /// With the barrier from the pair at the same distance.
+    Pair,
+    /// With the electronic barrier from the molecules alone.
+    Encounter,
+}
+
+/// The options of an electron transfer between two separate molecules.
+#[derive(Debug, Clone)]
+pub struct PairOptions {
+    /// `-et_distance` (Bohr).
+    pub distances: Vec<f64>,
+    /// `-et_centers`.
+    pub centres: Option<[Vec<AtomId>; 2]>,
+    /// `-et_medium` with `-et_ionic`.
+    pub medium: Option<Medium>,
+    /// `-et_radii` (Bohr).
+    pub radii: Option<[f64; 2]>,
+    /// `-et_contact`.
+    pub contact: bool,
+    /// `-et_rate`.
+    pub rate: RateChoice,
+    /// `-et_mult_crossing`.
+    pub crossing_multiplicities: Option<[u32; 5]>,
+}
+
+impl PairOptions {
+    /// Refuses a solvent of the calculator together with another model of it, or with a term in
+    /// vacuum.
+    fn goes_with(&self, options: &CalculatorOptions) -> MoptResult<()> {
+        let Some((kind, solvent)) = &options.solvation else {
+            return Ok(());
+        };
+        if self.medium.is_some() {
+            return Err(MoptError::config(format!(
+                "-et_medium and -{kind} {solvent} would count the solvent twice: give one of them"
+            )));
+        }
+        if self.rate == RateChoice::Pair {
+            return Err(MoptError::config(format!(
+                "-et_rate pair has the attraction between the moving electron and the charge of the other \
+                 molecule as that of two points in vacuum, which does not go with -{kind} {solvent}: \
+                 take -et_rate edeel (the default) with it, or -et_rate pair with -et_medium"
+            )));
+        }
+        Ok(())
+    }
+
+    fn from_args(p: &ParsedArgs) -> MoptResult<Self> {
+        let lengths = |name: &str| -> MoptResult<Vec<f64>> {
+            p.get_list(name)
+                .iter()
+                .map(|t| match t.parse::<f64>() {
+                    Ok(v) if v.is_finite() && v > 0.0 => Ok(v * Units::ANGSTROM_TO_BOHR),
+                    _ => Err(MoptError::parse(format!(
+                        "-{name}: positive numbers (Angstrom), got '{t}'"
+                    ))),
+                })
+                .collect()
+        };
+        let centres = match p.get_list("et_centers") {
+            [] => None,
+            [d, a] => Some([atoms(d, "-et_centers")?, atoms(a, "-et_centers")?]),
+            _ => {
+                return Err(MoptError::parse(
+                    "-et_centers takes the atoms of the donor and those of the acceptor",
+                ))
+            }
+        };
+        let ionic = p.get_f64("et_ionic", 0.0)?;
+        if !(ionic.is_finite() && ionic >= 0.0) {
+            return Err(MoptError::parse("-et_ionic: an ionic strength (mol/L)"));
+        }
+        let medium = match p.get_str("et_medium", "gas").trim() {
+            "gas" => None,
+            text => Some(Medium {
+                ionic_strength: ionic,
+                ..Medium::parse(text)?
+            }),
+        };
+        let radii = match lengths("et_radii")?[..] {
+            [] => None,
+            [d, a] => Some([d, a]),
+            _ => return Err(MoptError::parse("-et_radii takes two radii (Angstrom)")),
+        };
+        let rate = match p.get_str("et_rate", "edeel").trim() {
+            "edeel" => RateChoice::Edeel,
+            "pair" => RateChoice::Pair,
+            "encounter" => RateChoice::Encounter,
+            other => {
+                return Err(MoptError::parse(format!(
+                    "-et_rate is edeel, pair, or encounter, got '{other}'"
+                )))
+            }
+        };
+        let multiplicities: Vec<u32> = p
+            .get_list("et_mult_crossing")
+            .iter()
+            .map(|t| {
+                t.parse::<u32>()
+                    .ok()
+                    .filter(|&m| m > 0)
+                    .ok_or_else(|| MoptError::parse("-et_mult_crossing: positive integers"))
+            })
+            .collect::<MoptResult<_>>()?;
+        let crossing_multiplicities = match multiplicities[..] {
+            [] => None,
+            [a, b, c, d, e] => Some([a, b, c, d, e]),
+            _ => {
+                return Err(MoptError::parse(
+                    "-et_mult_crossing takes five multiplicities, in the order of -et_mult",
+                ))
+            }
+        };
+        Ok(Self {
+            distances: lengths("et_distance")?,
+            rate,
+            crossing_multiplicities,
+            centres,
+            medium,
+            radii,
+            contact: match p.get_str("et_contact", "on").trim() {
+                "on" => true,
+                "off" => false,
+                other => {
+                    return Err(MoptError::parse(format!(
+                        "-et_contact is on or off, got '{other}'"
+                    )))
+                }
+            },
+        })
+    }
+
+    /// The centres of the two molecules: those given, the metal atom of a molecule that has
+    /// one, or all its atoms.
+    fn centres_of(&self, sys: &MolecularSystem, layout: &EdeelLayout) -> [Vec<AtomId>; 2] {
+        if let Some(c) = &self.centres {
+            return c.clone();
+        }
+        [&layout.donor.atoms, &layout.acceptor.atoms].map(|atoms| {
+            let metals: Vec<AtomId> = atoms
+                .iter()
+                .copied()
+                .filter(|a| {
+                    matches!(
+                        sys.element(*a).atomic_number(),
+                        21..=30 | 39..=48 | 57..=80 | 89..=112
+                    )
+                })
+                .collect();
+            if metals.len() == 1 {
+                metals
+            } else {
+                atoms.clone()
+            }
+        })
+    }
 }
 
 fn atoms(text: &str, what: &str) -> MoptResult<Vec<AtomId>> {
@@ -163,6 +345,10 @@ fn alphas(text: &str) -> MoptResult<Vec<f64>> {
     };
     if !(step.is_finite() && step > 0.0) {
         return Err(MoptError::parse("-et_alpha: the step must be positive"));
+    }
+    let steps = (start - end).abs() / step;
+    if steps.is_nan() || steps > 1e5 {
+        return Err(MoptError::parse("-et_alpha: more than 100000 values"));
     }
     let n = ((start - end).abs() / step + 1e-9).floor() as usize;
     let sign = if end < start { -1.0 } else { 1.0 };
@@ -246,16 +432,17 @@ impl EtmainConfig {
             "mulliken_hush" | "mh" => CouplingChoice::MullikenHush,
             "gmh" | "generalized_mulliken_hush" => CouplingChoice::GeneralizedMullikenHush,
             "fcd" | "fragment_charge_difference" => CouplingChoice::FragmentChargeDifference,
+            "projection" => CouplingChoice::Projection,
             other => CouplingChoice::Given(
                 other.parse::<f64>().map_err(|_| {
                     MoptError::parse(format!(
-                        "-et_coupling: auto, edeel, mulliken_hush, gmh, fcd, or a value in eV, \
+                        "-et_coupling: auto, edeel, mulliken_hush, gmh, fcd, projection, or a value in eV, \
                          got '{other}'"
                     ))
                 })? * Units::EV_TO_HARTREE,
             ),
         };
-        Ok(Self {
+        let config = Self {
             base,
             method,
             carrier: Carrier::parse(p.get_str("et_carrier", "hole"))?,
@@ -268,7 +455,7 @@ impl EtmainConfig {
             solvent,
             alphas: alphas(p.get_str("et_alpha", "1,0,0.1"))?,
             coupling,
-            temperature: p.get_f64("et_temperature", 298.15)?,
+            temperature: p.get_positive("et_temperature", "-et_temperature", 298.15)?,
             final_start: p.get_opt_str("et_final").map(PathBuf::from),
             states: p.get_usize("et_states", 10)?,
             free_energy: match p.get_str("et_free_energy", "on").trim() {
@@ -280,9 +467,14 @@ impl EtmainConfig {
                     )))
                 }
             },
+            free_energy_given: p.is_present("et_free_energy"),
             thermo: super::optmain::frequency_settings(p)?.thermo,
+            frequency_correction_given: p.is_present("freq_corr"),
             crossing_search: CrossingSearch::parse(p.get_str("et_crossing", "projection"))?,
-        })
+            pair: PairOptions::from_args(p)?,
+        };
+        config.pair.goes_with(&config.base.calculator_options)?;
+        Ok(config)
     }
 }
 
@@ -418,6 +610,8 @@ pub struct EtmainResult {
     pub directory: PathBuf,
     /// The result of `-et_method edeel`.
     pub transfer: Option<TransferResult>,
+    /// The transfer between two separate molecules.
+    pub pair: Option<PairResult>,
     /// The result of `-et_method hopping`.
     pub hopping: Option<HoppingResult>,
 }
@@ -429,8 +623,8 @@ fn run_directory(config: &EtmainConfig, input: &Path, base: &Path, tag: &str) ->
         Some(d) => d.clone(),
         None => {
             let now = DateTime::now_utc();
-            let stem = input.with_extension("");
-            base.join(now.date_dir()).join(format!(
+            let stem = crate::core_infra::paths::run_stem(base, &now.date_dir(), input);
+            PathBuf::from(format!(
                 "{}_{tag}_{}",
                 stem.to_string_lossy(),
                 now.timestamp()
@@ -544,6 +738,25 @@ fn run_one(
     };
     let multiplicity = start.spin_charge.multiplicity;
     let coupling: Box<dyn CouplingSource> = match &config.coupling {
+        // The paper's coupling goes with its rate constant.
+        CouplingChoice::Auto if !layout.is_bridged() && config.pair.rate == RateChoice::Edeel => {
+            Box::new(EdeelCoupling {
+                states,
+                multiplicity,
+            })
+        }
+        CouplingChoice::Projection | CouplingChoice::Auto if !layout.is_bridged() => {
+            Box::new(ProjectionCoupling {
+                layout: layout.clone(),
+                states,
+                window: PROJECTION_WINDOW,
+            })
+        }
+        CouplingChoice::Projection => {
+            return Err(MoptError::config(
+                "-et_coupling projection is for two separate molecules",
+            ))
+        }
         CouplingChoice::Given(v) => Box::new(GivenCoupling(*v)),
         CouplingChoice::Edeel => Box::new(EdeelCoupling {
             states,
@@ -587,6 +800,23 @@ fn run_one(
         model_hessian: start_hessian(&config.base.settings),
         ..config.base.settings.clone()
     };
+    if !layout.is_bridged() {
+        return run_pair(
+            config,
+            &start,
+            (&layout, &states, coupling.as_ref()),
+            optimizer,
+            &calcs,
+            dir,
+            &log,
+            &|| {
+                registry
+                    .counts()
+                    .since(&evaluations_before)
+                    .line("this input")
+            },
+        );
+    }
     let settings = TransferSettings {
         temperature: config.temperature,
         solvent: config.solvent,
@@ -631,8 +861,402 @@ fn run_one(
     Ok(EtmainResult {
         directory: dir,
         transfer: Some(transfer),
+        pair: None,
         hopping: None,
     })
+}
+
+/// Orbitals within this energy (Hartree) of the highest occupied one of the two molecules take
+/// part in the coupling by the projection method: the d orbitals of a metal complex that would
+/// be degenerate without its distortions.
+const PROJECTION_WINDOW: f64 = 0.01;
+
+/// The electron transfer between two separate molecules.
+#[allow(clippy::too_many_arguments)]
+fn run_pair(
+    config: &EtmainConfig,
+    start: &MolecularSystem,
+    (layout, states, coupling): (&EdeelLayout, &EdeelStates, &dyn CouplingSource),
+    optimizer: crate::opt::state_machine::OptimizerSettings,
+    calcs: &CalculatorSet<'_>,
+    dir: PathBuf,
+    log: &Logger,
+    counts: &dyn Fn() -> String,
+) -> MoptResult<EtmainResult> {
+    if config.solvent.is_some() {
+        return Err(MoptError::config(
+            "-et_lambda_s is for a transfer within one molecule; two separate molecules take \
+             -et_medium",
+        ));
+    }
+    if config.pair.rate == RateChoice::Pair && config.coupling == CouplingChoice::Edeel {
+        log.warn(
+            "-et_coupling edeel with -et_rate pair: V11 has the attraction between the moving electron and \
+             the charge of the acceptor as that of two points here, so that what is left of \
+             V11 - E(n+m+1) is not a coupling alone; -et_coupling projection has none of it",
+        );
+    }
+    let in_calculator = config.base.calculator_options.solvation.as_ref();
+    if config.pair.rate != RateChoice::Encounter {
+        // The procedure of the paper has neither a continuum of spheres nor molecules that do not touch.
+        if config.pair.medium.is_some() && config.pair.rate == RateChoice::Edeel {
+            return Err(MoptError::config(
+                "-et_medium with parts of the barrier for the solvent belongs to -et_rate pair or \
+                 encounter; -et_rate edeel (the default) takes the energies of the calculator as they are, as \
+                 the paper does with a solvent model in its calculations: give the calculator one \
+                 (-os gxtb_rs -cpcm water, -xtb GFN2-xTB -alpb acetonitrile)",
+            ));
+        }
+        if !config.pair.contact {
+            return Err(MoptError::config(
+                "-et_contact off belongs to -et_rate encounter; the crossings of -et_rate edeel (the \
+                 default) and of pair are those of the whole pair",
+            ));
+        }
+    }
+    let thermo = config.free_energy.then_some(ThermoSettings {
+        temperature: config.temperature,
+        // The multiplicities of the molecules cancel: the electron finds the same number of spin
+        // states before and at the crossing.
+        multiplicity: 1,
+        quasi_harmonic: if config.frequency_correction_given {
+            config.thermo.quasi_harmonic
+        } else {
+            QuasiHarmonic::Truhlar
+        },
+        ..config.thermo
+    });
+    let crossing_states = config.pair.crossing_multiplicities.map(|m| {
+        let with = |sc: SpinCharge, m: u32| SpinCharge::new(sc.charge, m);
+        EdeelStates {
+            complex_without: with(states.complex_without, m[0]),
+            donor_without: with(states.donor_without, m[1]),
+            donor_with: with(states.donor_with, m[2]),
+            acceptor_without: with(states.acceptor_without, m[3]),
+            acceptor_with: with(states.acceptor_with, m[4]),
+        }
+    });
+    if let Some(s) = &crossing_states {
+        s.validate()?;
+        log.info(&format!(
+            "States at the crossings (charge, multiplicity): {s:?}"
+        ));
+    }
+    if config.pair.rate != RateChoice::Encounter {
+        log.info(if config.pair.rate == RateChoice::Pair {
+            "Rate constant: kappa Gamma (k_B T / h) exp(-dG / k_B T) within the pair, with \
+             dG = G(SX) - G(pair) - V12 from the minimum of the initial state at the same distance, \
+             times the constant of the precursor complex. Without -et_medium the work of bringing the \
+             two molecules together is left out of it"
+        } else {
+            "Rate constant: that of the paper of EDEEL (RSC Adv. 2023, 13, 32097), \
+             kappa (R T / p) (k_B T / h) exp(-dG / k_B T) with dG = G(SX) - G(D) - G(A) - V12, \
+             no tunnelling"
+        });
+        log.info(&match &thermo {
+            Some(t) => format!(
+                "Free energies: harmonic, {:?} below {} cm^-1; the crossing{} without the directions \
+                 across the seam and between the centres{}",
+                t.quasi_harmonic,
+                t.cutoff,
+                if config.pair.rate == RateChoice::Pair {
+                    " and the pair"
+                } else {
+                    ""
+                },
+                if config.pair.rate == RateChoice::Edeel {
+                    ", with -4.3 kcal/mol for the restricted mobility of the pair"
+                } else {
+                    ""
+                }
+            ),
+            None => "Free energies: left out (-et_free_energy off), electronic energies in their \
+                     place"
+                .to_string(),
+        });
+        if config.pair.rate == RateChoice::Edeel {
+            let [with, without] = [states.donor_with.charge, states.acceptor_without.charge];
+            if with * without > 0 && in_calculator.is_none() {
+                log.warn(&format!(
+                    "Two ions of the charges {with:+} and {without:+} with no solvent of -cpcm or -alpb: \
+                     their repulsion is most of the barrier, V12 = V11 - E(n+m+1) holds the attraction \
+                     between the moving electron and the charge of the acceptor, and the rate \
+                     constant is no number to compare with a measurement in solution. A solvent: \
+                     -os gxtb_rs -cpcm water (acetonitrile, ...), or -et_rate pair -et_medium water; \
+                     nothing is taken unasked. (A solvent of the calculator's own options is not \
+                     seen here.)"
+                ));
+            }
+        }
+    } else {
+        let what = "Barriers with -et_rate encounter are electronic energies";
+        if config.free_energy_given && config.free_energy {
+            log.warn(&format!(
+                "{what}: -et_free_energy on has no effect on them (-et_rate edeel and pair have free energies)"
+            ));
+        } else {
+            log.info(what);
+        }
+    }
+    let centres = config.pair.centres_of(start, layout);
+    let here = centre_distance(start, &centres);
+    let step = 0.3 * Units::ANGSTROM_TO_BOHR;
+    let distances = if config.pair.distances.is_empty() {
+        (-2..=2).map(|k| here + f64::from(k) * step).collect()
+    } else {
+        config.pair.distances.clone()
+    };
+    let angstrom = Units::BOHR_TO_ANGSTROM;
+    log.info(&format!(
+        "Donor-acceptor distance between {} and {} atom(s): {:.3} Angstrom in the input; \
+         crossings at {}",
+        centres[0].len(),
+        centres[1].len(),
+        here * angstrom,
+        distances
+            .iter()
+            .map(|r| format!("{:.2}", r * angstrom))
+            .collect::<Vec<_>>()
+            .join(", ")
+    ));
+    log.info(&match (&config.pair.medium, in_calculator) {
+        (None, Some((kind, solvent))) => format!(
+            "Medium: {solvent}, by -{kind} of the calculator, in every energy, gradient and Hessian"
+        ),
+        (None, None) => {
+            "Medium: gas (the bare repulsion or attraction of the charges is in the barrier)"
+                .to_string()
+        }
+        (Some(m), _) => format!(
+            "Medium: dielectric constant {}, optical {}, ionic strength {} mol/L; the molecules \
+             are calculated without it, and its parts of the barrier are those of two charged \
+             spheres (an approximation)",
+            m.dielectric, m.optical, m.ionic_strength
+        ),
+    });
+    let settings = PairSettings {
+        temperature: config.temperature,
+        centres,
+        distances,
+        contact: config.pair.contact,
+        medium: config.pair.medium,
+        radii: config.pair.radii,
+        crossing_optimizer: crossing_settings(&optimizer),
+        optimizer,
+        crossing_states,
+        rate: match config.pair.rate {
+            RateChoice::Edeel => PairRate::Edeel(thermo),
+            RateChoice::Pair => PairRate::Pair(thermo),
+            RateChoice::Encounter => PairRate::Encounter,
+        },
+    };
+    let mut progress = ProgressLog::new(log.clone(), settings.optimizer.criteria);
+    let mut files = RunFiles::new(&dir, "et")?;
+    let mut stop = StopFile::new(&dir, log.clone());
+    let mut observers: [&mut dyn Observer; 3] = [&mut progress, &mut files, &mut stop];
+    let pair = run_pair_transfer(
+        layout,
+        states,
+        coupling,
+        start,
+        &settings,
+        calcs,
+        &mut observers,
+    )?;
+    write_pair(&dir, &pair, config.temperature, log)?;
+    log.info(&counts());
+    log.flush();
+    Ok(EtmainResult {
+        directory: dir,
+        transfer: None,
+        pair: Some(pair),
+        hopping: None,
+    })
+}
+
+/// The files and the lines of a transfer between two molecules.
+fn write_pair(dir: &Path, r: &PairResult, temperature: f64, log: &Logger) -> MoptResult<()> {
+    let angstrom = Units::BOHR_TO_ANGSTROM;
+    for (m, name) in r.molecules.iter().zip(["donor", "acceptor"]) {
+        for (k, with) in ["without", "with"].iter().enumerate() {
+            std::fs::write(
+                dir.join(format!("{name}_{with}.xyz")),
+                format_xyz_system(&m.equilibria[k], None),
+            )?;
+            if !m.converged[k] {
+                log.warn(&format!(
+                    "The equilibrium of the {name} {with} the moving electron did not converge"
+                ));
+            }
+        }
+    }
+    log.info(&format!(
+        "Molecules alone: reaction energy {:.4} eV; four-point reorganization energies {:.4} \
+         and {:.4} eV; radii {:.2} and {:.2} Angstrom",
+        ev(r.reaction_energy),
+        ev(r.four_point[0]),
+        ev(r.four_point[1]),
+        r.radii[0] * angstrom,
+        r.radii[1] * angstrom
+    ));
+    let mut traj = String::new();
+    let mut csv = String::from(
+        "distance_A,converged,gap_eV,distortion_donor_eV,distortion_acceptor_eV,contact_eV,\
+         work_eV,lambda_out_eV,solvent_eV,barrier_eV,coupling_eV,adiabatic_barrier_eV,\
+         nu_in_cm1,lambda_in_eV,log10_Gamma,kappa_el,log10_k,dG_na_eV,lambda_eV,dG_eV,\
+         barrier_from_pair_eV,seam_imaginary,log10_k_first_order\n",
+    );
+    for c in &r.crossings {
+        traj.push_str(&format_xyz_system(&c.system, None));
+        let inner = |f: &dyn Fn(&crate::kinetics::rate::inner_sphere::InnerSphere) -> String| {
+            c.inner.as_ref().map_or_else(String::new, f)
+        };
+        csv.push_str(
+            &[
+                format!("{:.4}", c.distance * angstrom),
+                c.converged.to_string(),
+                format!("{:.6}", ev(c.energies[0] - c.energies[1])),
+                format!("{:.6}", ev(c.distortion[0])),
+                format!("{:.6}", ev(c.distortion[1])),
+                format!("{:.6}", ev(c.contact)),
+                format!("{:.6}", ev(c.work)),
+                format!("{:.6}", ev(c.outer)),
+                format!("{:.6}", ev(c.solvent)),
+                format!("{:.6}", ev(c.barrier)),
+                in_ev(c.coupling.as_ref().ok().copied()),
+                in_ev(c.adiabatic_barrier),
+                inner(&|p| format!("{:.1}", p.wavenumber())),
+                inner(&|p| format!("{:.6}", ev(p.reorganization))),
+                c.tunnelling
+                    .map_or_else(String::new, |t| format!("{:.4}", t.log10())),
+                c.transmission
+                    .map_or_else(String::new, |k| format!("{k:.4}")),
+                log10_of(c.rate),
+                in_ev(c.edeel.map(|e| e.nonadiabatic)),
+                in_ev(c.edeel.and_then(|e| e.reorganization)),
+                in_ev(c.edeel.and_then(|e| e.adiabatic)),
+                in_ev(c.edeel.and_then(|e| e.from_pair).map(|p| p.0)),
+                c.edeel
+                    .map_or_else(String::new, |e| e.imaginary.to_string()),
+                log10_of(c.first_order),
+            ]
+            .join(","),
+        );
+        csv.push('\n');
+        if let Some(why) = &c.pair_failure {
+            log.warn(&format!(
+                "The pair could not be relaxed at {:.2} Angstrom, {}: {why}",
+                c.distance * angstrom,
+                if c.edeel.is_some() {
+                    "so that the height of the crossing above it is left out"
+                } else {
+                    "so that there is no rate constant of -et_rate pair there"
+                }
+            ));
+        }
+        if let Some(e) = &c.edeel {
+            log.info(&format!(
+                "Free energies at {:.2} Angstrom: crossing {:.4} eV above {} (without the \
+                 coupling), lambda {}, with the coupling {}{}",
+                c.distance * angstrom,
+                ev(e.nonadiabatic),
+                if c.first_order.is_some() {
+                    "the relaxed pair"
+                } else {
+                    "the two molecules alone"
+                },
+                e.reorganization.map_or_else(
+                    || "- (that of the molecules alone is taken)".to_string(),
+                    |v| format!("{:.4} eV", ev(v))
+                ),
+                e.adiabatic
+                    .map_or_else(|| "-".to_string(), |v| format!("{:.4} eV", ev(v))),
+                e.from_pair.map_or_else(String::new, |(v, ok)| format!(
+                    "; electronic energy of the crossing {:.4} eV above the relaxed pair at this \
+                     distance{}",
+                    ev(v),
+                    if ok { "" } else { " (not converged)" }
+                )),
+            ));
+            if e.imaginary > 0 {
+                log.warn(&format!(
+                    "The crossing at {:.2} Angstrom has {} imaginary frequencies within the seam; they \
+                     are left out of its free energy",
+                    c.distance * angstrom,
+                    e.imaginary
+                ));
+            }
+        }
+        log.info(&format!(
+            "Crossing at {:.2} Angstrom{}: electronic barrier from the molecules alone {:.4} eV = work {:.4} + molecules {:.4} + \
+             solvent {:.4}{}; {}",
+            c.distance * angstrom,
+            if c.converged { "" } else { " (not converged)" },
+            ev(c.barrier),
+            ev(c.work),
+            ev(c.distortion[0] + c.distortion[1]),
+            ev(c.solvent),
+            if r.crossings.is_empty() || c.solvent != 0.0 || c.work != 0.0 {
+                String::new()
+            } else {
+                format!(
+                    " + what they do to each other {:.4}",
+                    ev(c.barrier - c.distortion[0] - c.distortion[1])
+                )
+            },
+            match &c.coupling {
+                Ok(v) => format!(
+                    "coupling {:.4} eV, {}log10 k = {}",
+                    ev(*v),
+                    c.first_order.map_or_else(String::new, |k| format!(
+                        "log10 k within the pair = {:.2} (1/s), ",
+                        k.log10()
+                    )),
+                    c.rate
+                        .map_or_else(|| "-".to_string(), |k| format!("{:.2}", k.log10()))
+                ),
+                Err(why) => format!("no coupling ({why})"),
+            }
+        ));
+    }
+    std::fs::write(dir.join("crossings.xyz"), traj)?;
+    std::fs::write(dir.join("et_pair.csv"), csv)?;
+    let number = |v: Option<f64>| v.map_or_else(|| "null".to_string(), |x| format!("{x}"));
+    std::fs::write(
+        dir.join("et_pair.json"),
+        format!(
+            "{{\n  \"temperature_K\": {temperature},\n  \"reaction_energy_eV\": {},\n  \
+             \"four_point_reorganization_eV\": [{}, {}],\n  \"radii_A\": [{}, {}],\n  \
+             \"distance_A\": {},\n  \"log10_k\": {},\n  \"log10_k_with_diffusion\": {}\n}}\n",
+            ev(r.reaction_energy),
+            ev(r.four_point[0]),
+            ev(r.four_point[1]),
+            r.radii[0] * angstrom,
+            r.radii[1] * angstrom,
+            number(r.best.map(|(d, _)| d * angstrom)),
+            number(r.best.map(|(_, k)| k)),
+            number(r.with_diffusion),
+        ),
+    )?;
+    if let Some((d, k)) = r.best {
+        log.info(&format!(
+            "Largest rate constant: log10 k = {k:.2} (L/mol/s) at {:.2} Angstrom{}",
+            d * angstrom,
+            r.with_diffusion.map_or_else(String::new, |x| format!(
+                "; {x:.2} with the diffusion of the two molecules"
+            ))
+        ));
+        let ends = r.crossings.iter().map(|c| c.distance);
+        let (low, high) = ends.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)));
+        if r.crossings.len() > 1 && (d - low < 1e-6 || high - d < 1e-6) {
+            log.warn(
+                "The largest rate constant is at an end of the distances: give others with \
+                 -et_distance; without -et_contact on nothing keeps the molecules apart, so the \
+                 smallest distance to take is their contact",
+            );
+        }
+    }
+    Ok(())
 }
 
 /// `etmain -et_method hopping` on one input: the pair in the charges of its molecules without
@@ -713,6 +1337,7 @@ fn run_hopping_one(
     Ok(EtmainResult {
         directory: dir,
         transfer: None,
+        pair: None,
         hopping: Some(hop),
     })
 }

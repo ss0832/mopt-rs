@@ -55,6 +55,7 @@ pub mod encounter;
 pub mod eyring;
 pub mod inner_sphere;
 pub mod nonadiabatic_tunnelling;
+pub mod outer_sphere;
 pub mod pcet;
 pub mod recrossing;
 pub mod small_curvature;
@@ -70,7 +71,7 @@ use std::sync::Arc;
 
 use super::conditions::{Clamp, Conditions};
 use super::generator::{Generator, RateEntry};
-use super::network::{Bottleneck, KineticNetwork, KineticState};
+use super::network::{Bottleneck, BottleneckKind, KineticNetwork, KineticState};
 use super::species::{wertz_correction, Association, Reservoir, SpeciesSettings, StepLink};
 use crate::error::{MoptError, MoptResult};
 use electron_transfer::transfer_barrier;
@@ -587,6 +588,8 @@ impl RateSet {
         let ln_pi: Vec<f64> = energies.iter().map(|g| -(g - reference) / kt).collect();
         let ln_pre = theory.ln_prefactor(c);
         let mut steps = Vec::new();
+        // For every correction, the saddle points that it gave no factor.
+        let mut without: Vec<Vec<&str>> = vec![Vec::new(); corrections.len()];
         for (m, &(k, [ia, iz], g_raw)) in candidates.iter().enumerate() {
             let b = &net.bottlenecks[k];
             // The frame of the step: the free molecules of its bound side.
@@ -617,8 +620,16 @@ impl RateSet {
             let step = tunnelling_barriers(b, net);
             let mut factors = Vec::new();
             let mut diagnostics = Vec::new();
-            for corr in corrections.iter().filter(|x| !x.after_others()) {
-                if let Some((ln_f, mut d)) = corr.ln_factor(b, &step, net, c)? {
+            for (corr, without) in corrections.iter().zip(&mut without) {
+                if corr.after_others() {
+                    continue;
+                }
+                let found = corr.ln_factor(b, &step, net, c)?;
+                let saddle = b.kind == BottleneckKind::Saddle && b.transfer.is_none();
+                if found.is_none() && saddle {
+                    without.push(&b.label);
+                }
+                if let Some((ln_f, mut d)) = found {
                     if !ln_f.is_finite() {
                         return Err(MoptError::config(format!(
                             "{}: the correction {} is not finite",
@@ -719,6 +730,21 @@ impl RateSet {
                 slopes,
                 rate,
             });
+        }
+        for (corr, labels) in corrections.iter().zip(&without) {
+            if !labels.is_empty() {
+                notes.push(format!(
+                    "the correction {} is not applied to {}{}: these steps lack what it needs (an \
+                     imaginary wavenumber, a barrier, or data of the annotations)",
+                    corr.name(),
+                    labels[..labels.len().min(10)].join(", "),
+                    if labels.len() > 10 {
+                        format!(" and {} more", labels.len() - 10)
+                    } else {
+                        String::new()
+                    }
+                ));
+            }
         }
         let detailed_balance = reservoir.composition.is_some()
             && (c.clamp != Clamp::Legacy || steps.iter().all(|s| !s.clamped));

@@ -9,8 +9,8 @@
 //! Zikrin, and Yuan, Math. Program. Comput. 2017, 9, 101; Brust, Erway, and Marcia, Comput.
 //! Optim. Appl. 2017, 66, 245). The radius follows the ratio of the actual to the predicted
 //! reduction: quartered below 0.25, doubled above 0.75 when the step reached the boundary.
-//! Pairs violating the curvature condition are corrected by Powell damping (Powell 1978) with
-//! the current `B`.
+//! Pairs violating the curvature condition are corrected by Powell damping (M. J. D.
+//! Powell, Math. Program. 1978, 14, 224) with the current `B`.
 //!
 //! Differences from MultiOptPy (see `docs/source/migration_optimizers.md`): the newest secant pair is used
 //! for the step of the same iteration (MultiOptPy adds it after computing the step), the

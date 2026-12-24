@@ -4,7 +4,7 @@
 //!   1995, 241, 423 (1995 tables) and the 2007 tables, both as distributed with xtb
 //!   (`src/param/model_hessian.f90`, LGPL-3.0, Grimme group), together with xtb's D2 data for
 //!   model Hessians.
-//! - Covalent radii (Pyykko & Atsumi, Chem. Eur. J. 2009, 15, 188) with metals decreased by 10%,
+//! - Covalent radii (Pyykko & Atsumi, Chem. Eur. J. 2009, 15, 186) with metals decreased by 10%,
 //!   as in xtb (`covalent_radius_2009`), used by the Swart model.
 //! - Schlegel stretch parameters: J. M. Wittbrodt, H. B. Schlegel, J. Mol. Struct. (Theochem)
 //!   1997, 398-399, 55 (update of H. B. Schlegel, Theor. Chim. Acta 1984, 66, 333).

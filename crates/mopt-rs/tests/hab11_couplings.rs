@@ -11,9 +11,10 @@
 
 use faer::Col;
 use mopt_rs::core_infra::json::JsonValue;
-use mopt_rs::domain::{AtomId, Element, EvalRequest, MolecularSystem, SpinCharge, Units};
+use mopt_rs::domain::{AtomId, Element, EvalRequest, MolecularSystem, Orbitals, SpinCharge, Units};
 use mopt_rs::kinetics::rate::transfer_integral::{fragment_transfer_integral, Carrier};
 use mopt_rs::pes::native::{Gfn0Xtb, Gfn1Xtb};
+use mopt_rs::pes::registry::{CalculatorOptions, CalculatorRegistry};
 use mopt_rs::pes::Calculator;
 
 struct Dimer {
@@ -83,7 +84,17 @@ fn dimers() -> Vec<Dimer> {
 
 /// |J_eff| (meV) of the hole transfer of `d` with `calc`.
 fn coupling_mev(calc: &dyn Calculator, d: &Dimer) -> f64 {
-    let orbitals = |sys: &MolecularSystem| calc.orbitals(sys).unwrap().expect("orbitals");
+    coupling_of(&|sys| calc.orbitals(sys).unwrap().expect("orbitals"), d)
+}
+
+/// |J_eff| (meV) of the hole transfer of `d` from the orbitals that `orbitals` gives.
+fn coupling_of(orbitals: &dyn Fn(&MolecularSystem) -> Orbitals, d: &Dimer) -> f64 {
+    transfer(orbitals, d).0
+}
+
+/// The same with half the splitting (meV) of the two highest occupied orbitals of the pair,
+/// which is `|J_eff|` for two equal molecules facing each other.
+fn transfer(orbitals: &dyn Fn(&MolecularSystem) -> Orbitals, d: &Dimer) -> (f64, f64) {
     let pair = orbitals(&d.system);
     let parts: Vec<_> = d
         .molecules
@@ -102,7 +113,15 @@ fn coupling_mev(calc: &dyn Calculator, d: &Dimer) -> f64 {
         Carrier::Hole,
     )
     .unwrap();
-    ti.effective.abs() * Units::HARTREE_TO_EV * 1000.0
+    let mev = Units::HARTREE_TO_EV * 1000.0;
+    let set = &pair.alpha;
+    let mut occupied: Vec<f64> = (0..set.energies.len())
+        .filter(|&k| set.occupations[k] > 0.5)
+        .map(|k| set.energies[k])
+        .collect();
+    occupied.sort_by(|a, b| b.total_cmp(a));
+    let half = 0.5 * (occupied[0] - occupied[1]) * mev;
+    (ti.effective.abs() * mev, half)
 }
 
 /// The energy (Hartree) of `d` (`atoms` `None`) or of the molecule of `atoms`, in `sc`.
@@ -274,6 +293,40 @@ fn hab11_hole_couplings_of_the_projection_method() {
             "the reference decay {theirs}"
         );
     }
+}
+
+#[test]
+fn hab11_hole_couplings_of_gxtb() {
+    let set = dimers();
+    let registry = CalculatorRegistry::native();
+    let orbitals = |sys: &MolecularSystem| {
+        let calc = registry
+            .create("gxtb", &CalculatorOptions::default(), sys)
+            .unwrap();
+        calc.orbitals(sys).unwrap().expect("orbitals")
+    };
+    let found: Vec<(&Dimer, (f64, f64))> =
+        set.iter().map(|d| (d, transfer(&orbitals, d))).collect();
+    // The projection gives half the splitting of the highest occupied orbitals of the pair, where
+    // those are the two of the molecules: the highest orbital of acetylene is degenerate, and at
+    // 3.5 Angstrom another orbital of ethylene and of thiophene lies between the two.
+    for (d, (j, half)) in &found {
+        let other = d.name == "acetylene"
+            || (d.distance < 3.6 && ["ethylene", "thiophene"].contains(&d.name.as_str()));
+        assert!(
+            other || (j - half).abs() < 0.02 * half + 0.2,
+            "{} {}: {j} against {half}",
+            d.name,
+            d.distance
+        );
+    }
+    let rows: Vec<(&Dimer, f64)> = found.iter().map(|(d, (j, _))| (*d, *j)).collect();
+    let (ratios, _, _) = summary(&rows, "g-xTB");
+    // Close to the references at contact; the coupling changes its sign between 4 and 5 Angstrom,
+    // where the references still fall by a constant factor, and is of no use there.
+    assert!(ratios[0] > 0.5 && ratios[0] < 0.8, "{ratios:?}");
+    assert!(ratios[1] > 0.3 && ratios[1] < 0.6, "{ratios:?}");
+    assert!(ratios[2] < 0.3 && ratios[3] < 0.3, "{ratios:?}");
 }
 
 #[test]

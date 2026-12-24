@@ -12,7 +12,9 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::mapper_job_report::{IndexRow, JobState};
+use super::mapper_job_files::{clean, kept_page_file, JobFiles};
+use super::mapper_job_report::{IndexRow, JobState, PAGE_FILE};
+use crate::core_infra::log::Logger;
 use crate::core_infra::rng::Rng;
 use crate::error::MoptResult;
 use crate::workflow::mapper::network::{JobStatus, Network};
@@ -35,6 +37,25 @@ impl PriorityLog {
             path: dir.join("queue_priority.log"),
             rule,
         }
+    }
+
+    /// The contraction and the populations of the kinetics of the rule, which the report shows.
+    fn write_kinetics(&self) -> MoptResult<()> {
+        if let Some(csv) = self.rule.contraction() {
+            write_whole(
+                &self.path.with_file_name("rcmc_K_contracted.csv"),
+                csv.as_bytes(),
+            )?;
+        }
+        if let Some(p) = self.rule.populations() {
+            write_whole(
+                &self
+                    .path
+                    .with_file_name(super::mapper_kinetics::QUEUE_POPULATIONS_FILE),
+                super::mapper_kinetics::queue_populations_text(p).as_bytes(),
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -77,27 +98,18 @@ impl ExplorationPriority for PriorityLog {
             let _ = writeln!(log, "Node: {}{:06} | Priority: {value} | pending_pairs={} | visits={} | energy={:.12} Ha | selected={}",
                 node.kind.tag(), node.number, c.untried, c.visits, c.energy, pick == Some(i));
         }
-        if let Some(csv) = self.rule.contraction() {
-            write_whole(
-                &self.path.with_file_name("rcmc_K_contracted.csv"),
-                csv.as_bytes(),
-            )?;
-        }
-        // The populations of the kinetics of this choice, which the report shows.
-        if let Some(p) = self.rule.populations() {
-            write_whole(
-                &self
-                    .path
-                    .with_file_name(super::mapper_kinetics::QUEUE_POPULATIONS_FILE),
-                super::mapper_kinetics::queue_populations_text(p).as_bytes(),
-            )?;
-        }
+        self.write_kinetics()?;
         write_whole(&self.path, log.as_bytes())?;
         Ok(pick)
     }
 
     fn populations(&self) -> Option<&PriorityPopulations> {
         self.rule.populations()
+    }
+
+    fn finish(&mut self, network: &Network, rng: &mut Rng) -> MoptResult<()> {
+        self.rule.finish(network, rng)?;
+        self.write_kinetics()
     }
 }
 
@@ -153,6 +165,10 @@ pub(super) struct JobProgress {
     rows: BTreeMap<usize, IndexRow>,
     /// The labels of the nodes of the network, as it was last seen.
     labels: Vec<String>,
+    /// What becomes of the directory of a job that is kept, and where a directory that has to
+    /// stay is said.
+    files: JobFiles,
+    log: Logger,
 }
 
 impl JobProgress {
@@ -163,7 +179,17 @@ impl JobProgress {
             running: BTreeMap::new(),
             rows: BTreeMap::new(),
             labels: Vec::new(),
+            files: JobFiles::Keep,
+            log: Logger::silent(),
         }
+    }
+
+    /// Remove the directories of the jobs that are kept as `files` says; what stays against it
+    /// is said in `log`.
+    pub(super) fn with_job_files(mut self, files: JobFiles, log: Logger) -> Self {
+        self.files = files;
+        self.log = log;
+        self
     }
 
     fn index(&self) -> MoptResult<()> {
@@ -206,10 +232,8 @@ impl MapperObserver for JobProgress {
             .iter()
             .map(|j| j.id)
             .filter(|&id| {
-                self.dir
-                    .join(job_files_dir(id))
-                    .join("job_report.html")
-                    .is_file()
+                self.dir.join(job_files_dir(id)).join(PAGE_FILE).is_file()
+                    || self.dir.join(kept_page_file(id)).is_file()
             })
             .filter_map(|id| Some((id, IndexRow::told(network, id)?)))
             .collect();
@@ -376,6 +400,14 @@ impl MapperObserver for JobProgress {
             )?;
             if let Some(row) = IndexRow::told(network, id) {
                 self.rows.insert(id, row);
+            }
+            // The frame table is closed before its directory goes.
+            drop(run);
+            if let Some(why) = clean(&self.dir, network, id, self.files)? {
+                self.log.warn(&format!(
+                    "The directory {} of job {id} stays: {why}",
+                    job_files_dir(id)
+                ));
             }
         }
         self.index()

@@ -1,0 +1,166 @@
+[
+[
+"What is the ionization energy of ammonia?",
+"frontier_orbitals"
+],
+[
+"Is their product more stable than the reactant?",
+"reaction_energy"
+],
+[
+"How strong is the C-O bond of ethanol?",
+"bond_strength"
+],
+[
+"Which bond is the weakest bond in this peroxide?",
+"bond_strength"
+],
+[
+"What is the activation energy of this rearrangement?",
+"reaction_barrier"
+],
+[
+"Give me the Gibbs free energy at 400 K",
+"thermochemistry"
+],
+[
+"Compute the IR spectrum of formaldehyde",
+"vibrations"
+],
+[
+"What is the dipole moment of water?",
+"dipole"
+],
+[
+"Optimize this molecule and give the bond lengths",
+"geometry"
+],
+[
+"Which conformer of butane is the most populated?",
+"conformers"
+],
+[
+"Is borazine aromatic?",
+"aromaticity"
+],
+[
+"Tolman cone angle of this phosphine",
+"sterics"
+],
+[
+"Where does a nucleophile attack this enone?",
+"reactive_sites"
+],
+[
+"Mulliken charges of the atoms",
+"charges"
+],
+[
+"What is the singlet-triplet gap of methylene?",
+"spin_states"
+],
+[
+"How strong is the hydrogen bond of the water dimer?",
+"interaction_energy"
+],
+[
+"At what wavelength does it absorb? I need the excitation energies.",
+"excited_states"
+],
+[
+"Half-life of the molecule at room temperature",
+"rate_constant"
+],
+[
+"Rotational barrier about the central bond",
+"rotation_barrier"
+],
+[
+"Minimum energy crossing point of the two states",
+"spin_crossing"
+],
+[
+"Marcus reorganization energy",
+"electron_transfer"
+],
+[
+"Which reactions can this molecule undergo?",
+"reaction_network"
+],
+[
+"Verify the saddle point by its imaginary frequency",
+"transition_state"
+],
+[
+"Build CC(=O)O from its SMILES",
+"structure"
+],
+[
+"Run molecular dynamics at 300 K",
+"dynamics"
+],
+[
+"この分子の双極子モーメントは？",
+"dipole"
+],
+[
+"この反応の活性化エネルギーを求めてほしい",
+"reaction_barrier"
+],
+[
+"一番弱い結合はどれ？",
+"bond_strength"
+],
+[
+"イオン化エネルギーと電子親和力",
+"frontier_orbitals"
+],
+[
+"赤外スペクトルの波数を知りたい",
+"vibrations"
+],
+[
+"ギブズ自由エネルギーを計算して",
+"thermochemistry"
+],
+[
+"どちらの異性体が安定？",
+"reaction_energy"
+],
+[
+"ブタンの配座を調べて",
+"conformers"
+],
+[
+"一重項と三重項の差",
+"spin_states"
+],
+[
+"ベンゼンは芳香族？",
+"aromaticity"
+],
+[
+"水二量体の水素結合の強さ",
+"interaction_energy"
+],
+[
+"結合長を教えて",
+"geometry"
+],
+[
+"半減期はどのくらい？",
+"rate_constant"
+],
+[
+"求核剤はどこに反応する？",
+"reactive_sites"
+],
+[
+"What is the weather like?",
+null
+],
+[
+"Their thirst",
+null
+]
+]

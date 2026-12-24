@@ -1,14 +1,14 @@
 //! The locally updated planes method (LUP) as a variant of the chain relaxation: every inner
 //! image moves in the hyperplane through it perpendicular to the path, down the true force
 //! across the path, `F_i = -(g_i - (g_i . t_i) t_i)`, with no spring force and no climbing
-//! image (R. Elber, I. Ulitsky, J. Chem. Phys. 1990, 92, 1510; R. Elber, C. Choi, J. Chem.
+//! image (A. Ulitsky, R. Elber, J. Chem. Phys. 1990, 92, 1510; C. Choi, R. Elber, J. Chem.
 //! Phys. 1991, 94, 751). The planes are updated with the path: the tangent `t_i` is taken anew
 //! in every iteration from the images as they are.
 //!
 //! In the chain machinery ([`super::machine::ChainRelaxation`]) that is the force assembly
 //! without springs, without climbing, and with the projection of whole images: what
 //! [`locally_updated_planes`] makes of any settings. The tangent is the upwind tangent of
-//! Henkelman and Jonsson (the tangent of the machinery; Elber and Ulitsky take the chord
+//! Henkelman and Jonsson (the tangent of the machinery; Ulitsky and Elber take the chord
 //! between the two neighbours, which agrees with it to first order in the spacing on a
 //! smooth path), and the steps are those of the chain (the steps along the forces, mixed
 //! with quasi-Newton steps across the path where the images have Hessians, which are

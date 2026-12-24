@@ -181,8 +181,9 @@ impl FirstNetwork {
     }
 
     /// The items of the run (every transition state, crossing point and saddle point of
-    /// higher order of the network once) and what was left out, in words.
-    pub fn source(&self) -> MoptResult<(RemapSource, Vec<String>)> {
+    /// higher order of the network once, and the path peaks that stand for a transition state;
+    /// `all_peaks`: also the other path peaks) and what was left out, in words.
+    pub fn source(&self, all_peaks: bool) -> MoptResult<(RemapSource, Vec<String>)> {
         let net = &self.network;
         let input_of: HashMap<usize, usize> = self
             .minima
@@ -238,6 +239,55 @@ impl FirstNetwork {
                 point: ts.system.clone(),
                 chain,
             });
+        }
+        let mut beside = 0;
+        for p in net
+            .path_peaks
+            .iter()
+            .filter(|p| p.level == Level::Exploration)
+        {
+            let [Some(a), Some(b)] = p.ends else {
+                continue;
+            };
+            let joined = net
+                .ts_edges
+                .iter()
+                .any(|e| e.level == p.level && (e.ends == [a, b] || e.ends == [b, a]));
+            if joined {
+                continue;
+            }
+            if p.bound.is_none() && !all_peaks {
+                beside += 1;
+                continue;
+            }
+            let ends = [input_of.get(&a).copied(), input_of.get(&b).copied()];
+            let file = crate::workflow::mapper::peak::peak_path_file(p.id, net.variables.is_some());
+            let chain = match self.path_frames(&file, net.node(a)?)? {
+                Some(frames) => frames,
+                None => {
+                    notes.push(format!(
+                        "The path file {file} of {} is missing: its chain is its ends and the \
+                         peak.",
+                        p.label()
+                    ));
+                    Vec::new()
+                }
+            };
+            items.push(RemapItem {
+                key: format!("pp:{}", p.id),
+                label: format!("{} between {} and {}", p.label(), label(a), label(b)),
+                kind: RemapKind::Transition,
+                runner: ends[0].or(ends[1]).unwrap_or(0),
+                ends,
+                point: p.system.clone(),
+                chain,
+            });
+        }
+        if beside > 0 {
+            notes.push(format!(
+                "{beside} path peak(s) of paths that gave no transition state are left out; \
+                 method_peaks=all searches from them too."
+            ));
         }
         let open = net
             .open_ts_edges
@@ -429,11 +479,18 @@ impl FirstNetwork {
         let (mut ran, mut added) = (0, 0);
         for item in &source.items {
             let key = format!("{REMAP_PREFIX}{}", item.key);
-            let old = item
+            let number = item
                 .key
                 .split_once(':')
-                .and_then(|(_, id)| id.parse::<usize>().ok())
-                .and_then(|id| first.node(id).ok());
+                .and_then(|(_, id)| id.parse::<usize>().ok());
+            let peak = item.key.starts_with("pp:");
+            let old = number.and_then(|id| {
+                if peak {
+                    first.path_peaks.get(id).map(|p| p.energy)
+                } else {
+                    first.node(id).ok().map(|n| n.energy)
+                }
+            });
             let of_kind = |n: &Node| match (&item.kind, &n.kind) {
                 (RemapKind::Transition, NodeKind::TransitionState)
                 | (RemapKind::Crossing(_), NodeKind::Crossing { .. }) => true,
@@ -443,6 +500,7 @@ impl FirstNetwork {
                 _ => false,
             };
             let kind = match item.kind {
+                RemapKind::Transition if peak => "path peak",
                 RemapKind::Transition => "TS",
                 RemapKind::Crossing(_) => "crossing",
                 RemapKind::Saddle(_) => "saddle",
@@ -485,8 +543,8 @@ impl FirstNetwork {
                 "{},{kind},{},{},{},{},{status},{},{}",
                 item.key,
                 item.label.replace(',', ";"),
-                old.map_or_else(String::new, |n| format!("{:.12}", n.energy)),
-                old.map_or_else(String::new, |n| format!("{:.4}", (n.energy - low1) * kcal)),
+                old.map_or_else(String::new, |e| format!("{e:.12}")),
+                old.map_or_else(String::new, |e| format!("{:.4}", (e - low1) * kcal)),
                 job.map_or_else(String::new, |j| j.id.to_string()),
                 labels(&ids),
                 nearest(&item.point, &mut second.nodes.iter().filter(|n| of_kind(n))),

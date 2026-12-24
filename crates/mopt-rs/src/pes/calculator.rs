@@ -18,6 +18,27 @@ use crate::domain::{EvalOutput, EvalRequest, MolecularSystem, Orbitals};
 use crate::error::{MoptError, MoptResult};
 use crate::pes::point_charges::{EmbeddedOutput, PointCharges};
 
+/// The derivatives of an energy in a free parameter of the method
+/// ([`Calculator::parameter_derivatives`]).
+#[derive(Debug, Clone)]
+pub struct ParameterDerivative {
+    /// The group of parameters (from 0; a kind of model substituents).
+    pub group: usize,
+    /// The parameter within the group (from 0).
+    pub parameter: usize,
+    /// Its name.
+    pub name: String,
+    /// Its value.
+    pub value: f64,
+    /// `dE/dp` at the fixed structure (Hartree per unit of the parameter).
+    pub d_energy: f64,
+    /// `dg/dp` at the fixed structure (`3N`, Hartree/Bohr per unit).
+    pub d_gradient: faer::Col<f64>,
+    /// `de/dp` of the orbital energies at the fixed structure, in the order of
+    /// [`Calculator::orbitals`]: of the alpha (or the spatial) orbitals, and of the beta orbitals.
+    pub d_orbital_energies: Vec<Vec<f64>>,
+}
+
 /// Potential energy surface provider.
 pub trait Calculator: Send + Sync {
     /// Short name used in logs and output directory names.
@@ -111,6 +132,13 @@ pub trait Calculator: Send + Sync {
         let _ = (sys, label, root);
     }
 
+    /// The request `req` at `sys` was answered with `out` from the journal of a run, not by
+    /// this calculator: a cache of Hessians ([`crate::pes::hessian_cache`]) keeps it as if it
+    /// had been computed, so that a run made again reuses what the first run did.
+    fn recall_evaluation(&self, sys: &MolecularSystem, req: &EvalRequest, out: &EvalOutput) {
+        let _ = (sys, req, out);
+    }
+
     /// Where the calculator relaxes a part of the structure itself (the environment of ONIOM
     /// microiterations): the relaxed coordinates of that part (flat, Bohr) at `sys`, once the
     /// structure has been evaluated; `None` otherwise. The journal of a run records them.
@@ -139,6 +167,26 @@ pub trait Calculator: Send + Sync {
     fn orbitals(&self, sys: &MolecularSystem) -> MoptResult<Option<Orbitals>> {
         let _ = sys;
         Ok(None)
+    }
+
+    /// The interaction energy of the `fragments` of `sys` in the terms of the method
+    /// ([`crate::pes::fragments`]); `None` if the calculator does not divide it. The energies are
+    /// those of [`Self::evaluate`] for the ground state.
+    fn interaction_terms(
+        &self,
+        sys: &MolecularSystem,
+        fragments: &[crate::pes::fragments::Fragment],
+    ) -> MoptResult<Option<crate::pes::fragments::InteractionTerms>> {
+        let _ = (sys, fragments);
+        Ok(None)
+    }
+
+    /// The exact derivatives at `sys` (the ground state) in the free parameters of the method
+    /// itself (those of the model substituents of g-xTB, [`crate::pes::native::gxtb::caps`]);
+    /// none if it has no such parameters.
+    fn parameter_derivatives(&self, sys: &MolecularSystem) -> MoptResult<Vec<ParameterDerivative>> {
+        let _ = sys;
+        Ok(Vec::new())
     }
 
     /// What of the setup of the calculator depends on the structure it was made for (the

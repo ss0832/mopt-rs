@@ -347,6 +347,7 @@ fn the_mapper_page_lists_the_keys_the_mapper_reads() {
     );
     let mut mapper: BTreeSet<String> = set(MULTIOPTPY_KEYS.iter().chain(MOPT_KEYS).copied());
     mapper.insert("method_KEY".to_string());
+    mapper.insert("priority_KEY".to_string());
     same(
         "settings_mapper.md, mapper_settings",
         &keys_of(&rows, "mapper_settings"),
@@ -494,7 +495,7 @@ fn the_methods_of_the_mapper_page_take_the_keys_it_lists() {
             ]),
         ),
         ("connect", set(["path", "path_KEY", "attempts"])),
-        ("remap", set(["path", "path_KEY"])),
+        ("remap", set(["path", "path_KEY", "peaks"])),
     ];
     for (method, read) in &expected {
         let documented = keys_of(&rows, method);

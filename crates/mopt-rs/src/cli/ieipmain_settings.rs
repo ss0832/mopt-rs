@@ -237,6 +237,16 @@ pub fn parse_extra(tokens: &[String]) -> MoptResult<IeipExtra> {
                     MoptError::parse(format!("-ieip_opt {key}: '{value}' is not a number"))
                 })
         };
+        let positive = || -> MoptResult<f64> {
+            let v = number()?;
+            if v > 0.0 {
+                Ok(v)
+            } else {
+                Err(MoptError::parse(format!(
+                    "-ieip_opt {key}: a number above zero is needed, not {v}"
+                )))
+            }
+        };
         let count = || -> MoptResult<usize> {
             value.trim().parse::<usize>().map_err(|_| {
                 MoptError::parse(format!("-ieip_opt {key}: '{value}' is not a whole number"))
@@ -260,23 +270,23 @@ pub fn parse_extra(tokens: &[String]) -> MoptResult<IeipExtra> {
                     }
                 }
             }
-            "micro_tolerance" => s.micro_tolerance = number()?,
+            "micro_tolerance" => s.micro_tolerance = positive()?,
             "rotations" => s.rotations = count()?,
-            "rotation_angle" => s.rotation_angle_deg = number()?,
-            "step" => s.max_step = number()?,
-            "spm_length" => s.spm[0] = number()?,
+            "rotation_angle" => s.rotation_angle_deg = positive()?,
+            "step" => s.max_step = positive()?,
+            "spm_length" => s.spm[0] = positive()?,
             "spm_offset" => s.spm[1] = number()?,
             "spm_drift" => s.spm[2] = number()?,
             "spm_spring" => s.spm[3] = number()?,
             "spm_climb" => s.spm[4] = number()?,
-            "spm_tolerance" => s.spm[5] = number()?,
+            "spm_tolerance" => s.spm[5] = positive()?,
             "spm_drift_steps" => s.spm_drift_steps = count()?,
-            "addf_initial" => s.addf[0] = number()?,
-            "addf_angle" => s.addf[1] = number()?,
-            "addf_gradient" => s.addf[2] = number()?,
+            "addf_initial" => s.addf[0] = positive()?,
+            "addf_angle" => s.addf[1] = positive()?,
+            "addf_gradient" => s.addf[2] = positive()?,
             "sphere_iterations" => s.sphere_iterations = count()?,
-            "sphere_gradient" => s.sphere_gradient = number()?,
-            "gnt_tolerance" => s.gnt_tolerance = number()?,
+            "sphere_gradient" => s.sphere_gradient = positive()?,
+            "gnt_tolerance" => s.gnt_tolerance = positive()?,
             "gnt_stop" => {
                 let v = number()?;
                 if !(v.is_finite() && v > 0.0) {
@@ -595,14 +605,14 @@ impl IeipmainConfig {
             beta: p.get_f64("BETA", 1.0)?,
             microiterations: p.get_usize("microiter", 0)?,
             gnt_bonds,
-            gnt_step: p.get_f64("gnt_step_len", 0.5)?,
+            gnt_step: p.get_positive("gnt_step_len", "-gnt_step", 0.5)?,
             gnt_corrector: p.get_usize("gnt_microiter", 25)?.max(1),
-            addf_step: p.get_f64("addf_step_size", 0.1)?,
+            addf_step: p.get_positive("addf_step_size", "-addf_step", 0.1)?,
             addf_spheres: p.get_usize("addf_step_num", 300)?,
             addf_paths: p.get_usize("number_of_add", 5)?,
-            twopshs_step: p.get_f64("twoPshs_step_size", 0.05)?,
+            twopshs_step: p.get_positive("twoPshs_step_size", "-2pshs_step", 0.05)?,
             twopshs_spheres: p.get_usize("twoPshs_step_num", 300)?,
-            dimer_separation: p.get_f64("dimer_separation", 1e-4)?,
+            dimer_separation: p.get_positive("dimer_separation", "-dimer_sep", 1e-4)?,
             dimer_trial_angle: trial_angle(p)?,
             dimer_iterations: p.get_usize("dimer_max_iterations", 1000)?,
             extra: parse_extra(p.get_list("ieip_options"))?,

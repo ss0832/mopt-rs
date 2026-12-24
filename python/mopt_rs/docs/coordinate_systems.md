@@ -1,7 +1,9 @@
 # Coordinate systems and the automatic choice
 
 `-coord` selects the coordinates in which the optimizer takes its steps (calculators always
-work in Cartesian coordinates): `cart`, `ric` (redundant internal), `dic` (delocalized
+work in Cartesian coordinates): `cart`, `ric` (redundant internal; P. Pulay, G. Fogarasi,
+J. Chem. Phys. 1992, 96, 2856; C. Peng, P. Y. Ayala, H. B. Schlegel, M. J. Frisch, J. Comput.
+Chem. 1996, 17, 49), `dic` (delocalized
 internal), `tric` and `tric-p` (translation-rotation internal coordinates, delocalized and
 primitive), `tric-cart[:WEIGHT]` (TRIC stacked with the Cartesian coordinates times a weight
 in the Wilson matrix, then delocalized), `spherical`, `hyperspherical` (also `polar`,

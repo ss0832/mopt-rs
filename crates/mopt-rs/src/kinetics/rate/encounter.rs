@@ -16,7 +16,7 @@
 //! and the dissociation follows from detailed balance; [`association_top`] writes this as the
 //! free energy of a bottleneck that follows the side of the channel.
 //!
-//! References: M. v. Smoluchowski, Z. Phys. Chem. 1917, 92, 129; F. C. Collins, G. E.
+//! References: M. v. Smoluchowski, Z. Phys. Chem. 1918, 92, 129; F. C. Collins, G. E.
 //! Kimball, J. Colloid Sci. 1949, 4, 425 (the texts were not read here: these are the forms
 //! of the textbooks).
 //!

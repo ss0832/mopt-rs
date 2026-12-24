@@ -205,7 +205,10 @@ fn sample(
     let jobs = search.jobs;
     let runs: Vec<_> = starts
         .par_iter()
-        .map(|(s, job)| (job.label.clone(), jobs.dynamics(s, job)))
+        .map(|(s, job)| {
+            let run = crate::core_infra::batch::apart(|| jobs.dynamics(s, job));
+            (job.label.clone(), run)
+        })
         .collect();
     let mut frames = Vec::new();
     for (label, run) in runs {

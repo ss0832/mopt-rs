@@ -187,6 +187,46 @@ pub struct FirstOrder {
 }
 
 impl FirstOrder {
+    /// The term with the chemical potentials changed by one for the shells of which `of` is
+    /// true: the derivative of the first order for a common shift of their `mu0_l`. The second
+    /// part is its `dE/dCN` at the populations `pop`.
+    pub fn shift_derivative(
+        params: &GxtbParams,
+        layout: &BasisLayout,
+        cn: &[f64],
+        pop: &Populations<f64>,
+        of: impl Fn(usize) -> bool,
+    ) -> MoptResult<(Self, Vec<f64>)> {
+        check_atoms(layout, cn.len())?;
+        let shells = &layout.shells;
+        let factor = |s: usize, f: f64| {
+            if of(s) {
+                1.0 + params.ipea_cn(layout.numbers[shells[s].atom]) * f
+            } else {
+                0.0
+            }
+        };
+        let mut de_dcn = vec![0.0; layout.n_atoms()];
+        for (s, sh) in shells.iter().enumerate() {
+            if of(s) {
+                de_dcn[sh.atom] += params.ipea_cn(layout.numbers[sh.atom])
+                    * smooth_sqrt_slope(cn[sh.atom])
+                    * first_order_switch(pop.atomic_charges[sh.atom])
+                    * pop.shell_charges[s];
+            }
+        }
+        Ok((
+            Self {
+                mu: (0..shells.len())
+                    .map(|s| factor(s, smooth_sqrt(cn[shells[s].atom])))
+                    .collect(),
+                shell_atom: shells.iter().map(|s| s.atom).collect(),
+                atom_shells: layout.atom_shells.clone(),
+            },
+            de_dcn,
+        ))
+    }
+
     /// Build from the g-xTB CN.
     pub fn new(params: &GxtbParams, layout: &BasisLayout, cn: &[f64]) -> MoptResult<Self> {
         check_atoms(layout, cn.len())?;

@@ -1,8 +1,9 @@
-//! Exploration methods of the mapper written in Python (`method=python:MODULE:CLASS`): a
-//! Python class behind the [`Proposer`] trait of `mopt_rs::workflow::mapper::plugin`, through
-//! the functions of `mopt_rs.mapper_plugins` (which document the class). The commands of the
-//! Python package run `run_mapper` with [`parts`], whose method registry resolves the prefix
-//! `python:`; the calls take the GIL for their duration only.
+//! Exploration methods and priorities of the mapper written in Python
+//! (`method=python:MODULE:CLASS`, `priority=python:MODULE:CLASS`): a Python class behind the
+//! [`Proposer`] trait of `mopt_rs::workflow::mapper::plugin` or behind [`ExplorationPriority`],
+//! through the functions of `mopt_rs.mapper_plugins` (which document the classes). The
+//! commands of the Python package run `run_mapper` with [`parts`], whose registries resolve the
+//! prefix `python:`; the calls take the GIL for their duration only.
 //!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
@@ -10,6 +11,7 @@
 //! Copyright (C) 2023-2026 ss0832
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use faer::Col;
@@ -18,11 +20,13 @@ use pyo3::types::PyDict;
 
 use mopt_rs::cli::mapper::MapperParts;
 use mopt_rs::core_infra::json::JsonValue;
+use mopt_rs::core_infra::rng::Rng;
 use mopt_rs::domain::{Bohr, PeriodicCell, Units, Vector3};
 use mopt_rs::error::{MoptError, MoptResult};
 use mopt_rs::workflow::mapper::plugin::{Proposal, ProposalMethod, Proposer, DEFAULT_PATH_METHOD};
 use mopt_rs::workflow::mapper::{
-    Configuration, ExplorationMethod, Job, MethodSettings, Network, Node, Task,
+    Candidate, Configuration, ExplorationMethod, ExplorationPriority, Job, MethodSettings, Network,
+    Node, PrioritySettings, Task,
 };
 
 const BRIDGE: &str = "mopt_rs.mapper_plugins";
@@ -35,11 +39,113 @@ fn py_err(context: &str) -> impl Fn(PyErr) -> MoptError + '_ {
 }
 
 /// The parts of the mapper of the commands of the Python package: the built-in ones, and the
-/// methods of Python classes.
+/// methods and priorities of Python classes.
 pub fn parts() -> MapperParts {
     let mut parts = MapperParts::default();
     parts.methods.register_prefix(PREFIX, Arc::new(make_method));
     parts
+        .priorities
+        .register_prefix(PREFIX, Arc::new(make_priority));
+    parts
+}
+
+/// The priority `python:MODULE:CLASS` (`name`) with its settings (`priority_KEY=VALUE`).
+fn make_priority(
+    name: &str,
+    s: &PrioritySettings,
+    options: &BTreeMap<String, String>,
+) -> MoptResult<Box<dyn ExplorationPriority>> {
+    let spec = name.strip_prefix(PREFIX).unwrap_or(name);
+    let object = Python::attach(|py| -> PyResult<Py<PyAny>> {
+        let settings = PyDict::new(py);
+        for (k, v) in options {
+            settings.set_item(k, v)?;
+        }
+        let made =
+            py.import(BRIDGE)?
+                .getattr("make_priority")?
+                .call1((spec, settings, s.temperature))?;
+        Ok(made.unbind())
+    })
+    .map_err(py_err(name))?;
+    Ok(Box::new(PyPriority {
+        name: name.to_string(),
+        object,
+        scores: Vec::new(),
+        reason: None,
+    }))
+}
+
+/// A Python class of `mopt_rs.mapper_plugins` as a priority.
+struct PyPriority {
+    name: String,
+    object: Py<PyAny>,
+    scores: Vec<f64>,
+    reason: Option<String>,
+}
+
+impl ExplorationPriority for PyPriority {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn select(
+        &mut self,
+        network: &Network,
+        candidates: &[Candidate],
+        job: usize,
+        rng: &mut Rng,
+    ) -> MoptResult<Option<usize>> {
+        type Choice = (Option<usize>, Vec<f64>, Option<String>);
+        let random = rng.next_f64();
+        let (node, scores, reason): Choice = Python::attach(|py| {
+            let pool = candidates
+                .iter()
+                .map(|c| {
+                    let n = network.nodes.get(c.node).ok_or_else(|| {
+                        pyo3::exceptions::PyIndexError::new_err(format!("node {}", c.node))
+                    })?;
+                    let d = point_dict(py, &n.system, Some(c.node), &n.label(), c.energy)?;
+                    d.set_item("visits", c.visits)?;
+                    d.set_item("untried", c.untried)?;
+                    Ok(d)
+                })
+                .collect::<PyResult<Vec<_>>>()?;
+            let edges = network
+                .ts_edges
+                .iter()
+                .map(|e| {
+                    let d = PyDict::new(py);
+                    d.set_item("ts", network.nodes.get(e.ts).map(Node::label))?;
+                    d.set_item("energy", network.nodes.get(e.ts).map(|n| n.energy))?;
+                    d.set_item("ends", e.ends)?;
+                    d.set_item("barriers", e.barriers)?;
+                    Ok(d)
+                })
+                .collect::<PyResult<Vec<_>>>()?;
+            let state = PyDict::new(py);
+            state.set_item("job", job)?;
+            state.set_item("random", random)?;
+            state.set_item("edges", edges)?;
+            py.import(BRIDGE)?
+                .getattr("select")?
+                .call1((self.object.clone_ref(py), pool, state))?
+                .extract()
+        })
+        .map_err(py_err(&self.name))?;
+        self.scores = scores;
+        self.reason = reason;
+        // The bridge has checked that the node is one of the candidates.
+        Ok(node.and_then(|id| candidates.iter().position(|c| c.node == id)))
+    }
+
+    fn last_scores(&self) -> &[f64] {
+        &self.scores
+    }
+
+    fn reason(&self) -> Option<String> {
+        self.reason.clone()
+    }
 }
 
 /// The method `python:MODULE:CLASS` (`name`) with the settings of the run: `method_path` and
@@ -58,7 +164,7 @@ fn make_method(name: &str, s: &MethodSettings) -> MoptResult<Box<dyn Exploration
         .filter_map(|(k, v)| k.strip_prefix("path_").map(|k| (k.to_string(), v.clone())))
         .collect();
     let fail = py_err(name);
-    let object = Python::with_gil(|py| -> PyResult<Py<PyAny>> {
+    let object = Python::attach(|py| -> PyResult<Py<PyAny>> {
         let settings = PyDict::new(py);
         for (k, v) in &s.extra {
             if k != "path" && !k.starts_with("path_") {
@@ -160,7 +266,7 @@ impl Proposer for PyProposer {
     }
 
     fn tasks(&self, node: &Node, _network: &Network) -> MoptResult<Vec<Task>> {
-        let found: Vec<(String, String, String)> = Python::with_gil(|py| {
+        let found: Vec<(String, String, String)> = Python::attach(|py| {
             let d = point_dict(py, &node.system, Some(node.id), &node.label(), node.energy)?;
             py.import(BRIDGE)?
                 .getattr("tasks")?
@@ -182,7 +288,7 @@ impl Proposer for PyProposer {
 
     fn propose(&self, job: &Job) -> MoptResult<Proposal> {
         type Found = (Vec<PyPoint>, Vec<Vec<PyPoint>>, Vec<String>);
-        let (guesses, paths, notes): Found = Python::with_gil(|py| {
+        let (guesses, paths, notes): Found = Python::attach(|py| {
             let task = PyDict::new(py);
             task.set_item("key", &job.task.key)?;
             task.set_item("description", &job.task.description)?;

@@ -168,6 +168,37 @@ fn run_variables(dir: &Path, out: &str, extra: &[&str]) -> MapperRun {
     .unwrap()
 }
 
+/// Options of the command before the values of the settings file.
+#[test]
+fn options_of_the_command_come_before_the_settings_file() {
+    let dir = scratch("options");
+    let c = argon_config(&dir, "a", &[]);
+    assert_eq!(c.settings.afir.gamma_kj_mol, 2.0);
+    assert!(c.settings.excluded.is_empty());
+    let c = argon_config(
+        &dir,
+        "b",
+        &[
+            "--afir_gamma",
+            "7.5",
+            "--rmsd_threshold",
+            "0.12",
+            "--exclude_nodes",
+            "3",
+            "7",
+            "--use_rcmc",
+            "--rcmc_start_node",
+            "4",
+        ],
+    );
+    assert_eq!(c.settings.afir.gamma_kj_mol, 7.5);
+    assert_eq!(c.settings.rmsd_threshold, 0.12);
+    assert_eq!(c.settings.excluded, [3, 7]);
+    assert_eq!(c.settings.priority, "kinetics");
+    assert_eq!(c.settings.priority_options["start"], "4");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_peak_of_a_path_without_a_transition_state_is_saved_beside_the_network() {
     let dir = scratch("peak");

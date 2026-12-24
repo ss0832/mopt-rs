@@ -43,6 +43,8 @@ pub struct SurfaceValue {
     pub biased_gradient: Col<f64>,
     /// Hessian with them, when it was asked for.
     pub hessian: Option<Mat<f64>>,
+    /// Orthonormal directions that constraints hold here (they are out of the gradient).
+    pub held: Option<Mat<f64>>,
 }
 
 impl SurfaceValue {
@@ -138,10 +140,11 @@ pub fn evaluate_all(
     image_of: &(dyn Fn(usize) -> usize + Sync),
 ) -> MoptResult<Vec<SurfaceValue>> {
     if points.len() > 1 && !surface.in_order() {
+        let batch = crate::core_infra::batch::Batch::new();
         points
             .par_iter()
             .enumerate()
-            .map(|(k, p)| surface.evaluate(&p.x, image_of(k), p))
+            .map(|(k, p)| batch.run(|| surface.evaluate(&p.x, image_of(k), p)))
             .collect()
     } else {
         points
@@ -387,11 +390,13 @@ impl SearchSurface for StructureSurface<'_> {
                 *h += of_bias;
             }
         }
+        let mut held = None;
         if let (Some(set), true) = (&state.constraints, eval.need_gradient) {
             // The constraint directions out of the gradient, and the Hessian projected as
             // the optimizer projects it: methods that follow modes of the Hessian (ADDF, the
             // dimer, DS-AFIR) see the constraints as stiff directions.
             (biased_gradient, hessian) = project_image(set, &sys, &biased_gradient, hessian)?;
+            held = crate::workflow::chain::held_directions(set, &sys, &biased_gradient)?;
         }
         Ok(SurfaceValue {
             energy: out.energy.value(),
@@ -399,6 +404,7 @@ impl SearchSurface for StructureSurface<'_> {
             biased_energy,
             biased_gradient,
             hessian,
+            held,
         })
     }
 }
@@ -428,6 +434,7 @@ impl SearchSurface for VariableSurface<'_> {
             biased_gradient: v.gradient.clone(),
             gradient: v.gradient,
             hessian: v.hessian,
+            held: None,
         })
     }
 }

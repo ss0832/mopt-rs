@@ -171,6 +171,27 @@ fn default_band_limits_and_image_settings() {
     let settings = diis.chain.diis.unwrap();
     assert_eq!((settings.points, settings.start_force), (4, 1e-3));
 
+    // Exact Hessians: the chain is relaxed on the quadratic models of its images, where nothing
+    // stands against it; without them it is not.
+    let quadratic = |more: &[&str]| {
+        let mut arguments = vec![input.as_str(), "-os", "gfn0xtb"];
+        arguments.extend(more);
+        let chain = config_from_cli(&arguments).unwrap().chain;
+        chain.rfo.is_some_and(|rfo| rfo.quadratic.is_some())
+    };
+    assert!(quadratic(&["-fc", "5"]));
+    assert!(!quadratic(&[]));
+    assert!(quadratic(&["-neb_opt", "quadratic=on"]));
+    for other in [
+        ["-neb_opt", "quadratic=off"],
+        ["-neb_opt", "projection=atom"],
+        ["-neb_opt", "form=multioptpy"],
+        ["-neb_opt", "diis=4"],
+        ["-rrs", "0.3"],
+    ] {
+        assert!(!quadratic(&["-fc", "5", other[0], other[1]]), "{other:?}");
+    }
+
     // What is not implemented yet says so; wrong values are refused.
     let refused = config_from_cli(&[&input, "-os", "gfn0xtb", "-dneb"]).unwrap_err();
     assert!(refused.to_string().contains("doubly nudged"), "{refused}");
@@ -727,6 +748,59 @@ fn constraints_and_fixed_atoms_are_kept_in_every_image() {
             .any(|(a, b)| (a - b).abs() > 1e-3)
     });
     assert!(moved);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The images hold different C-N distances. A direction of the chain with a part along them is
+/// never parallel to a gradient without it: such a chain did not come to rest.
+#[test]
+fn a_chain_with_a_held_distance_comes_to_rest() {
+    let dir = scratch("held_rest");
+    let input = file(&dir, "hcn.xyz", HCN);
+    for exact in [&[][..], &["-fc", "5"][..]] {
+        let mut arguments = vec![
+            input.as_str(),
+            "-os",
+            "gfn0xtb",
+            "-ns",
+            "60",
+            "-pc",
+            "bond",
+            "1,2",
+            "-neb_opt",
+            "figures=off",
+        ];
+        arguments.extend(exact);
+        let found = run(&dir, &arguments);
+        assert_eq!(found.end, Some(ChainEnd::Converged), "{exact:?}");
+        println!("{exact:?}: {} iterations", found.iterations);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Hydrogen isocyanide given in another orientation and place: with a fixed atom the chain is not
+/// turned later, so that the structures are laid onto each other about it before the first chain.
+#[test]
+fn structures_in_other_orientations_are_laid_onto_a_fixed_atom() {
+    const TURNED: &str = "3\nHCN\nC 0.000 0.000 0.000\nN 1.156 0.000 0.000\nH -1.066 0.000 0.000\n\
+3\nbridged\nC 2.000 1.000 0.000\nN 2.000 2.190 0.000\nH 0.868 1.368 0.000\n\
+3\nHNC\nC 5.000 0.000 1.000\nN 5.000 0.000 2.170\nH 5.000 0.000 3.165\n";
+    let dir = scratch("turned");
+    let highest = |text: &str, name: &str| {
+        let input = file(&dir, name, text);
+        let options = ["-os", "gfn0xtb", "-ns", "1", "-fix", "2"];
+        let mut arguments = vec![input.as_str()];
+        arguments.extend(options);
+        arguments.extend(["-neb_opt", "figures=off"]);
+        let found = run(&dir, &arguments);
+        let top = found.energies.iter().copied().fold(f64::MIN, f64::max);
+        let log = read(&found.directory.join("mopt.log"));
+        ((top - found.energies[0]) * KCAL, log)
+    };
+    let (there, _) = highest(HCN, "there.xyz");
+    let (turned, log) = highest(TURNED, "turned.xyz");
+    assert!(log.contains("laid onto each other"), "{log}");
+    assert!((there - turned).abs() < 3.0, "{there} {turned}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

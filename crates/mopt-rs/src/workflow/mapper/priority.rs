@@ -87,6 +87,14 @@ pub trait ExplorationPriority: Send {
     fn populations(&self) -> Option<&PriorityPopulations> {
         None
     }
+
+    /// The exploration ended with `network`: what [`Self::populations`] and
+    /// [`Self::contraction`] give is to be of it, not of the network of the last choice. `rng` is
+    /// a generator of its own, so that no later choice changes. Nothing by default.
+    fn finish(&mut self, network: &Network, rng: &mut Rng) -> MoptResult<()> {
+        let _ = (network, rng);
+        Ok(())
+    }
 }
 
 /// The populations of the kinetics of a choice of the kinetic priority: those of every state
@@ -103,6 +111,8 @@ pub struct PriorityPopulations {
     pub temperature: f64,
     /// The job the choice was for.
     pub job: usize,
+    /// No choice: the populations at the end of the exploration ([`ExplorationPriority::finish`]).
+    pub at_end: bool,
     /// The jobs of the network the kinetics was of.
     pub finished_jobs: usize,
     /// Every state: its node, label, and population.
@@ -112,6 +122,7 @@ pub struct PriorityPopulations {
 /// What a scoring of the network records besides the scores.
 struct Capture {
     job: usize,
+    at_end: bool,
     contraction: Option<String>,
     populations: Option<PriorityPopulations>,
 }
@@ -181,6 +192,17 @@ pub type ExplorationPriorityOptionsFactory = Arc<
         + Sync,
 >;
 
+/// Makes the priority of a whole name that starts with a prefix (`python:MODULE:CLASS`).
+pub type ExplorationPriorityPrefixFactory = Arc<
+    dyn Fn(
+            &str,
+            &PrioritySettings,
+            &BTreeMap<String, String>,
+        ) -> MoptResult<Box<dyn ExplorationPriority>>
+        + Send
+        + Sync,
+>;
+
 enum Factory {
     Plain(ExplorationPriorityFactory),
     WithOptions(ExplorationPriorityOptionsFactory),
@@ -189,6 +211,7 @@ enum Factory {
 /// Priorities by name.
 pub struct ExplorationPriorityRegistry {
     entries: Vec<(String, Factory)>,
+    prefixes: Vec<(String, ExplorationPriorityPrefixFactory)>,
 }
 
 /// The message of the name `rcmc`.
@@ -714,6 +737,7 @@ impl KineticPriority {
                 time: self.time,
                 temperature: self.settings.conditions.temperature,
                 job: c.job,
+                at_end: c.at_end,
                 finished_jobs: network.jobs.len(),
                 states: rates
                     .states
@@ -754,6 +778,19 @@ impl ExplorationPriority for KineticPriority {
         self.populations.as_ref()
     }
 
+    fn finish(&mut self, network: &Network, rng: &mut Rng) -> MoptResult<()> {
+        let mut capture = Capture {
+            job: network.jobs.len(),
+            at_end: true,
+            contraction: None,
+            populations: None,
+        };
+        self.score_network(network, rng, Some(&mut capture))?;
+        self.contraction = capture.contraction;
+        self.populations = capture.populations;
+        Ok(())
+    }
+
     fn select(
         &mut self,
         network: &Network,
@@ -782,6 +819,7 @@ impl ExplorationPriority for KineticPriority {
         };
         let mut capture = Capture {
             job,
+            at_end: false,
             contraction: None,
             populations: None,
         };
@@ -841,6 +879,7 @@ impl ExplorationPriorityRegistry {
     pub fn builtin() -> Self {
         let mut r = Self {
             entries: Vec::new(),
+            prefixes: Vec::new(),
         };
         let sampling = PriorityRegistry::default();
         for name in sampling.names() {
@@ -880,6 +919,13 @@ impl ExplorationPriorityRegistry {
             }),
         );
         r.register_with_options(
+            super::pareto::ParetoPriority::NAME,
+            Arc::new(|_: &PrioritySettings, o: &BTreeMap<String, String>| {
+                Ok(Box::new(super::pareto::ParetoPriority::new(o)?)
+                    as Box<dyn ExplorationPriority>)
+            }),
+        );
+        r.register_with_options(
             "kinetics",
             Arc::new(|s: &PrioritySettings, o: &BTreeMap<String, String>| {
                 Ok(Box::new(KineticPriority::new(s, o)?) as Box<dyn ExplorationPriority>)
@@ -906,8 +952,18 @@ impl ExplorationPriorityRegistry {
         self.entries.push((key, Factory::WithOptions(factory)));
     }
 
+    /// Register (or replace) the priorities whose names start with `prefix`; the factory gets
+    /// the whole name as it was written.
+    pub fn register_prefix(&mut self, prefix: &str, factory: ExplorationPriorityPrefixFactory) {
+        self.prefixes.retain(|(p, _)| p != prefix);
+        self.prefixes.push((prefix.to_string(), factory));
+    }
+
     /// Whether the priority `name` takes settings of its own (`None`: no such priority).
     pub fn takes_options(&self, name: &str) -> Option<bool> {
+        if self.prefixes.iter().any(|(p, _)| name.starts_with(p)) {
+            return Some(true);
+        }
         let key = name.to_ascii_lowercase();
         self.entries
             .iter()
@@ -942,6 +998,9 @@ impl ExplorationPriorityRegistry {
                 settings.temperature
             )));
         }
+        if let Some((_, factory)) = self.prefixes.iter().find(|(p, _)| name.starts_with(p)) {
+            return factory(name, settings, options);
+        }
         let key = name.to_ascii_lowercase();
         let Some((_, factory)) = self.entries.iter().find(|(k, _)| *k == key) else {
             if key == "rcmc" {
@@ -949,8 +1008,14 @@ impl ExplorationPriorityRegistry {
                     "priority=rcmc: {RCMC_RENAMED}"
                 )));
             }
+            let python = if name.starts_with("python:") {
+                "; a priority of a Python class (python:MODULE:CLASS) runs from the Python \
+                 package, not from the command line of the Rust binary"
+            } else {
+                ""
+            };
             return Err(MoptError::parse(format!(
-                "unknown priority '{name}' of the mapper (available: {})",
+                "unknown priority '{name}' of the mapper (available: {}){python}",
                 self.names().join(", ")
             )));
         };
@@ -958,8 +1023,7 @@ impl ExplorationPriorityRegistry {
             Factory::Plain(f) => {
                 if let Some(k) = options.keys().next() {
                     return Err(MoptError::parse(format!(
-                        "the priority '{name}' takes no settings of its own (kinetics_{k} \
-                         belongs to priority=kinetics)"
+                        "the priority '{name}' takes no settings of its own ({k} was given)"
                     )));
                 }
                 f(settings)

@@ -339,13 +339,28 @@ fn copy_entry(
         .open(target)
         .map_err(|e| e.to_string())?;
     std::io::copy(&mut from, &mut to).map_err(|e| e.to_string())?;
-    if name.to_ascii_lowercase().ends_with(".json") {
-        let text = std::fs::read_to_string(target).map_err(|e| e.to_string())?;
-        if let Ok(doc) = JsonValue::parse(&text) {
-            budget.json.push(doc);
-        }
+    // Settings are recognized by what is in the file as well: a command reads them whatever their name.
+    if name.to_ascii_lowercase().ends_with(".json") || starts_an_object(target)? {
+        let text = std::fs::read_to_string(target).map_err(|e| format!("{name}: {e}"))?;
+        // What cannot be checked is not handed to the job.
+        let doc = JsonValue::parse(&text)
+            .map_err(|e| format!("{name} is not copied: it is not valid JSON ({e})"))?;
+        budget.json.push(doc);
     }
     Ok(())
+}
+
+/// Whether the first character of `file` but white space and the byte order mark is `{`.
+fn starts_an_object(file: &Path) -> Result<bool, String> {
+    use std::io::Read;
+    let mut head = std::io::BufReader::new(std::fs::File::open(file).map_err(|e| e.to_string())?);
+    let mut byte = [0_u8];
+    while head.read(&mut byte).map_err(|e| e.to_string())? == 1 {
+        if !matches!(byte[0], b' ' | b'\t' | b'\n' | b'\r' | 0xEF | 0xBB | 0xBF) {
+            return Ok(byte[0] == b'{');
+        }
+    }
+    Ok(false)
 }
 
 /// The settings file of a job: the inputs (relative paths in the job directory) and the

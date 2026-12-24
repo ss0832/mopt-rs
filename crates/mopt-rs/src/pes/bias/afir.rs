@@ -21,6 +21,9 @@
 //! The gradient and Hessian are exact: the energy is a function of the pair distances, whose
 //! derivatives are combined with those of the (minimum-image) distances.
 //!
+//! References: Maeda, Morokuma, J. Chem. Phys. 2010, 132, 241102, doi:10.1063/1.3457903; Maeda,
+//! Morokuma, J. Chem. Theory Comput. 2011, 7, 2335, doi:10.1021/ct200290m.
+//!
 //! MultiOptPy: `Potential/AFIR_potential.py:AFIRPotential`.
 //!
 //! This file is part of mopt-rs.

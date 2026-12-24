@@ -69,6 +69,14 @@ impl DateTime {
         Self::from_unix_micros(us)
     }
 
+    /// `YYYY-MM-DD HH:MM:SS GMT (UTC+00:00)`.
+    pub fn gmt(&self) -> String {
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02} GMT (UTC+00:00)",
+            self.year, self.month, self.day, self.hour, self.minute, self.second
+        )
+    }
+
     /// `YYYY_MM_DD` (MultiOptPy's date directory).
     pub fn date_dir(&self) -> String {
         format!("{:04}_{:02}_{:02}", self.year, self.month, self.day)
@@ -87,9 +95,59 @@ impl DateTime {
     }
 }
 
+/// A wall-clock time in seconds, and in days, hours, minutes and seconds from a minute on:
+/// `12.34 s`, `3725.00 s (1 h 02 min 05 s)`.
+pub fn duration_text(d: std::time::Duration) -> String {
+    let seconds = d.as_secs_f64();
+    let whole = d.as_secs();
+    if whole < 60 {
+        return format!("{seconds:.2} s");
+    }
+    let (days, hours) = (whole / 86_400, whole % 86_400 / 3600);
+    let mut parts = String::new();
+    if days > 0 {
+        parts.push_str(&format!("{days} d "));
+    }
+    if whole >= 3600 {
+        parts.push_str(&format!("{hours} h "));
+    }
+    format!(
+        "{seconds:.2} s ({parts}{:02} min {:02} s)",
+        whole % 3600 / 60,
+        whole % 60
+    )
+}
+
+/// The two last lines of a log: how long it took since `start`, and when it ended.
+pub fn end_lines(start: std::time::Instant) -> String {
+    format!(
+        "Total wall-clock time: {}\nEnded at: {}",
+        duration_text(start.elapsed()),
+        DateTime::now_utc().gmt()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_end_of_a_log_says_how_long_and_when() {
+        use std::time::Duration;
+        assert_eq!(duration_text(Duration::from_millis(12_340)), "12.34 s");
+        assert_eq!(
+            duration_text(Duration::from_secs(125)),
+            "125.00 s (02 min 05 s)"
+        );
+        assert_eq!(
+            duration_text(Duration::from_secs(90_061)),
+            "90061.00 s (1 d 1 h 01 min 01 s)"
+        );
+        let t = DateTime::from_unix_micros(1_794_227_696_789_012);
+        assert_eq!(t.gmt(), "2026-11-09 12:34:56 GMT (UTC+00:00)");
+        let text = end_lines(std::time::Instant::now());
+        assert_eq!(text.lines().count(), 2);
+    }
 
     #[test]
     fn known_dates() {

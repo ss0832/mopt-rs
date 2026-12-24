@@ -304,7 +304,7 @@ impl<'a> Search<'a> {
                 CandidateFate::Failed("interrupted by the STOP file".to_string())
             }
             Ok(r) if r.dissociated => CandidateFate::Dissociated,
-            Ok(r) if !r.converged => CandidateFate::NotConverged,
+            Ok(r) if !r.converged => CandidateFate::NotConverged(r.energy),
             Ok(r) => self.judge(&r, origin)?,
         };
         match &fate {
@@ -407,7 +407,9 @@ impl<'a> Search<'a> {
         };
         let loose: Vec<MoptResult<Relaxed>> = starts
             .par_iter()
-            .map(|(s, origin)| jobs.relax(s, &loose_job(origin)))
+            .map(|(s, origin)| {
+                crate::core_infra::batch::apart(|| jobs.relax(s, &loose_job(origin)))
+            })
             .collect();
         if loose
             .iter()
@@ -463,7 +465,9 @@ impl<'a> Search<'a> {
         };
         let finals: Vec<MoptResult<Relaxed>> = survivors
             .par_iter()
-            .map(|(s, origin)| jobs.relax(s, &final_job(origin)))
+            .map(|(s, origin)| {
+                crate::core_infra::batch::apart(|| jobs.relax(s, &final_job(origin)))
+            })
             .collect();
         let mut refined = Refined::default();
         for (result, (_, origin)) in finals.into_iter().zip(&survivors) {

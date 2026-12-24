@@ -45,7 +45,10 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use super::autots::step_args;
+use super::autots_report::STYLE;
+use super::autots_static::{color, drawing, principal_axes, radius};
 use super::freqmain::{self, FreqmainConfig};
+use super::mapper_report_data::json_string;
 use super::mapper_settings::SHARED_KEYS;
 use super::option::reject_unavailable;
 use super::optmain::{self, OptmainConfig};
@@ -55,7 +58,7 @@ use crate::core_infra::arg_parser::ParsedArgs;
 use crate::core_infra::json::JsonValue;
 use crate::core_infra::log::{Level, Logger};
 use crate::domain::{MolecularSystem, SpinCharge, Units};
-use crate::error::{MoptError, MoptResult};
+use crate::error::{MoptError, MoptResult, ResultExt};
 use crate::io::xyz::{read_xyz_file, write_xyz_file};
 use crate::opt::convergence::ConvergenceCriteria;
 use crate::opt::mode_kill::ModeKillSettings;
@@ -917,7 +920,8 @@ pub fn run_with(
             multiplicity,
         },
         None,
-    )?;
+    )
+    .context(config.input.display())?;
     let mut result = BdeResult {
         directory: dir.clone(),
         ..BdeResult::default()
@@ -1085,12 +1089,137 @@ fn write_files(r: &BdeResult, m: &MolecularSystem, dir: &Path) -> MoptResult<()>
 }
 
 fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+    super::autots_report::escape(s)
 }
 
-/// The page of the run: the bond energies and the species.
+/// The script of the page: the molecule, whose bonds show their energies when they are clicked.
+const PAGE_SCRIPT: &str = include_str!("bde_page.js");
+/// What the page has beyond the style of the other reports ([`STYLE`]).
+const PAGE_STYLE: &str = ".pick { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.pick .viewer { flex: 2 1 360px; width: auto; }
+#bde-panel { flex: 1 1 240px; min-width: 220px; }
+#bde-panel h3 { margin-top: 0; } #bde-panel p { margin: 6px 0; }
+tr.chosen { background: var(--accent-soft); }
+.bar { height: 8px; min-width: 2px; border-radius: 4px; background: var(--accent); }
+td:has(> .bar) { min-width: 120px; }
+button[data-bond] { font: inherit; padding: 1px 9px; border: 0; border-radius: 999px; background: var(--accent-soft); color: var(--accent); cursor: pointer; }
+button[data-bond]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+";
+
+/// The bonds of a line as buttons that show them in the molecule.
+fn bond_buttons(m: &MolecularSystem, bonds: &[[usize; 2]]) -> String {
+    let button = |b: &[usize; 2]| {
+        format!(
+            "<button type=button data-bond=\"{}-{}\">{}</button>",
+            b[0],
+            b[1],
+            escape(&bond_name(m, *b))
+        )
+    };
+    match bonds {
+        [] => String::new(),
+        [first] => button(first),
+        [first, rest @ ..] => {
+            let rest: Vec<String> = rest.iter().map(button).collect();
+            format!("{} ({})", button(first), rest.join(" "))
+        }
+    }
+}
+
+/// What the script of the page draws and shows: the atoms of `m` (`[symbol, x, y, z, colour,
+/// radius]`, Angstrom), its bonds, the axes it is seen along first, and the lines of the table
+/// (kcal/mol).
+fn page_data(r: &BdeResult, m: &MolecularSystem) -> String {
+    let kcal = Units::HARTREE_TO_KCAL_MOL;
+    let points: Vec<[f64; 3]> = m
+        .positions()
+        .iter()
+        .map(|p| p.value().map(|v| v * Units::BOHR_TO_ANGSTROM))
+        .collect();
+    let n = points.len().max(1) as f64;
+    let centre = [0, 1, 2].map(|k| points.iter().map(|p| p[k]).sum::<f64>() / n);
+    let [x, y, _] = principal_axes(&points, centre);
+    // The third axis makes them right-handed: the picture is not the mirror image.
+    let z = [
+        x[1] * y[2] - x[2] * y[1],
+        x[2] * y[0] - x[0] * y[2],
+        x[0] * y[1] - x[1] * y[0],
+    ];
+    let joined = |items: Vec<String>| items.join(",");
+    let atoms = points
+        .iter()
+        .zip(&m.elements)
+        .map(|(p, e)| {
+            let s = e.symbol();
+            format!(
+                "[{},{:.5},{:.5},{:.5},\"{}\",{:.3}]",
+                json_string(s),
+                p[0],
+                p[1],
+                p[2],
+                color(s),
+                radius(s)
+            )
+        })
+        .collect();
+    let pair = |b: &[usize; 2]| format!("[{},{}]", b[0], b[1]);
+    // The bonds of the table are there even where the optimized structure would not show one.
+    let mut all: Vec<[usize; 2]> =
+        crate::opt::enhance::geodesic_step::bonded_pairs(m, DEFAULT_BOND_SCALE)
+            .into_iter()
+            .map(|(a, b)| [a.min(b), a.max(b)])
+            .collect();
+    for b in r.bonds.iter().flat_map(|l| &l.bonds) {
+        let b = [b[0].min(b[1]), b[0].max(b[1])];
+        if !all.contains(&b) {
+            all.push(b);
+        }
+    }
+    let lines = r
+        .bonds
+        .iter()
+        .map(|l| {
+            let fragment = |k: usize| {
+                let s = &r.species[l.fragments[k]];
+                json_string(&format!(
+                    "{} ({}{})",
+                    s.formula,
+                    charge_text(s.charge),
+                    s.multiplicity
+                ))
+            };
+            let value = |v: &f64| {
+                if v.is_finite() {
+                    format!("{:.4}", v * kcal)
+                } else {
+                    "null".to_string()
+                }
+            };
+            format!(
+                "{{\"bonds\":[{}],\"cleavage\":{},\"fragments\":[{},{}],\"values\":[{}]}}",
+                joined(l.bonds.iter().map(pair).collect()),
+                json_string(&l.cleavage.name()),
+                fragment(0),
+                fragment(1),
+                joined(l.values.iter().map(value).collect())
+            )
+        })
+        .collect();
+    let axes = [x, y, z]
+        .iter()
+        .flatten()
+        .map(|v| format!("{v:.6}"))
+        .collect();
+    format!(
+        "{{\"atoms\":[{}],\"bonds\":[{}],\"axes\":[{}],\"lines\":[{}]}}",
+        joined(atoms),
+        joined(all.iter().map(pair).collect()),
+        joined(axes),
+        joined(lines)
+    )
+}
+
+/// The page of the run: the molecule, the bond energies and the species.
 fn report(r: &BdeResult, m: &MolecularSystem) -> String {
     let kcal = Units::HARTREE_TO_KCAL_MOL;
     let mut rows = String::new();
@@ -1100,15 +1229,15 @@ fn report(r: &BdeResult, m: &MolecularSystem) -> String {
         .map(|l| l.values[0].abs())
         .fold(0.0_f64, f64::max)
         .max(1e-12);
-    for line in &r.bonds {
+    for (k, line) in r.bonds.iter().enumerate() {
         let (a, b) = (&r.species[line.fragments[0]], &r.species[line.fragments[1]]);
         let width = 100.0 * line.values[0].abs() / largest;
         let _ = write!(
             rows,
-            "<tr><td>{}</td><td>{}</td><td>{} + {}</td><td class=n>{:.2}</td><td class=n>{:.2}</td>\
-             <td class=n>{:.2}</td><td class=n>{:.2}</td><td><div class=bar style=\"width:{width:.1}%\">\
+            "<tr data-line=\"{k}\"><td>{}</td><td>{}</td><td>{} + {}</td><td class=num>{:.2}</td><td class=num>{:.2}</td>\
+             <td class=num>{:.2}</td><td class=num>{:.2}</td><td><div class=bar style=\"width:{width:.1}%\">\
              </div></td></tr>",
-            escape(&bond_text(m, &line.bonds)),
+            bond_buttons(m, &line.bonds),
             line.cleavage.name(),
             escape(&format!("{} ({}{})", a.formula, charge_text(a.charge), a.multiplicity)),
             escape(&format!("{} ({}{})", b.formula, charge_text(b.charge), b.multiplicity)),
@@ -1122,8 +1251,8 @@ fn report(r: &BdeResult, m: &MolecularSystem) -> String {
     for s in &r.species {
         let _ = write!(
             species,
-            "<tr><td>{}</td><td>{}</td><td class=n>{}</td><td class=n>{}</td><td class=n>{:.8}</td>\
-             <td class=n>{:.4}</td><td class=n>{}</td></tr>",
+            "<tr><td>{}</td><td>{}</td><td class=num>{}</td><td class=num>{}</td><td class=num>{:.8}</td>\
+             <td class=num>{:.4}</td><td class=num>{}</td></tr>",
             s.label,
             escape(&s.formula),
             s.charge,
@@ -1138,20 +1267,65 @@ fn report(r: &BdeResult, m: &MolecularSystem) -> String {
         .iter()
         .map(|n| format!("<li>{}</li>", escape(n)))
         .collect();
+    // The molecule as it was optimized; its input where that file cannot be read.
+    let optimized = r.species.first().and_then(|s| {
+        read_xyz_file(&s.file, SpinCharge::default(), None)
+            .ok()
+            .filter(|o| o.elements == m.elements)
+    });
+    let shown = optimized.as_ref().unwrap_or(m);
+    let data = page_data(r, shown).replace('<', super::autots_report::JSON_LESS_THAN);
+    let still = r
+        .species
+        .first()
+        .and_then(|s| std::fs::read_to_string(&s.file).ok())
+        .map(|xyz| drawing(&xyz))
+        .unwrap_or_default();
+    let notes = if notes.is_empty() {
+        String::new()
+    } else {
+        format!("<h3>Notes</h3><ul>{notes}</ul>")
+    };
     format!(
-        "<!DOCTYPE html><html lang=en><head><meta charset=utf-8><title>run_bde</title><style>\
-         body{{font-family:system-ui,sans-serif;margin:1.5em;color:#222}}table{{border-collapse:collapse;\
-         margin:0.5em 0 1.5em}}td,th{{border-bottom:1px solid #ddd;padding:3px 8px;text-align:left}}\
-         td.n{{text-align:right;font-variant-numeric:tabular-nums}}.bar{{height:10px;background:#4a7ab8}}\
-         </style></head><body><h1>Bond dissociation energies</h1>\
-         <p>kcal/mol. De: electronic energies; D0: with the zero-point energies; dH and dG: at the \
-         temperature and pressure of the thermochemistry. Equivalent bonds (the same fragments) \
-         are one line.</p><table><tr><th>Bond</th><th>Cleavage</th><th>Fragments (charge, \
-         multiplicity)</th><th>De</th><th>D0</th><th>dH</th><th>dG</th><th></th></tr>{rows}</table>\
-         <h2>Species</h2><table><tr><th></th><th>Formula</th><th>Charge</th><th>Multiplicity</th>\
-         <th>E (Hartree)</th><th>ZPE (kcal/mol)</th><th>Imaginary modes</th></tr>{species}</table>\
-         <ul>{notes}</ul><p>mopt-rs {} (GPL-3.0-or-later)</p></body></html>\n",
-        crate::VERSION
+        r##"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>run_bde {name}</title>
+<style>{style}{own}</style>
+</head>
+<body>
+<header class="topbar glass"><div class="topbar-inner">
+<div class="brand">run_bde · {name}</div>
+<nav aria-label="Sections"><a href="#molecule">Molecule</a><a href="#bonds">Bonds</a><a href="#species">Species</a></nav>
+<div class="seg" role="group" aria-label="Theme"><button type="button" data-theme-choice="auto">Auto</button><button type="button" data-theme-choice="light">Light</button><button type="button" data-theme-choice="dark">Dark</button></div>
+</div></header>
+<main>
+<div class="hero">
+<h1>Bond dissociation energies · {name}</h1>
+<p>mopt-rs {version} · {count} line(s) of bonds · kcal/mol</p>
+</div>
+<section class="card glass" id="molecule"><h2>Molecule</h2>
+<div class="pick"><div class="viewer"><canvas id="bde-view" role="img" aria-label="The molecule; its bonds are listed in the table below"></canvas><noscript>{still}</noscript></div><div id="bde-panel" aria-live="polite"></div></div>
+<p class="note">Drag to turn the molecule, use the wheel for the size, click a bond for its energies. Faint bonds have none.</p></section>
+<section class="card glass" id="bonds"><h2>Bonds</h2>
+<div class="table-wrap"><table><thead><tr><th>Bond</th><th>Cleavage</th><th>Fragments (charge, multiplicity)</th><th>De</th><th>D0</th><th>dH</th><th>dG</th><th></th></tr></thead><tbody>{rows}</tbody></table></div>
+<p class="note">De: electronic energies; D0: with the zero-point energies; dH and dG: at the temperature and pressure of the thermochemistry. Equivalent bonds (the same fragments) are one line.</p></section>
+<section class="card glass" id="species"><h2>Species</h2>
+<div class="table-wrap"><table><thead><tr><th></th><th>Formula</th><th>Charge</th><th>Multiplicity</th><th>E (Hartree)</th><th>ZPE (kcal/mol)</th><th>Imaginary modes</th></tr></thead><tbody>{species}</tbody></table></div>{notes}</section>
+</main>
+<script type="application/json" id="bde-data">{data}</script>
+<script>{PAGE_SCRIPT}</script>
+</body>
+</html>
+"##,
+        name = escape(r.species.first().map_or("", |s| s.formula.as_str())),
+        style = STYLE,
+        own = PAGE_STYLE,
+        version = crate::VERSION,
+        count = r.bonds.len(),
     )
 }
 

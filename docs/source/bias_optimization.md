@@ -53,8 +53,9 @@ options:
 
 | Key | Content |
 |---|---|
+| `title` | what is computed, e.g. the reaction: the heading of the page `biasopt_report.html` |
 | `optmain` | options of every optimization (the calculator, the convergence, the state) |
-| `structures` | name to a file, or to `{"file", "optmain" (further options), "saddle_order"}`; `saddle_order` 1 is a transition state (`-order 1` is added) |
+| `structures` | name to a file, or to `{"file", "optmain" (further options), "saddle_order"}`; `saddle_order` 1 is a transition state (`-order 1` is added). `"fixed": true`: the structure as it is, without an optimization |
 | `bias` | the bias options as on the command line, with placeholders |
 | `parameters` | name to a number (free, without a range) or to `{"value", "lower", "upper", "fixed"}` |
 | `measures` | name to `{"structure", "expression"}`: a geometric expression of the grammar of `-ubias` on the optimized structure |
@@ -62,7 +63,7 @@ options:
 | `free_energy` | `true`: the Gibbs free energies `G_<name>` are quantities, and the kinetic network uses them in place of the energies |
 | `free_energy_third_derivatives` | `"auto"` (default): the third derivatives of the surface in the derivative of `G` where the calculator has them analytically; `true`: always (a calculator without them is refused); `false`: never (derivation 5) |
 | `objective`, `inequalities` | expressions of the quantities below; every inequality is `c <= 0` |
-| `optimizer` | `max_evaluations` (60), `mu`, `shrink` (0.2), `mu_min` (1e-7), `tolerance` (1e-6), `max_step` (0.3), `max_displacement` (0.5 Angstrom) |
+| `optimizer` | `max_evaluations` (60), `mu`, `shrink` (0.2), `mu_min` (1e-7), `tolerance` (1e-6), `max_step` (0.3), `max_displacement` (0.5 Angstrom), `domain` (none: the table of species whose part of the parameter space the parameters stay in) |
 | `training` | species to `{"targets": [{"expression", "value", "weight"}], "start": {parameter: value}}` |
 | `match` | `{"table", "point" or "point_file", "distance", "scaling", "weights", "rows", "permute_rows"}` |
 
@@ -87,7 +88,7 @@ At given parameters every stationary point is re-optimized with `optmain` (from 
 structure at the last accepted parameters, moved along `dx*/dp` to the new parameters when
 that is a move below 0.3 Angstrom), and the exact derivatives of
 [`-bias_derivatives`](bias_potentials.md) are taken there. A constant that the energy has no
-exact derivative in (an exponent, a constant of a bias that is relaxed inside) cannot be a
+exact derivative in (an exponent, a constant of `-smp`) cannot be a
 free parameter; the run says which and why.
 
 **The same stationary points throughout.** The model is a function of the parameters only
@@ -95,7 +96,8 @@ while each stationary point stays the point it was. Two checks refuse an evaluat
 left it, and the optimizer then shortens its step:
 
 - the number of negative curvatures is no longer the `saddle_order` (a transition state that
-  became a minimum, a minimum that became a saddle point);
+  became a minimum; a minimum that became a saddle point is first optimized once more with
+  `-modekill`, which leaves it along the negative curvature);
 - the optimization ended more than `optimizer.max_displacement` (0.5 Angstrom, the largest
   atom after the best superposition) from the structure at the last accepted parameters: it
   ran into another minimum or saddle point (a bond that broke, a ligand that moved to
@@ -129,6 +131,12 @@ time does not exceed `kinetics.time` ([kinetics](kinetics.md)); the reference ti
 the rates, so a population jumps where one crosses that time, and its gradient says nothing
 about the jump. The run warns when populations of `rcmc` enter an objective, an inequality,
 or a target. `expm` is smooth in the parameters, `propagate` to within its tolerance (1e-8).
+
+### Model ligands (experimental)
+
+With the built-in g-xTB the parameters can be those of model atoms (`"caps"`) and soft bodies
+(`-softbody`) that stand for the substituents of a ligand, and `"model_ligand"` in the place of
+`training` finds them for real ligands. See [model_ligands.md](model_ligands.md).
 
 ## Objectives
 
@@ -166,14 +174,32 @@ most the fraction 0.995 of the way to a bound and at most `max_step` of the rang
 parameter, and is halved until `phi_mu` decreases; a trial at which a stationary point is
 lost counts as a failed trial. The first `mu`, unless given, is one hundredth of the largest
 component of the first gradient times the smallest distance of the start from a bound. A
-parameter without a range has no barrier. An inequality must hold strictly at the start.
+parameter without a range has no barrier, and the log warns of it. An inequality must hold
+strictly at the start.
+
+A range per parameter still lets combinations through that no species has. With
+`"optimizer": {"domain": "species_parameters.csv"}` (or `{"table": FILE, "margin": 0.1}`) the species
+of a table give the barriers: a range for every free parameter that has none (the values of the
+species, wider by `margin`; a parameter that is never negative stays so), and one inequality for
+all of them together,
+
+`c(p) = (p - m)^T C^-1 (p - m) / L^2 - 1 <= 0`,
+
+with the mean `m` and the covariance `C` of the species and `L` the distance of the farthest one,
+wider by `margin` (eigenvalues of the correlation matrix below 0.01 are set to 0.01). It is looked
+at before the model is evaluated, so no optimization is spent outside. Its metric is also the
+first approximation of the Hessian, which takes out the different scales of the parameters. Without `domain` the search
+is free within the ranges. When the result lies at an end of a range or at the edge of the
+domain, the log and the page say that the barriers hold it and not the objective. They also say
+when two of the stationary points have become one structure: a transition state that ran into its
+minimum is a barrier that has vanished, and lower values of the objective mean nothing.
 
 **Watching a run.** A minimization can take hours when every evaluation is a set of
 quantum-chemical optimizations, so what it does is written as it goes:
 
 | File | Content | Written |
 |---|---|---|
-| `biasopt_report.html` | the objective (and its logarithm), the barrier weight and the gradient, every free parameter with its range, the energies of the stationary points against the first point, the populations, the measures, and a table of the accepted points; open it in a browser and reload it | at every accepted point |
+| `biasopt_report.html` | the objective (and its logarithm), the barrier weight and the gradient, every free parameter with its range, the energies of the stationary points against the first point, the populations, the measures, what the names mean, the recommendation (`match`), warnings, and a table of the accepted points; open it in a browser and reload it | at every accepted point |
 | `biasopt_history.csv` | the accepted points: evaluations, barrier weight, objective, largest inequality, gradient, whether the step had the exact Hessian, the free parameters, and every quantity | at every accepted point |
 | `biasopt_trials.csv` | every evaluation of the model, the rejected trials included, and for one that failed the reason (a stationary point that did not converge or changed its character) | at every evaluation |
 | `path_<name>.xyz` | the stationary point `<name>` at every accepted point, one frame each: how the transition state moves with the parameters | at every accepted point |
@@ -235,18 +261,31 @@ not represented by this model.
 
 | Key | Meaning |
 |---|---|
-| `table` | the CSV table of the species (`species,<parameter>,...`); by default that of `learn` in the output directory |
+| `table` | the CSV table of the species (`species,<parameter>,...`), or `builtin:phosphines`, the 24 phosphines built into mopt-rs ([model_ligands.md](model_ligands.md)); by default that of `learn` in the output directory, then that of `optimizer.domain` |
 | `point` | the parameters by name; or `point_file`, a `biasopt_parameters.csv`; by default that of `optimize` |
 | `distance` | `euclidean` `sqrt(sum_k w_k (d_k/s_k)^2)`, `manhattan` `sum_k w_k abs(d_k/s_k)`, or `frobenius` |
+| `by` | `distance` (default), or `objective`: the model is evaluated with the parameters of every species, and the species are listed by the `objective` they give (a column of the table that is no parameter of the settings is not used; the other keys below are not used) |
+| `left_out` | for `objective`: a table like `table` with several rows per species, its parameters from the data without one point each; by default `species_parameters_left_out.csv` beside `table`, which `model_ligand` writes. It gives `spread`, the standard error of the objective (to first order in the parameters) |
+| `expected_error` | for `objective`: an expression of `spread` and the columns of the table for the error to be expected, in the unit of the objective; by default `spread` |
+| `max_error`, `drop_uncertain` | for `objective`: a species whose expected error is larger is marked in the ranking; with `drop_uncertain` `true` it gets no rank |
 | `scaling` | the scale `s_k` of every parameter: `range` (its range over the species; default), `std`, or `none` |
 | `weights` | `w_k` by parameter name (1 by default; 0 leaves a parameter out) |
 | `rows`, `permute_rows` | for `frobenius`: the parameters as a matrix of `rows` rows (one row per site of the species, the columns the kinds of constants), with the norm of every row reported; with `permute_rows` the smallest distance over the orders of the rows (equivalent sites) |
 
-The parameters must be those of the columns of the table. Parameters of different units (a
+Columns of the table that are no parameters of the settings are left out, and the log names them;
+with a `point` every column needs its value. Parameters of different units (a
 well depth and an angle) need a scale to be compared, hence `range` by default. As a matrix
 with the rows in the given order, `frobenius` equals `euclidean` on the same numbers; it
 differs with `permute_rows` and by the row norms it reports. `species_ranking.csv` lists the
 species from the nearest on, with the scaled differences in every parameter.
+
+**The recommendation on the page.** Whenever the parameters of species are known, from a table of
+the user, a built-in one, or the stage `learn`, their ranking is a section of
+`biasopt_report.html`: a figure of the species in their order (with the expected error as a bar
+where there is one), and a table with their parameters and the reason for every species that was left
+out. This holds for any kind of species and parameters. A run of `optimize` whose `optimizer.domain`
+names a table lists the species nearest to its result without being asked; `match` adds its section
+to the page of an `optimize` run in the same directory, or writes a page of its own.
 
 The ranking is as meaningful as the table: see the note above.
 
@@ -451,16 +490,16 @@ virtual-ligand strategy:
   (doi:10.1021/acscatal.2c00267): a virtual ligand described by two metrics, an electronic
   and a steric one, and the map of a reaction over them. The cone potential `-cp` of mopt-rs
   and MultiOptPy is the steric potential of that paper.
-- Org. Biomol. Chem. 2023, 21 (issue 15), doi:10.1039/D3OB00398A: virtual-ligand-assisted
+- W. Matsuoka, Y. Harabuchi, Y. Nagata, S. Maeda, Org. Biomol. Chem. 2023, 21, 3132
+  (doi:10.1039/D3OB00398A): virtual-ligand-assisted
   screening of phosphine ligands for a chemoselective Suzuki-Miyaura coupling, with a
   virtual ligand whose steric effect is a 12-6 Lennard-Jones potential from its Cl atoms
   instead of the cone potential (the form of `-rp` in the example with palladium below).
-- W. Matsuoka et al., "Virtual Ligand-Assisted Optimization: A Rational Strategy for Ligand
-  Engineering", ACS Catal. 2024 (doi:10.1021/acscatal.4c06003): the parameters of the
+- W. Matsuoka, T. Oki, R. Yamada et al., "Virtual Ligand-Assisted Optimization: A Rational Strategy for Ligand
+  Engineering", ACS Catal. 2024, 14, 16297 (doi:10.1021/acscatal.4c06003): the parameters of the
   virtual ligand optimized for an objective, the counterpart of the stage `optimize`.
-- "Linking Virtual and Real Worlds: Mathematical Framework to Identify Optimal Molecule
-  based on Virtual Ligand Strategy", ChemRxiv 2025
-  (https://chemrxiv.org/engage/chemrxiv/article-details/67d8c3fa6dde43c90830259a): from
+- W. Matsuoka, K. Hirose, R. Yamada, T. Oki, S. Iwata, S. Maeda, J. Chem. Inf. Model. 2025,
+  65, 6913 (doi:10.1021/acs.jcim.5c00815; preprint doi:10.26434/chemrxiv-2025-0snj5): from
   optimized parameters to real molecules, the question of the stages `learn` and `match`.
 
 These papers are the source of the idea. The implementation here was written for mopt-rs

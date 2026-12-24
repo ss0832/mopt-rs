@@ -10,6 +10,13 @@ authors.workspace = true
 license.workspace = true
 description.workspace = true
 repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+readme = "../../README.md"
+keywords = ["chemistry", "geometry-optimization", "transition-state", "reaction-path", "kinetics"]
+categories = ["science", "simulation", "mathematics", "command-line-utilities"]
+# The tests and the benchmarks read files of the repository outside the crate.
+exclude = ["/tests", "/examples"]
 
 [dependencies]
 faer.workspace = true
@@ -17,10 +24,10 @@ rayon.workspace = true
 libm.workspace = true
 ctrlc.workspace = true
 # The chemistry layer (SMILES, perception, 3D build, UFF, structure edits); depends on libm only.
-mopt-chem = { path = "../mopt-chem" }
+mopt-chem.workspace = true
 # Descriptors differentiable in the coordinates and electronic descriptors on plain matrices;
 # depends on libm only.
-mopt-descriptors = { path = "../mopt-descriptors" }
+mopt-descriptors.workspace = true
 
 [lints]
 workspace = true

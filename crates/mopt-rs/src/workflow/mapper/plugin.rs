@@ -106,6 +106,7 @@ impl ExplorationMethod for ProposalMethod {
                 origin: format!("guess {} of {}", k + 1, self.proposer.name()),
             })
             .collect();
+        let mut outcome = JobOutcome::default();
         for (p, path) in proposal.paths.into_iter().enumerate() {
             if path.len() < 2 {
                 continue;
@@ -133,19 +134,30 @@ impl ExplorationMethod for ProposalMethod {
             }
             let mut estimates = search.estimates;
             estimates.sort_by(|a, b| b.energy.total_cmp(&a.energy));
-            guesses.extend(
-                estimates
-                    .into_iter()
-                    .take(self.top_n)
-                    .enumerate()
-                    .map(|(m, e)| Guess {
-                        system: e.system,
-                        origin: format!("maximum {} of the {label}", m + 1),
-                    }),
-            );
+            let of_path: Vec<Guess> = estimates
+                .into_iter()
+                .take(self.top_n)
+                .enumerate()
+                .map(|(m, e)| Guess {
+                    system: e.system,
+                    origin: format!("maximum {} of the {label}", m + 1),
+                })
+                .collect();
+            if ctx.jobs.saddle_searches() == super::peak::SaddleSearches::All {
+                guesses.extend(of_path);
+            } else if !super::peak::follow_with_peak(
+                job,
+                ctx,
+                &of_path,
+                &search.path,
+                &label,
+                search.converged,
+                &mut outcome,
+            )? {
+                return Ok(JobOutcome::stopped());
+            }
         }
-        let mut outcome = JobOutcome::default();
-        if guesses.is_empty() {
+        if guesses.is_empty() && outcome.reactions.is_empty() && outcome.peaks.is_empty() {
             ctx.jobs.note(&format!(
                 "Job {}: {} proposed no guess and no path with a maximum.",
                 job.id,

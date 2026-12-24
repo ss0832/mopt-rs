@@ -96,7 +96,13 @@ pub fn pair_factor<T: GxtbScalar>(r: T, alpha_ab: T, r0: f64, k1: f64, kpen: f64
 /// The constants of one pair: `(r0, k1, kpen, rbar)`.
 fn pair_constants(params: &GxtbParams, za: u8, zb: u8) -> (f64, f64, f64, f64) {
     let (a, b) = (params.repulsion(za), params.repulsion(zb));
-    let kpen = |z: u8| if z <= 2 { KPEN_LIGHT } else { KPEN_HEAVY };
+    let kpen = |z: u8| {
+        if params.element(z) <= 2 {
+            KPEN_LIGHT
+        } else {
+            KPEN_HEAVY
+        }
+    };
     (
         (a[1] * b[1]).max(0.0).sqrt(),
         0.5 * (a[5] + b[5]),
@@ -288,14 +294,33 @@ pub fn derivatives(
     cn: &[Dual],
     q: &[Dual],
 ) -> RepulsionDerivatives {
+    derivatives_along(params, numbers, coords, cn, q, &vec![0.0; numbers.len()])
+}
+
+/// [`derivatives`] with the effective nuclear charges changing by `dzeff` along the dual parts as
+/// well.
+///
+/// Test: [`super::cap_response`].
+pub(super) fn derivatives_along(
+    params: &GxtbParams,
+    numbers: &[u8],
+    coords: &[[Dual; 3]],
+    cn: &[Dual],
+    q: &[Dual],
+    dzeff: &[f64],
+) -> RepulsionDerivatives {
     let n = numbers.len();
     let zero = Dual::constant(0.0);
-    let z: Vec<(Dual, f64)> = (0..n)
+    let z: Vec<(Dual, Dual)> = (0..n)
         .map(|a| {
             let p = params.repulsion(numbers[a]);
+            let zeff = Dual {
+                re: p[2],
+                eps: dzeff[a],
+            };
             (
-                Dual::constant(p[2]) * (Dual::constant(1.0) - Dual::constant(p[4]) * q[a]),
-                -p[2] * p[4],
+                zeff * (Dual::constant(1.0) - Dual::constant(p[4]) * q[a]),
+                -(zeff * Dual::constant(p[4])),
             )
         })
         .collect();
@@ -329,8 +354,8 @@ pub fn derivatives(
             }
             out.de_dcn[a] += w * s[1] * al[a].1;
             out.de_dcn[b] += w * s[2] * al[b].1;
-            out.potential[a] += Dual::constant(z[a].1) * z[b].0 * g;
-            out.potential[b] += Dual::constant(z[b].1) * z[a].0 * g;
+            out.potential[a] += z[a].1 * z[b].0 * g;
+            out.potential[b] += z[b].1 * z[a].0 * g;
         }
     }
     out

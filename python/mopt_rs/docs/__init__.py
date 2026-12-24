@@ -41,8 +41,7 @@ def names() -> list[str]:
 def read(name: str) -> str:
     """The text of the document ``name`` (with or without ``.md``)."""
     stem = name[:-3] if name.endswith(".md") else name
-    file = path() / f"{stem}.md"
-    if not file.is_file():
-        known = ", ".join(names())
-        raise FileNotFoundError(f"no document '{name}' (there are: {known})")
-    return file.read_text(encoding="utf-8")
+    known = names()
+    if stem not in known:
+        raise FileNotFoundError(f"no document '{name}' (there are: {', '.join(known)})")
+    return (path() / f"{stem}.md").read_text(encoding="utf-8")

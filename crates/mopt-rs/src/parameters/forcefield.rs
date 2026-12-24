@@ -4,7 +4,8 @@
 //! References:
 //! - UFF: A. K. Rappe et al., J. Am. Chem. Soc. 1992, 114, 10024-10035 (DOI: 10.1021/ja00051a040)
 //! - DREIDING: S. L. Mayo et al., J. Phys. Chem. 1990, 94, 8897-8909 (DOI: 10.1021/j100389a010)
-//! - GNB: J. Chem. Theory Comput. 2025 (DOI: 10.1021/acs.jctc.4c01435)
+//! - GNB: W. Luo, W. A. Goddard III, J. Chem. Theory Comput. 2025, 21, 499 (DOI:
+//!   10.1021/acs.jctc.4c01435)
 //!
 //! MultiOptPy: `Parameters/uff.py`, `Parameters/dreiding.py`, `Parameters/gnb.py`.
 //!

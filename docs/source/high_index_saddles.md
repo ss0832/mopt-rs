@@ -53,7 +53,7 @@ Hessian with the directions, updates the directions there, tests the ends, and s
     `v_i <- v_i + gamma_i d_i` with `d_i = -(I - v_i v_i^T - 2 sum_(j<i) v_j v_j^T) H v_i`, then
     modified Gram-Schmidt (Yin, Zhang, Zhang); the directions become the individual
     eigenvectors, lowest first;
-  - `oja`: the Oja flow of the subspace, `V <- V - gamma (I - V V^T) H V`, then a QR
+  - `oja`: the Oja flow (E. Oja, J. Math. Biol. 1982, 15, 267) of the subspace, `V <- V - gamma (I - V V^T) H V`, then a QR
     normalization (M. T. Chu, M. M. Lin, SIAM J. Numer. Anal. 2025, 63, 2343, their first and
     third systems). Only the subspace is tracked, so curvatures that are close inside it do
     not matter; only the gap between the `k`-th and the `(k+1)`-th does. Chu and Lin show that
@@ -75,7 +75,8 @@ Hessian with the directions, updates the directions there, tests the ends, and s
     steps as for HiSD are used;
   - `eigenvectors`: the eigenvectors of the lowest eigenvalues of an exact Hessian (the choice
     of the algorithm of iHiSD).
-  The Euler steps `gamma` are Barzilai-Borwein steps from the last update (the first a
+  The Euler steps `gamma` are steps of J. Barzilai and J. M. Borwein (IMA J. Numer. Anal.
+  1988, 8, 141) from the last update (the first a
   fraction `rotation_rate` of the inverse of the largest curvature magnitude), each change of a
   direction at most `max_rotation` long.
 - **The step of the point**: `x <- x - beta (I - 2 V V^T) g` with the Barzilai-Borwein length
@@ -87,7 +88,7 @@ Hessian with the directions, updates the directions there, tests the ends, and s
 - **iHiSD** (`flow`): `dx/dt = -(alpha (I - 2 V V^T) + (1 - alpha) s I) g`, a gradient flow
   (`s = 1` downward, `s = -1` upward) that turns into HiSD as `alpha` grows from `alpha0` along
   `d alpha/dt = 2 rate alpha (1 - alpha)` (H. Su, H. Wang, L. Zhang, J. Zhao, X. Zheng, SIAM
-  2025, DOI 10.1137/25M173212X; arXiv:2502.03694). It follows a gradient path into a saddle
+  J. Numer. Anal. 2025, 63, 1757; arXiv:2502.03694). It follows a gradient path into a saddle
   before HiSD takes over, which is why it is offered for downward searches.
 - **The guard** (`guard`): one direction more is tracked and not reflected; its curvature
   tells whether the `(k + 1)`-th curvature is positive.

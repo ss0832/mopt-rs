@@ -22,3 +22,13 @@ its equations differ from the publications, mopt-rs follows the publications
 | SHAKE (`md::constraints::Rattle::shake`) | J.-P. Ryckaert, G. Ciccotti, H. J. C. Berendsen, J. Comput. Phys. 1977, 23, 327; matrix form: V. Krautler, W. F. van Gunsteren, P. H. Hunenberger, J. Comput. Chem. 2001, 22, 501 |
 | RATTLE (`md::constraints::Rattle::project_velocities`) | H. C. Andersen, J. Comput. Phys. 1983, 52, 24 |
 | nanoreactor boundary potential (`pes::bias::NanoReactor`, time from the dynamics) | L.-P. Wang, A. Titov, R. McGibbon, F. Liu, V. S. Pande, T. J. Martinez, Nat. Chem. 2014, 6, 1044 |
+| one Nose-Hoover thermostat (`nosehoover`) | S. Nose, J. Chem. Phys. 1984, 81, 511; W. G. Hoover, Phys. Rev. A 1985, 31, 1695 |
+| weights of order 3 and 5 of the splitting | M. Suzuki, J. Math. Phys. 1991, 32, 400; H. Yoshida, Phys. Lett. A 1990, 150, 262 |
+| Langevin dynamics with velocity Verlet (`md::integrator`) | G. Bussi, M. Parrinello, Phys. Rev. E 2007, 75, 056707 |
+| anisotropic stochastic cell rescaling (`crescale_aniso`) | V. Del Tatto, P. Raiteri, M. Bernetti, G. Bussi, Appl. Sci. 2022, 12, 1139 |
+| LINCS (`md::lincs`) | B. Hess, H. Bekker, H. J. C. Berendsen, J. G. E. M. Fraaije, J. Comput. Chem. 1997, 18, 1463 |
+| coordination number (`md::cv`) | M. Iannuzzi, A. Laio, M. Parrinello, Phys. Rev. Lett. 2003, 90, 238302 |
+| path collective variables (`md::cv_spec`) | D. Branduardi, F. L. Gervasio, M. Parrinello, J. Chem. Phys. 2007, 126, 054103 |
+| umbrella sampling, WHAM, MBAR (`workflow::umbrella`, `analysis::free_energy`) | G. M. Torrie, J. P. Valleau, J. Comput. Phys. 1977, 23, 187; S. Kumar et al., J. Comput. Chem. 1992, 13, 1011; M. R. Shirts, J. D. Chodera, J. Chem. Phys. 2008, 129, 124105 |
+| Wigner sampling of the initial conditions | M. Hillery, R. F. O'Connell, M. O. Scully, E. P. Wigner, Phys. Rep. 1984, 106, 121 |
+| surface hopping, transport coefficients, and the statistics of a trajectory | [ALGORITHMS_PROVENANCE.md](ALGORITHMS_PROVENANCE.md), "Molecular dynamics" |

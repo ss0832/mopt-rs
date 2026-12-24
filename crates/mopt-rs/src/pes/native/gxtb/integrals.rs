@@ -38,6 +38,8 @@
 //! **Parallelism.** Shell pairs run in parallel (rayon) in fixed chunks whose results are
 //! merged in pair order, so every result is the same for any number of threads.
 //!
+//! Reference: Obara, Saika, J. Chem. Phys. 1986, 84, 3963, doi:10.1063/1.450106.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs 2.2.0).
 //!
 //! This file is part of mopt-rs.
@@ -1808,7 +1810,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// The gate of WP3: overlap, dipole and quadrupole against gxtb-rs for all nine molecules.
+    /// overlap, dipole and quadrupole against gxtb-rs for all nine molecules.
     #[test]
     fn the_integrals_are_those_of_gxtb_rs() {
         for s in cases(&[]) {
@@ -1856,7 +1858,7 @@ pub(crate) mod tests {
                 .map(|c| (quad[c] - qref[c]).abs())
                 .fold(0.0, f64::max);
             eprintln!(
-                "WP3 gate {}: overlap {ds:.2e} dipole {ddip:.2e} quadrupole {dquad:.2e}",
+                "gate {}: overlap {ds:.2e} dipole {ddip:.2e} quadrupole {dquad:.2e}",
                 s.name
             );
             assert!(ddip <= 1e-8, "{}: dipole {ddip:e}", s.name);
@@ -1887,7 +1889,7 @@ pub(crate) mod tests {
                     }
                 }
                 eprintln!(
-                    "WP3 first derivatives {} (moments {moments}): {worst:.2e}",
+                    "first derivatives {} (moments {moments}): {worst:.2e}",
                     s.name
                 );
                 assert!(worst <= 1e-7, "{}: {worst:e}", s.name);
@@ -1931,7 +1933,7 @@ pub(crate) mod tests {
                     }
                 }
                 eprintln!(
-                    "WP3 second derivatives {} (moments {moments}): {worst:.2e}",
+                    "second derivatives {} (moments {moments}): {worst:.2e}",
                     s.name
                 );
                 assert!(worst <= 1e-6, "{}: {worst:e}", s.name);
@@ -1978,7 +1980,7 @@ pub(crate) mod tests {
                     }
                 }
             }
-            eprintln!("WP3 tangents {}: {worst:.2e}", s.name);
+            eprintln!("tangents {}: {worst:.2e}", s.name);
             assert!(worst <= 1e-7, "{}: {worst:e}", s.name);
         }
     }

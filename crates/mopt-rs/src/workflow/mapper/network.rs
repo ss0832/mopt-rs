@@ -114,7 +114,28 @@ impl CrossingKind {
             Self::Meci => "MECI",
         }
     }
+
+    /// The tag of a crossing point of this kind with `order` imaginary modes within the seam:
+    /// `MECP` or `MECI` without any (or not checked); a saddle point on the seam is `SSP`, one
+    /// of order 2 or more `2SSP` to `9SSP`, as `TS`, `2SP`, `3SP` are named on one surface, and
+    /// of order 10 or more `HSSP`.
+    pub fn tag_of_order(self, order: u8) -> &'static str {
+        match order {
+            0 => self.tag(),
+            k => SEAM_SADDLE_TAGS
+                .get(usize::from(k) - 1)
+                .copied()
+                .unwrap_or(HIGH_SEAM_SADDLE_TAG),
+        }
+    }
 }
+
+/// The tags of the saddle points on a seam, by order from 1.
+const SEAM_SADDLE_TAGS: [&str; 9] = [
+    "SSP", "2SSP", "3SSP", "4SSP", "5SSP", "6SSP", "7SSP", "8SSP", "9SSP",
+];
+/// The tag of a saddle point on a seam of order 10 or more.
+const HIGH_SEAM_SADDLE_TAG: &str = "HSSP";
 
 /// What a node is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +150,9 @@ pub enum NodeKind {
         kind: CrossingKind,
         /// The two states, in the order of the states of the run (`states`).
         states: [ElectronicState; 2],
+        /// Its imaginary modes within the seam when it was found: 0, a minimum on the seam (or
+        /// not checked); more, a saddle point on the seam (`SSP`, `2SSP`, ...).
+        order: u8,
     },
     /// A dissociation channel (DC): fragments separated beyond the interaction range
     /// ([`super::channels`]).
@@ -149,12 +173,13 @@ const SADDLE_TAGS: [&str; 10] = [
 ];
 
 impl NodeKind {
-    /// `EQ`, `TS`, `MECP`, `MECI`, `DC`, or `2SP` to `9SP`.
+    /// `EQ`, `TS`, `MECP`, `MECI`, `SSP` and `2SSP`, `3SSP`, ... (saddle points on the seam,
+    /// [`CrossingKind::tag_of_order`]), `DC`, or `2SP` to `9SP`.
     pub fn tag(&self) -> &'static str {
         match self {
             Self::Minimum => "EQ",
             Self::TransitionState => "TS",
-            Self::Crossing { kind, .. } => kind.tag(),
+            Self::Crossing { kind, order, .. } => kind.tag_of_order(*order),
             Self::Dissociated => "DC",
             Self::HigherSaddle { order } => {
                 SADDLE_TAGS[usize::from((*order).min(MAX_TAGGED_ORDER))]
@@ -175,6 +200,18 @@ impl NodeKind {
         }
     }
 
+    /// The order of the tag of a saddle point on a seam (`SSP`, `2SSP`, ...; 10 for `HSSP`),
+    /// `None` for other tags.
+    pub fn order_of_seam_tag(tag: &str) -> Option<u8> {
+        if tag == HIGH_SEAM_SADDLE_TAG {
+            return Some(SEAM_SADDLE_TAGS.len() as u8 + 1);
+        }
+        SEAM_SADDLE_TAGS
+            .iter()
+            .position(|t| *t == tag)
+            .map(|k| k as u8 + 1)
+    }
+
     /// The kind of the tag `2SP` to `9SP`, `None` for other tags.
     pub fn of_saddle_tag(tag: &str) -> Option<Self> {
         (2..=usize::from(MAX_TAGGED_ORDER))
@@ -187,9 +224,20 @@ impl NodeKind {
         matches!(self, Self::TransitionState | Self::HigherSaddle { .. })
     }
 
-    /// Whether `other` is the same kind (crossings of the same kind and states).
+    /// Whether `other` is the same kind (crossings of the same kind and states, whatever their
+    /// order on the seam: one structure is one node).
     pub fn same_kind(&self, other: &Self) -> bool {
-        self == other
+        match (self, other) {
+            (
+                Self::Crossing { kind, states, .. },
+                Self::Crossing {
+                    kind: other_kind,
+                    states: other_states,
+                    ..
+                },
+            ) => kind == other_kind && states == other_states,
+            _ => self == other,
+        }
     }
 }
 
@@ -268,6 +316,9 @@ pub struct Node {
     /// the nodes are told apart by their cores, `docs/source/mapper_design.md`), with their
     /// energies; the node itself is the one of the lowest energy.
     pub environments: Vec<EnvironmentConformer>,
+    /// In the network [`Network::with_bounds`] alone: the path peak that stands for a
+    /// transition state here (index into [`Network::path_peaks`]).
+    pub path_peak: Option<usize>,
     /// Its bond graph, computed when it is first compared.
     graph: OnceLock<BondGraph>,
     /// Its SMILES string, written when it is first asked for.
@@ -292,6 +343,7 @@ impl Node {
             system,
             energy,
             bare_energy: None,
+            path_peak: None,
             free_energy: None,
             frequencies: None,
             frequencies_estimate: false,
@@ -324,8 +376,12 @@ impl Node {
         )
     }
 
-    /// `EQ3`, `TS12`, ... (numbered within its kind).
+    /// `EQ3`, `TS12`, ... (numbered within its kind); `PP3` for a path peak that stands for a
+    /// transition state.
     pub fn label(&self) -> String {
+        if let Some(k) = self.path_peak {
+            return format!("PP{k}");
+        }
         format!("{}{}", self.kind.tag(), self.number)
     }
 
@@ -1147,6 +1203,89 @@ impl Network {
         out
     }
 
+    /// The pairs of nodes (the smaller number first) that a step of `level` joins: by its
+    /// transition state, or by a path peak that stands for one ([`super::peak::Bound`]).
+    pub fn joined_pairs(&self, level: Level) -> std::collections::BTreeSet<[usize; 2]> {
+        let steps = self
+            .ts_edges
+            .iter()
+            .filter(|e| e.level == level)
+            .map(|e| e.ends);
+        let bounds = self
+            .path_peaks
+            .iter()
+            .filter(|p| p.level == level && p.bound.is_some())
+            .filter_map(|p| Some([p.ends[0]?, p.ends[1]?]));
+        steps
+            .chain(bounds)
+            .map(|[a, b]| [a.min(b), a.max(b)])
+            .collect()
+    }
+
+    /// The network with the path peaks that stand for transition states
+    /// ([`super::peak::Bound`]) as transition-state nodes (`PP3`, after all others) and edges:
+    /// what the kinetics and the report read. Their energies are upper bounds. The network
+    /// itself where there are none.
+    pub fn with_bounds(&self) -> MoptResult<std::borrow::Cow<'_, Self>> {
+        use std::borrow::Cow;
+        if self.path_peaks.iter().all(|p| p.bound.is_none()) {
+            return Ok(Cow::Borrowed(self));
+        }
+        let mut out = self.clone();
+        for p in &self.path_peaks {
+            let (Some(b), [Some(from), Some(to)]) = (&p.bound, p.ends) else {
+                continue;
+            };
+            // A transition state between the two, found by another job, is the better one.
+            let searched = |e: &TsEdge| e.ends == [from, to] || e.ends == [to, from];
+            if self
+                .ts_edges
+                .iter()
+                .any(|e| searched(e) && e.level == p.level)
+            {
+                continue;
+            }
+            let mut node = Node::new(
+                NodeKind::TransitionState,
+                p.level,
+                p.system.clone(),
+                b.energy,
+                self.node(from)?.state,
+                Origin::default(),
+            );
+            node.origin.job = p.job;
+            node.path_peak = Some(p.id);
+            // Beside minima with free energies: the larger of their two thermal parts, so that
+            // the barrier stays an upper bound as far as the peak is no looser than both.
+            let thermal = |id: usize| -> Option<f64> {
+                let n = self.nodes.get(id)?;
+                Some(n.free_energy? - n.energy)
+            };
+            node.free_energy = thermal(from)
+                .zip(thermal(to))
+                .map(|(a, b_)| b.energy + a.max(b_));
+            let ts = out.add_node(node)?;
+            out.add_ts_edge(TsEdge {
+                id: 0,
+                level: p.level,
+                ts,
+                ends: [from, to],
+                barriers: [
+                    b.energy - self.node(from)?.energy,
+                    b.energy - self.node(to)?.energy,
+                ],
+                imaginary_wavenumber: None,
+                irc: IrcPath {
+                    sides: b.sides.to_vec(),
+                    file: Some(super::peak::peak_path_file(p.id, self.variables.is_some())),
+                    possible_bifurcations: Vec::new(),
+                },
+                job: p.job,
+            })?;
+        }
+        Ok(Cow::Owned(out))
+    }
+
     /// The nodes joined to `from` by edges of the network at `level`: transition-state edges
     /// (both ends, a transition state at an end included), crossing edges, and barrierless
     /// dissociations; `from` among them.
@@ -1162,6 +1301,11 @@ impl Network {
         for e in self.ts_edges.iter().filter(|e| e.level == level) {
             add(e.ts, e.ends[0]);
             add(e.ts, e.ends[1]);
+        }
+        for p in self.path_peaks.iter().filter(|p| p.level == level) {
+            if let (Some(_), [Some(a), Some(b)]) = (&p.bound, p.ends) {
+                add(a, b);
+            }
         }
         for e in self.crossing_edges.iter().filter(|e| e.level == level) {
             for end in e.ends.iter().flatten() {

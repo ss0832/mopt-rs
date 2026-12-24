@@ -47,7 +47,7 @@ macro_rules! fields {
 }
 
 pub(super) fn optimization(c: &OptmainConfig) -> String {
-    let mut out = fields!(c; inputs, restart_dir, calculator, calculator_options, keep_full_path, state, settings, hisd_mode_kill, model_function, excited_state, initial_hessian, follow, shape_conditions, geometry_info, detect_negative_eigenvalues, debug, variable_cell, cmds, pca, koopman, threads, no_symmetry, frequency_analysis, force_frequency_analysis, frequency, project_gradient, ccqn_bonds, ccqn_product, ccqn_step, biases, bias_options, bias_derivatives, irc, stop_file, final_hessian);
+    let mut out = fields!(c; inputs, restart_dir, calculator, calculator_options, keep_full_path, state, settings, hisd_mode_kill, model_function, excited_state, initial_hessian, follow, shape_conditions, geometry_info, detect_negative_eigenvalues, debug, eda, variable_cell, cmds, pca, koopman, threads, no_symmetry, frequency_analysis, force_frequency_analysis, frequency, project_gradient, ccqn_bonds, ccqn_product, ccqn_step, biases, bias_options, bias_derivatives, irc, stop_file, final_hessian);
     if c.model_function
         .first()
         .is_some_and(|m| m.eq_ignore_ascii_case("bitss"))

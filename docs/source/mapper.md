@@ -114,7 +114,12 @@ higher order (`upward`), or a method of one's own (`python:`). The steps of `afi
      `irc_end_threshold_cm1` is refined as a candidate TS2. A near stop along the path (a local
      minimum of the energy slope below a hundredth of its largest value) is also checked
      for a single negative curvature. In this case the IRC may have left a ridge along its
-     unstable direction and the stored side is cut at TS2.
+     unstable direction and the stored side is cut at TS2. A side whose IRC converged is
+     checked before it is minimized: it ends at TS2 when the mode is that strong, or when the
+     network already has a transition state there (whatever its mode).
+     TS2 is the end only if the path reaches it: it must lie within 0.2 Angstrom (root mean
+     square, superposed) of the point of the path and not more than 1 kJ/mol above it.
+     Otherwise it is followed as a reaction of its own, and the side is minimized as usual.
      TS2 is optimized at order 1, its IRC is run and its ends minimized, and the edge of TS1
      ends at TS2 instead of a minimum (`EQ - TS1 - TS2` with the two products of TS2). Before
      that, a shoulder of the side (a local minimum of the slope of the energy) is minimized
@@ -288,7 +293,7 @@ start.
 - **Missing connections** (`method=connect`): after Carr, Trygubenko, Wales (J. Chem. Phys.
   2005, 122, 234903). The known minima form a complete graph: a pair joined by a transition
   state weighs 0, a pair tried `method_attempts` times (2) is not tried again, and any other
-  pair weighs `D^2`, its distance after the best superposition. Dijkstra's method gives the
+  pair weighs `D^2`, its distance after the best superposition. Dijkstra's method (Numer. Math. 1959, 1, 269) gives the
   path of least weight from the starts to the goal; every pair of it that is not joined yet
   (a gap) is a job: the two-point method `method_path` (`neb`; `method_path_KEY` its settings)
   between the two, every maximum of its path followed to a transition state and its IRC. A
@@ -625,7 +630,67 @@ and it joins nothing. It is no stationary point and nothing was verified about i
 there for a later look or a later search from its structure. `path_peaks.csv` says for every
 record which transition state joins its two ends by now, if one does. The single points of a
 network (`-single_points`) leave the path peaks alone: they stay in the files of the first
-run.
+run. `-remap` with `method_peaks=all` searches transition states from them. The path peaks of
+the next section, which stand for a transition state that was not searched, are used by the
+kinetics and the figures.
+
+### Fewer searches of transition states: `ts_searches`
+
+The transition-state searches and the IRCs (steps 3 and 4) are often the larger part of a job.
+`ts_searches` says for which paths they are made:
+
+| `ts_searches` | What a job does with its path |
+|---|---|
+| `all` (default) | every guess is optimized to a transition state and followed by its IRC |
+| `none` | the minima on both sides of every maximum of the path are optimized, and the exploration goes on from them; no transition state is searched |
+| `unless_fast` | as `all`, but not for a step that its path shows to be fast enough |
+
+A maximum that is not searched is kept as a path peak that **stands for** the transition state
+between its two minima, and so does its path (`paths/PP000000_path.xyz`). The top of the path is
+resolved first with the energies of six more points, half way to the neighbours of the highest
+point three times over; the highest energy, with a parabola through the last three points, is an
+upper bound of the barrier: every path between two minima passes at least as high as the lowest transition state
+between them. Such a peak joins its minima in the figures (dashed, "not searched (upper bound)"),
+in the connection to a goal and in the kinetics, which says that it calculates with a bound; a
+transition state that is found later between the same two minima takes its place.
+
+`unless_fast` leaves out a step when both directions are at least as fast as `fast_rate` (1e6
+1/s) at the temperature of the run, by Eyring's equation with the bound for the barrier:
+
+`E(peak) - E(minimum) <= RT ln(k_B T / (h fast_rate)) - fast_margin_kJmol`
+
+for both minima, after they were optimized. The margin (10 kJ/mol) covers what the points of the
+path still miss of the maximum and what the vibrations change of the barrier. A step at whose ends
+the molecules are apart is always searched, because its rate depends on the concentration.
+At 298.15 K the two default values leave out steps with barriers up to about 29 kJ/mol. Use a
+rate well above that of the slowest step of interest: a step that is only somewhat faster than it
+changes the populations by an error of its barrier.
+
+Twelve jobs from allyl vinyl ether with the built-in g-xTB
+(`examples/quickstart/mapper_claisen`, `max_iterations` 12, 1000 K): the Claisen rearrangement has
+the same barrier with both (52.2 kcal/mol), `unless_fast` took 298 exact Hessians for 342 and 5409
+gradients for 5541, and left out five rotations. Where the other run has the transition state of
+such a step, the bound lies 0.2 to 2.0 kcal/mol above it. For HCN, whose steps are all slow, the
+paths cost more than they saved (145 gradients for 107): the option is for networks with many fast
+steps.
+
+```bash
+cd examples/quickstart/mapper_claisen
+run_mapper allyl_vinyl_ether.xyz -cfg config_mapper_claisen_gxtb.json --max_iter 2 --output_dir paths -map_opt ts_searches=none
+run_mapper -remap paths -cfg config_mapper_claisen_gxtb.json --output_dir searched -map_opt ts_searches=all
+```
+
+The second run searches the transition states that the first left out: `-remap` takes every
+path peak that stands for a transition state as an item, its saved path as the first chain, and
+does steps 2, 3 and 4. Here the two jobs of the first leave three minima and two path peaks
+(1018 gradients, 21 exact Hessians), and the second finds both transition states (924 and 52).
+A job of `ts_searches=none` finds a reaction only where its path really goes over a barrier: a push
+too weak for that ends on the way up, and its log says "0 path peaks between two minima". A search
+of the transition state from the highest point of such a path can still succeed, so `all` finds
+more with weak pushes.
+
+`ts_searches=none` needs a method that makes paths; `addf` and `upward`,
+which make guesses alone, are refused with it.
 
 ### Limits of the search: `max_bond_changes`, `max_species_changes`
 
@@ -678,7 +743,10 @@ transition states of every surface and the crossing points between them.
 ```bash
 # a singlet and a triplet: transition states on both, MECP between them
 run_mapper start.xyz -cfg config.json -map_opt "states=0,1;0,3"
-# the ground state and the first excited state of the singlet: MECI between them
+# the first and the second excited state of the singlet: MECI between them (gfn1xtb)
+run_mapper start.xyz -cfg config.json -map_opt "states=0,1,1;0,1,2"
+# the ground state and the first excited state: MECI between them (gxtb_rs with td_method=mrsf;
+# the Tamm-Dancoff states of gfn0xtb and gfn1xtb do not give this one, excited_states.md)
 run_mapper start.xyz -cfg config.json -map_opt "states=0,1;0,1,1"
 ```
 
@@ -901,6 +969,22 @@ These hold for `run_automecp` and for `run_mapper` with states alike.
   gradients, but its Hessians cost more than the 50 gradients it saves (a Hessian from
   differences of gradients is `6N` of them), so the default has none. A calculator with
   cheap analytic Hessians can ask for them (`"calc_exact_hess": 5`).
+- **Steps within the seam** (from 2.6.0; `crossing_null_space=off` goes back to the projected
+  gradient in all coordinates). The mean energy is minimized in the null space of the branching
+  plane and the gap is closed by a Newton step along the difference gradient, so that the gap
+  is not one of the forces that shape the Hessian. Seven MECPs of small molecules with g-xTB
+  (`optmain -mf opt_mesx`, [optimization.md](optimization.md)) took 436 gradients instead of
+  1054, both from the unit matrix. In the two examples of the quickstart (`run_automecp`, g-xTB, the whole run):
+
+  | example | `crossing_null_space=off` | on (the default) |
+  |---|---|---|
+  | O2 + ethylene | 1804 gradients, no crossing point | 1031 gradients, both crossing points (13.1 and 25.9 kcal/mol) |
+  | O2 + benzene | 1104 gradients, the MECP at 49.9 kcal/mol | 1092 gradients, the same MECP |
+
+  A method without a Hessian, coordinates other than Cartesian, and a variable cell take the
+  projected gradient. Earlier second-order searches of crossing points: Anglada, Bofill, J. Comput.
+  Chem. 1997, 18, 992; Sicilia, Blancafort, Bearpark, Robb, J. Chem. Theory Comput. 2008, 4, 257
+  (the list in [optimization.md](optimization.md)).
 - **Two states with the same gradient.** The gradient projection needs the direction of
   `g_1 - g_2`. Where its norm is below 1e-8 Hartree/Bohr the two states run parallel, no
   direction closes their gap, and the search stops with an error that says so (before, the
@@ -938,15 +1022,36 @@ These hold for `run_automecp` and for `run_mapper` with states alike.
   crossing point. One or more: a saddle point on the seam; the point is kept in the network,
   but the tables, the pages and `automecp_summary.csv` call it a saddle point on the seam
   with the count, and a warning goes to the console, `mopt.log` and the notes of the report.
-  Nothing descends along the seam from it: to go on, displace the structure along the
-  imaginary mode within the seam (`freqmain` at the structure writes the mode) and optimize
-  the crossing point again from there (`optmain -mf opt_mesx` or `opt_meci`). The result is
+  Its name says its order on the seam, as `TS`, `2SP`, `3SP` do on one surface: `SSP0` (seam
+  saddle point) with one imaginary mode within the seam, `2SSP0`, `3SSP0`, ... with two, three,
+  ..., `HSSP0` with ten or more; `SSP` is a name of mopt-rs. Whether it joins two states of
+  different spin or charge (MECP) or two roots of one spin (MECI) stands in the column `kind` of
+  `automecp_summary.csv` and in `crossing_kind` of the network file (before 2.6.0 such a point
+  was called `MECP0` or `MECI0`, and networks written then keep those names). The result is
   `seam_imaginary_modes` and `seam_check` (`checked`, or why not) of the crossing edge in the
   network files, and the columns of the same names in the tables. The cost is the Hessians of
   both states at every accepted point, plus four evaluations of both states for an MECI; they
   are counted with the other evaluations. `crossing_seam_check=off` (`-map_opt` of either
   command) switches the check off: the points are then `not checked`, as where the analysis
   cannot be done (a variable cell; an error of the analysis, which is named).
+- **Down the seam from a saddle point on it (from 2.6.0; on by default in `run_automecp`, off in
+  `run_mapper`).** With `crossing_mode_kill=on` (`mapper_settings`, `-map_opt`), or `mode_kill` in
+  the step of the crossing searches (`step2_settings` of `run_automecp`, `step3_settings` of
+  `run_mapper`; `"mode_kill": false` there switches it off in `run_automecp`), a search that ends
+  at a saddle point on the seam goes on: the structure is moved by 0.1 Bohr along
+  every imaginary mode within the seam, to the side on which the mean energy of the two states
+  descends, and the crossing point is optimized again with an exact Hessian at the start. The
+  modes are orthogonal to the branching plane, so that the displaced structure is on the seam to
+  first order. This is repeated until the end is a minimum on the seam, at most ten times. Every
+  saddle point on the way stays in the network with its own meta-IRC, beside the crossing point
+  the search ends at; an end that is again a saddle point and not lower than the one before is
+  left out, and the search ends with a warning. It needs the check within the seam
+  (`crossing_seam_check`), and is not done with constraints or on a variable cell (a warning says
+  so). `optmain -mf opt_mesx|opt_meci -modekill` does the same for one structure
+  (`optimization.md`). It works alike for an MECP and an MECI; for an MECI the vibrations within
+  the seam are an estimate (the curvature of the coupling of the two roots is left out), and so is
+  the number of the imaginary ones, by which the point is named and left. The crossing of singlet and triplet N2O with linear atoms is a `2SSP`: both
+  bends lower it.
 - **The free energy of a crossing point (on by default, 2.4.1).** A minimum-energy crossing
   point is the bottleneck of a step between its two states, and in non-adiabatic transition
   state theory the density of states there is that of the `3N - 7` modes within the seam,
@@ -1033,6 +1138,18 @@ numbers of atoms of the settings are those of the core, in the order of the whol
   `method=nanoreactor`, `entrance_structures`, `states`, `ts_conformers`. Dissociation
   channels are off (a core sits in its environment).
 
+A complete example is `examples/quickstart/mapper_oniom_water`: the Claisen rearrangement of allyl vinyl
+ether (14 atoms, built-in g-xTB) among ten water molecules (GFN-FF), two jobs, 14 minutes on 4 threads:
+
+```bash
+run_mapper mapper_oniom_water/ether_water.xyz -cfg mapper_oniom_water/config_mapper_oniom_gxtb.json
+```
+
+It finds the chair transition state (593i cm^-1, C-O 1.88 and C-C 2.26 Angstrom) whose IRC joins the ether
+and 4-pentenal: barrier 29.8 kcal/mol from the ether, reaction energy -25.1 kcal/mol. The other
+minimum is the ether as it was optimized from the input. The forces of the environment are cheap but
+many: 46132 microiterations in 1368 relaxations.
+
 An example that the tests run (`tests/cli_mapper_oniom.rs`): vinyl alcohol on GFN1-xTB with
 two water molecules on GFN-FF, one of them donating a hydrogen bond to the oxygen. The AFIR
 push between the CH2 carbon and the hydrogen of the hydroxy group meets the rotation of the
@@ -1053,8 +1170,9 @@ optimizations, the vibrations, and the IRC leave out. The nanoreactor is off in 
 
 A minimum that came apart in its cell is a dissociation channel (`DC`): where its molecules in
 contact (two atoms closer than the sum of their van der Waals radii and `channel_margin`, with
-the images of the cell) no longer span the periodic directions of the cell, as when a pull or a
-stretch of the cell leaves layers, chains, or molecules with vacuum between them. The test is
+the images of the cell) no longer span the directions that those of the inputs span (three for a
+crystal, two for a slab with vacuum above it), as when a pull or a stretch of the cell leaves
+layers, chains, or molecules with vacuum between them, or a molecule leaves a surface. The test is
 the dimension of the network of contacts: the rank of the lattice translations of its closed
 paths (3 for a molecular crystal, 2 for layers, 1 for chains, 0 for separate molecules). The
 node keeps its structure and its enthalpy (its parts are periodic themselves and are not
@@ -1062,7 +1180,7 @@ optimized apart, unlike the fragments of an isolated system), says what it came 
 the same node when the structure is found again, and is not explored. It is kept even where
 imaginary modes remain (the minimization does not displace it along them; its wavenumbers,
 imaginary ones included, go onto the node): such a structure is a minimum of the cell it was
-pulled into, or a flat saddle point of it (user, 2026-11-20). `channels=false` keeps such
+pulled into, or a flat saddle point of it. `channels=false` keeps such
 structures as minima.
 
 With `"variable_cell": true` in `step1_settings` (with `variable_cell_pressure` in GPa and
@@ -1102,8 +1220,9 @@ hop at 0.528 eV in a fixed cell, 0.452 eV with the cell relaxed at zero pressure
 With `"cell_pushes": true` every minimum also has tasks that push the cell itself: each
 periodic lattice vector (`a`, `b`, `c`), and the distance between the tips of each two (`ab`,
 `bc`, `ca`), compressed with `afir_gamma_kJmol` and stretched with its negative: the artificial
-force on the origin and the tips of the lattice vectors of `optmain -vc_afir` (Takagi et al.),
-which Kondo, Hasegawa, and Maeda put on the translation vectors of molecular crystals beside
+force on the origin and the tips of the lattice vectors of `optmain -vc_afir` (M. Takagi et al., Phys.
+Rev. B 2017, 95, 184110),
+which S. Kondo, T. Hasegawa, and S. Maeda (Bull. Chem. Soc. Jpn. 2026, 99, uoag012) put on the translation vectors of molecular crystals beside
 the pushes of the molecules. The atoms follow the cell; the path of the push is handled as that
 of a push of atoms. Forces on the cell in the step settings (`-vc_afir`) are refused (the tasks
 are the pushes), and a variable cell is refused on an ONIOM surface (ONIOM has no stress). In a
@@ -1164,6 +1283,42 @@ the calculators of `mopt_rs.calculators`, for example); the calculations of the 
 journal, and the restart are the mapper's. Methods of Python classes run from the commands of
 the Python package; the command line of the Rust binary refuses them with that reason.
 `tests/test_mapper_plugin.py` runs the class above on the Muller-Brown surface.
+
+### A rule of one's own for the next minimum: `priority=python:MODULE:CLASS`
+
+`priority` chooses the minimum that the next job starts from. A class written outside mopt-rs
+can do it:
+
+```python
+# my_rules.py, importable from where run_mapper runs
+class FewestVisits:
+    def __init__(self, settings, temperature):   # {"window": "0.02"} from priority_window=0.02
+        self.window = float(settings.get("window", "0.02"))
+
+    def select(self, candidates, state):         # the id of a candidate, or None: the run ends
+        lowest = min(c["energy"] for c in candidates)
+        near = [c for c in candidates if c["energy"] < lowest + self.window]
+        return min(near, key=lambda c: (c["visits"], c["energy"]))["id"]
+```
+
+```text
+run_mapper start.xyz -cfg config.json -map_opt priority=python:my_rules:FewestVisits priority_window=0.02
+```
+
+A candidate is a minimum with tasks left: the dictionary of a node (above) with `visits` (jobs
+started from it) and `untried` (tasks left). `state` has `job` (the number of the job), `edges`
+(the transition states with the `ends` they join and their `barriers`), and `random`, a number
+in [0, 1) of the generator of the run, which makes a random choice repeatable by `rng_seed`.
+The answer may also be a dictionary with `node`, `scores` (one number per candidate, written to
+`queue_priority.log`) and `reason` (a line of the log).
+
+`priority=pareto` is built in: the next minimum is drawn from the Pareto front, the minima that no
+other beats in all of `priority_objectives` (`energy,visits,untried` by default; also `links`,
+the transition states that join a minimum). It needs no weight between low energy and
+novelty, which the temperature of `boltzmann` is. On allyl vinyl ether (GFN0-xTB, 16 jobs, five
+values of `rng_seed`) it found 13.4 minima and 13.2 transition states on average with 7519
+gradients, `boltzmann` 13.0 and 12.8 with 7851: no clear difference. `mopt_rs.mapper_plugins.Pareto` is the same rule
+as a Python class, to start from.
 
 ### Plain variables
 
@@ -1234,6 +1389,7 @@ point of higher order of the first network is one job:
 | Item of the first network | Its job |
 |---|---|
 | a transition state | the minimum of its first end on the new surface, the structures of its path file (minimum to minimum, at most 60) and the minimum of its second end are the first chain of `method_path` (`neb`; `method_path_KEY` its settings, as for `method=connect`); every maximum of the relaxed chain is optimized to a transition state and followed by its IRC, the ends minimized. `-map_opt method_path=none`: no chain, its transition state is the guess (also when the chain gives no maximum) |
+| a path peak that stands for a transition state (`ts_searches`), with `method_peaks=all` also every other path peak | as for a transition state, with the path of the peak; `method_path=none`: the maxima of the saved path are the guesses |
 | a crossing point (MECP, MECI) | refined on the gradient projection of its two states from its structure, then the meta-IRC on each state and the minimization of its end |
 | a saddle point of order 2 or more | optimized at its order from its structure and descended from (`higher_saddles=on`; without it these items are left out, with a warning) |
 
@@ -1247,8 +1403,7 @@ first network did not have) is kept.
 
 Not everything comes through on another surface, least of all on a real molecule: a minimum
 that is no minimum there, a transition state whose barrier is gone, a crossing point of states
-that no longer cross. What does not come through is left out and the run goes on (user
-request, 2026-11-19):
+that no longer cross. What does not come through is left out and the run goes on:
 
 - a minimum that does not converge to a minimum, or whose minimization fails (an SCF that
   does not converge): no node, a warning of the network, and the items it was an end of run
@@ -1675,6 +1830,16 @@ surface this cheap is bound by the journal; an expensive one is not.
 
 ## Files
 
+**The directory of a job goes when the job is done** (`-map_opt job_files=remove`, the default
+from 2.6.0). `jobs/job_000003/` has the trajectory of every stage and the bands of every NEB
+iteration, by far the largest part of a run. When the results of the job are in
+`reaction_network.json`, `structures/` and `paths/` (their files are read back first), the
+directory is removed. Its page stays as `jobs/job_000003.html`, its log as `jobs/job_000003.log`,
+and the imaginary modes as `structures/TS000004_mode.molden`. A job that did not end keeps
+its directory for `--restart`. `job_files=keep_failed` keeps the directories of failed jobs,
+`job_files=keep` all of them; the rows of `jobs/job_000003/...` below are then there also after
+the job.
+
 Everything of a run is in its run directory, under fixed names:
 
 | File | Content |
@@ -1693,7 +1858,7 @@ Everything of a run is in its run directory, under fixed names:
 | `species.csv`, `species_ts.csv` | the chemical species with the lowest minimum of each, and for every two species the lowest of the transition states that join conformers of them (its barriers from the lowest conformers, the number of transition states): the network of the energy profile of the species (see "The report"), written with the page from the nodes it shows. Not for plain variables |
 | `jobs/job_000003/steps.csv` | one row per frame across the ordered stage trajectories, numbered from 1: `frame,label,energy_hartree,biased_energy_hartree` (the energy in Hartree without the bias potentials, and with them where the search has them; older runs have no fourth column, and their pages have one curve). Contains the AFIR optimization, pair-search evaluations, TS optimizations and IRC branches as they run. Replaying an interrupted job starts its table and stage index together. |
 | `jobs/job_000003/ts_modes.csv`, `ts_mode_TS4.molden` | the imaginary mode of every transition state the job added (from the Hessian of the start of its IRC): `node,label,wavenumber_cm1,file`, and a Molden file with the structure and the mode (`[FREQ]`, `[FR-COORD]`, `[FR-NORM-COORD]`; [vibrations.md](vibrations.md), "Molden files"), which Molden, Jmol, Avogadro and the like animate; the page of the job animates it (20 frames, the atom that moves most 0.3 Angstrom at the turning points). Runs before 2.4.0 wrote `ts_mode_TS4.xyz`, an animation, which the page still reads |
-| `queue_populations.json` | the populations of the last choice of the kinetic priority (see "Populations" in "The report") |
+| `queue_populations.json` | the populations of the last choice of the kinetic priority, and after the exploration those of the whole network (see "Populations" in "The report") |
 | `jobs/job_000003/<search>_001/` | NEB energy, force and path-length tables and `path_ITR_<iteration>_neb/` files as in AutoTS. Each variable-cell image has its own lattice. Repeated searches keep separate numbered directories. |
 | `jobs/job_000003.log` | the log of a job as it runs: its start, the optimizations and IRCs it ran, its end |
 | `jobs/job_000003/` | with `addf` and `nanoreactor`: the files of the searches of the job and their full logs (`addf.log`, `addf_paths.csv`, `ADD_<k>_trajectory.xyz`, `TSpoints.xyz`; the files of the two-point method of a reaction) |
@@ -1781,7 +1946,8 @@ with the files of the run directory where they are there).
 ## The report
 
 `mapper_report.html` is one file that loads nothing from elsewhere (light and dark themes). It
-is written after the inputs, after jobs, and at the end; after a job only when writing it has
+is written after the inputs, after jobs, and always once at the end, when every other file of the
+run is written (also of a run that was interrupted or stopped with an error); after a job only when writing it has
 taken less than a twentieth of the time since the last one, so that the report costs at most
 about 5 % of a run. `run_mapper --report RUN_DIR` writes it again from the files of a run that
 ended, was stopped, or is still running, without computing anything; the settings of the page
@@ -1944,15 +2110,23 @@ The page has:
   that network, the ratio of the products under kinetic control). The populations at the time
   given are those of RCMC with the ends absorbing and with the reverse reactions out of them, every
   state of the network is listed, the populations against `log10(t)` are drawn (reversible), and the
-  CSV has them. "Into the kinetics" of a path or of a profile adds its start and end there. On the
-  whole network (every minimum an end, so that every link is kept) the populations are those of the
-  kinetic priority of the run at its time and temperature: the same contraction;
+  CSV has them. "Into the kinetics" of a path or of a profile adds its start and end there. "Network: whole" takes every state that a start reaches, with all its links, and needs no end (up
+  to 800 states; `run_kinetics -solver rcmc` has no such limit): the populations are those of the
+  kinetic priority of the run at its time and temperature, the same contraction, but that the page
+  also takes the last step of a part of the network, after which nothing is left to react, at the
+  time in which what it eliminates relaxes; at a very long time the populations are those of
+  equilibrium. The table "Superstates" is the clustering that the contraction gives: the states that
+  change into each other within about the time given are one superstate, named by the state that
+  is left of it, with its population, its lowest energy, how fast it is left and where to. An
+  eliminated state is counted where it goes first with the largest probability (the column of
+  `B = K_TS (-K_SS)^-1`); the text says how many stand between superstates (below 90 %). A longer
+  time joins more. "Colour: superstates (RCMC)" shows them in the figures;
 - the network analysis (see "Network analyses" below): transition path theory from a start to an
   end set of minima (committors, reactive fluxes, rate, selectivity, the pathways of the net flux,
   the most probable paths with their energetic span, the populations and degrees of rate control
   at a time), the slow relaxations and the metastable sets of PCCA+, and clusters by barriers;
   "Colour" above the figures colours the map and the graph by the clusters (with a slider of the
-  threshold), the metastable sets, or the committor, and "Energies" there shows the free energies
+  threshold), the metastable sets, the superstates of RCMC, or the committor, and "Energies" there shows the free energies
   instead of the electronic ones where every minimum shown has one;
 - the tables of the minima (populations, see "Populations" below; highest point on the way
   from the lowest),
@@ -2007,8 +2181,10 @@ point has its free energy from the vibrations within its seam; a transition stat
 Hessian, or a crossing point without the check within its seam, has none): with any saddle point
 without one they take the electronic energies, the page starts on them and says why, and on
 "Energies: free" the links without a free energy are left out. The energies along an IRC are
-electronic: on "Energies: free" the charts of the IRC say so, and a path is drawn from the free
-energies of its minima and saddle points.
+electronic: on "Energies: free" the curve of an IRC is still that of the electronic energies,
+laid at the free energy of the start of the path, and the free energies of the minima and the
+transition states are drawn as levels on it. A link without a stored path is drawn straight, and
+the page says so.
 
 With scripts the section begins with what it found in words ("In short": the rates there and
 back, where the reaction ends, the widest pathway, the step that controls the rate, the
@@ -2078,7 +2254,11 @@ pass by many orders of magnitude; a rate twenty orders below the others keeps it
 number of sets proposed is that of the largest ratio of a rate to the one before it, and PCCA+
 (Röblitz and Weber 2013) gives the membership of every minimum in every set, with the
 occupation of the sets and the rates between them (the coarse-grained generator);
-`pcca_sets=M` takes another number.
+`pcca_sets=M` takes another number. The sets are metastable states only where the relaxations
+inside them are much faster than those between them, so the page says "These sets are not
+metastable states" and why where the ratio of the two rates is below 10, where the crispness is
+below 0.9, or where a rate of the coarse-grained generator comes out negative (no jump process
+between the sets has such rates); the sets are then a grouping of the minima and no more.
 
 **Clusters by barriers.** The merges of the minima by the links in the order of their heights
 (single linkage), by the energy of the transition state (the superbasins of the disconnectivity
@@ -2113,7 +2293,7 @@ string of every minimum in its column `smiles`:
    H, N, P, S, O); an atom that lacks bonds after that is written as a radical;
 4. a tetrahedral centre of four different neighbours gets its mark (`@`, `@@`) from the
    coordinates, in the order its neighbours are written in;
-5. the string is canonical: the heavy atoms are ordered by the colours of a Weisfeiler-Lehman
+5. the string is canonical: the heavy atoms are ordered by the colours of a Weisfeiler-Leman
    refinement, every atom of a colour that several share is tried as the first of them, and
    the smallest string of all orders is taken (at most 720 orders per molecule).
 
@@ -2180,7 +2360,8 @@ Boltzmann ones stand in a second column. A kinetics of the run is
   populations of the states at the time of interest to `queue_populations.json` beside
   `queue_priority.log` (`solver`, `score`, `time_s`, `temperature_K`, `job`: the job the
   choice was for, `jobs`: the jobs the network had, and `states` with `node`, `label`,
-  `population`).
+  `population`). When the exploration ends, the same kinetics is solved once more for the whole
+  network (`at_end`), and the last page shows it.
 
 With both, the page takes the kinetics of the larger network (that at the end on a tie);
 `-report_opt populations=` chooses `kinetics` (the end), `queue`, `boltzmann`, or `auto` (the
@@ -2202,10 +2383,21 @@ takes that temperature for its Boltzmann populations and its analyses, whatever
 `-report_opt temperature` says (the page notes that it was not used). The run writes the
 conditions to `free_energy_conditions.json` in its directory (`run_mapper --report` reads them;
 for a run before 2.4.1, `-temperature` of its command line and `temperature_K`, `pressure_Pa`,
-`concentration_molL` of its settings file, else 300 K and 101325 Pa). On "Energies: free" the
-temperatures of the page (the kinetics of the paths, the transition path theory) are held at
-those conditions and say so; the time stays free. On "Energies: electronic" they can be
-changed.
+`concentration_molL` of its settings file, else 300 K and 101325 Pa). On "Energies: free" the page starts at those conditions, and "T (K)" beside it, the kinetics of the paths and the
+transition path theory take any other temperature: `G(T) = G(T0) - (T - T0) S`, with the entropy S
+of every node at the temperature T0 of the run, which the page holds. The enthalpy and the entropy
+are taken as constant (their heat capacity is left out: `Cp (T - T0)^2 / 2 T0`, about 0.03 kcal/mol
+for water 50 K away; of a barrier only the difference counts), and the page says so. At T0 the
+free energies are those of the run. Where a node with a free energy has no vibrations in the files,
+the temperature stays that of the run.
+
+**Saving everything.** "Save all structures and paths (.zip)" above the figures saves one archive of
+what the page holds: `EQ/`, `TS/`, `PP/` (path peaks that stand for transition states) and
+`other/` (a file per node), `IRC/` (the paths, at most 30
+frames each), `all_EQ.xyz`, `all_TS.xyz`, `nodes.csv` (the energies), `edges.csv` (what joins what)
+and `README.txt`, which lists what the page does not hold. `run_mapper --export RUN_DIR` writes the
+same archive (`mapper_structures.zip` in that directory) from the files of the run, with every path
+in full.
 
 The settings of the page (`-report_opt KEY=VALUE`): `unit` (kcal, kj, ev, hartree),
 `temperature` (298.15 K), `energy_window` (none), `max_minima` (all), `figure_minima`,
@@ -2420,3 +2612,27 @@ These are named in the code and refused with a message (exit code 2) when they a
 - on an ONIOM surface: what [An ONIOM surface](#an-oniom-surface) lists;
 - bias potentials and constraints in the step settings;
 - `ts_conformers=on` and `entrance_structures` in a run of several states (`states`).
+
+## References
+
+Of the analyses of the report; the searches are cited where they are described.
+
+- Maps: L. van der Maaten, G. Hinton, *J. Mach. Learn. Res.* 2008, 9, 2579 (t-SNE); L.
+  McInnes, J. Healy, J. Melville, arXiv:1802.03426 (2018) (UMAP); C. M. Bishop, M. Svensén, C.
+  K. I. Williams, *Neural Comput.* 1998, 10, 215, doi:10.1162/089976698300017953 (generative
+  topographic mapping); W. S. Torgerson, *Psychometrika* 1952, 17, 401,
+  doi:10.1007/BF02288916, J. C. Gower, *Biometrika* 1966, 53, 325,
+  doi:10.1093/biomet/53.3-4.325 (multidimensional scaling), and *Biometrika* 1968, 55, 582,
+  doi:10.1093/biomet/55.3.582 (a point added to a map).
+- Layout of the network: T. M. J. Fruchterman, E. M. Reingold, *Softw. Pract. Exp.* 1991, 21,
+  1129, doi:10.1002/spe.4380211102.
+- Shortest paths: E. W. Dijkstra, *Numer. Math.* 1959, 1, 269, doi:10.1007/BF01386390; J. Y.
+  Yen, *Manage. Sci.* 1971, 17, 712, doi:10.1287/mnsc.17.11.712.
+- Energetic span: S. Kozuch, S. Shaik, *Acc. Chem. Res.* 2011, 44, 101, doi:10.1021/ar1000956.
+- Metastable sets (PCCA+): S. Röblitz, M. Weber, *Adv. Data Anal. Classif.* 2013, 7, 147,
+  doi:10.1007/s11634-013-0134-6.
+- Committors and flows: P. Metzner, C. Schütte, E. Vanden-Eijnden, *Multiscale Model. Simul.*
+  2009, 7, 1192, doi:10.1137/070699500.
+- Rate constant matrix contraction: Y. Sumiya, Y. Nagahata, T. Komatsuzaki, T. Taketsugu, S.
+  Maeda, *J. Phys. Chem. A* 2015, 119, 11641, doi:10.1021/acs.jpca.5b09447; S. Iwata, T. Oki,
+  S. Sakaue, *SIAM J. Sci. Comput.* 2026, 48, A261, doi:10.1137/24M1668639.

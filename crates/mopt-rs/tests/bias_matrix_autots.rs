@@ -133,8 +133,11 @@ fn context_with(name: &str, text: &str, settings: &str) {
             let b = bias_energy(&flag, &arguments, &sys);
             // On Lennard-Jones layers alone the ONIOM energy is that of the whole system, so
             // the same checks hold with ONIOM microiterations.
+            // There the energy and the file can come from two relaxations of the environment,
+            // which agree to their tolerance.
+            let same = if name == "oniom" { 1e-7 } else { 1e-9 };
             assert!(
-                (ts.energy - lj).abs() < 1e-9,
+                (ts.energy - lj).abs() < same,
                 "{cell}: {} against {lj}",
                 ts.energy
             );

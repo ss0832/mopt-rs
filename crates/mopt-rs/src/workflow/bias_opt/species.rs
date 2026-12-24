@@ -122,6 +122,9 @@ pub struct Ranked {
     pub row_norms: Vec<f64>,
 }
 
+/// What the name of a table begins with that is built into mopt-rs.
+pub const BUILTIN: &str = "builtin:";
+
 /// Every order of `0..n` (Heap's algorithm).
 fn permutations(n: usize) -> Vec<Vec<usize>> {
     let mut out = Vec::new();
@@ -194,6 +197,40 @@ impl SpeciesTable {
             species.push((name, values));
         }
         Self::new(parameters, species)
+    }
+
+    /// The table `source`: one that is built into mopt-rs (`builtin:phosphines`), or a file
+    /// relative to `base`.
+    pub fn named(source: &str, base: &Path) -> MoptResult<Self> {
+        match source.strip_prefix(BUILTIN) {
+            Some(name) => Self::builtin(name)
+                .map(|(table, _)| Self::parse(table))
+                .unwrap_or_else(|| {
+                    Err(MoptError::config(format!(
+                        "no table '{name}' is built in (there is: {BUILTIN}phosphines)"
+                    )))
+                }),
+            None => Self::read(&base.join(source)),
+        }
+    }
+
+    /// The text of the built-in table `name`, and that of the parameters without one of their
+    /// data each.
+    fn builtin(name: &str) -> Option<(&'static str, &'static str)> {
+        (name == "phosphines").then_some((
+            include_str!("../model_ligand/phosphines.csv"),
+            include_str!("../model_ligand/phosphines_left_out.csv"),
+        ))
+    }
+
+    /// The parameters of the built-in table `source` without one of their data each; `None` for a
+    /// file.
+    pub fn builtin_left_out(source: &str) -> MoptResult<Option<Self>> {
+        source
+            .strip_prefix(BUILTIN)
+            .and_then(Self::builtin)
+            .map(|(_, left_out)| Self::parse(left_out))
+            .transpose()
     }
 
     /// Read the file `path`.

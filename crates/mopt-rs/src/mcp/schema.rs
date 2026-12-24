@@ -24,7 +24,7 @@
 use std::collections::BTreeMap;
 
 use super::inputs;
-use super::protocol::{object, text};
+use super::protocol::{count, object, text};
 use crate::cli::option::CliOption;
 use crate::core_infra::arg_parser::ArgArity;
 use crate::core_infra::json::JsonValue;
@@ -51,7 +51,8 @@ pub const JOB_TOOLS: [&str; 8] = [
 ];
 /// Names of the tools of the components answered by the server itself (the others are those
 /// of [`super::compute::TOOLS`]).
-pub const COMPONENT_TOOLS: [&str; 4] = [
+pub const COMPONENT_TOOLS: [&str; 5] = [
+    "find_property",
     "list_commands",
     "command_help",
     "list_calculators",
@@ -467,7 +468,73 @@ pub fn job_tools() -> Vec<JsonValue> {
 /// The tools of the components (`commands` for the names of `command_help`).
 pub fn component_tools(commands: CommandTable<'_>) -> Vec<JsonValue> {
     let names: Vec<JsonValue> = commands.iter().map(|(n, _, _, _)| text(n)).collect();
+    let string = |what: &str| object([("type", text("string")), ("description", text(what))]);
     vec![
+        tool(
+            "find_property",
+            "What to run for a question about chemistry (energies, geometries, vibrations, free \
+             energies, barriers, orbital energies, charges, bond strengths, conformers, \
+             interaction energies, spin states, ...): the tools to call with their arguments, the \
+             files with the answer, how to read it, and what to be careful about. Give the \
+             question in the words of the user (English or Japanese), or a property by its name; \
+             without either, the list of the properties.",
+            vec![
+                (
+                    "question",
+                    object([
+                        ("type", text("string")),
+                        ("maxLength", count(super::properties::LONGEST_QUESTION)),
+                        (
+                            "description",
+                            text("The question, e.g. How strong is the C-O bond of ethanol?"),
+                        ),
+                    ]),
+                ),
+                (
+                    "property",
+                    string("A property by its name (from other_properties)."),
+                ),
+                (
+                    "structure",
+                    string("The structure it is about: an xyz file under the root."),
+                ),
+                (
+                    "second_structure",
+                    string(
+                        "The second structure, e.g. the product of a reaction (the same atoms in \
+                         the same order).",
+                    ),
+                ),
+                (
+                    "smiles",
+                    string("The SMILES of the molecule, where there is no structure yet."),
+                ),
+                (
+                    "calculator",
+                    string("The calculator (-os); the default is the built-in g-xTB, gxtb."),
+                ),
+                (
+                    "charge",
+                    object([
+                        ("type", text("integer")),
+                        ("description", text("Total charge, where it is not 0.")),
+                    ]),
+                ),
+                (
+                    "multiplicity",
+                    object([
+                        ("type", text("integer")),
+                        ("minimum", JsonValue::Number(1.0)),
+                        (
+                            "description",
+                            text("Spin multiplicity 2S + 1, where it is not 1."),
+                        ),
+                    ]),
+                ),
+            ],
+            &[],
+            true,
+        ),
         tool(
             "list_commands",
             "The commands of mopt-rs with whether they are implemented, their features, their \
@@ -692,6 +759,6 @@ mod tests {
             .get("description")
             .and_then(JsonValue::as_str)
             .unwrap();
-        assert!(d.contains("fischerd3old"), "{d}");
+        assert!(d.contains(crate::model_hessian::DEFAULT_MODEL), "{d}");
     }
 }

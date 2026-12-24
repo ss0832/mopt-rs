@@ -12,6 +12,9 @@
 //! [`super::rmsd_metadynamics::RmsdMetadynamics`]; `confsearch` runs it with the dynamics of
 //! `md`.
 //!
+//! Reference: Laio, Parrinello, Proc. Natl. Acad. Sci. U.S.A. 2002, 99, 12562,
+//! doi:10.1073/pnas.202427399.
+//!
 //! MultiOptPy: `Potential/gaussian_potential.py:GaussianPotential`.
 //!
 //! This file is part of mopt-rs.

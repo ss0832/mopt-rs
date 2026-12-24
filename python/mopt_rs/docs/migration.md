@@ -95,7 +95,7 @@ mopt-rs internal coordinates, so existing thresholds keep their meaning.
 
 ### CCQN transition-state search (`-opt ccqn`)
 
-Cone-shaped constrained quasi-Newton method of Wu and Wang (J. Chem. Theory Comput. 2025), not
+Cone-shaped constrained quasi-Newton method of Wu and Wang (J. Chem. Theory Comput. 2025, 21, 9054), not
 present in MultiOptPy. While the quasi-Newton Hessian is positive definite, the step solves
 eqn (9) (lowest point of the quadratic model on the sphere `||s|| = Delta` inside the cone around
 the reaction-coordinate axis `e`) with the augmented Lagrangian method of Algorithm 1; once the

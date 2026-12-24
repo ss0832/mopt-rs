@@ -50,7 +50,7 @@ use crate::opt::cell::VariableCell;
 use crate::opt::cell_constraints::cell_constraints;
 use crate::opt::vector_constraints::VectorConstraintSet;
 use crate::path::band::machine::{ChainRelaxation, ChainReport, ChainSettings, ImageValue};
-use crate::path::band::redistribute::bezier_by_spacing;
+use crate::path::band::redistribute::{bezier_by_spacing, chain_length, refuse_endless};
 use crate::path::band::surrogate::Features;
 use crate::path::band::ChainKind;
 use crate::path::interp::FirstPath;
@@ -353,6 +353,7 @@ impl<'a> CellChainSurface<'a> {
             None
         };
         let mut gradient = v.slope;
+        let mut held = None;
         if let Some(shared) = &self.constraints {
             let set = shared
                 .lock()
@@ -365,6 +366,7 @@ impl<'a> CellChainSurface<'a> {
                     .context(format!("the constraints of image {index}"))?;
                 gradient = frame.project(&gradient);
                 hessian = hessian.map(|h| frame.step_hessian(&h));
+                held = (frame.basis.ncols() > 0).then_some(frame.basis);
             }
         }
         Ok((
@@ -372,6 +374,7 @@ impl<'a> CellChainSurface<'a> {
                 energy: v.biased,
                 gradient,
                 hessian,
+                held,
             },
             v.enthalpy,
         ))
@@ -428,7 +431,11 @@ impl ChainSurface for CellChainSurface<'_> {
         // asks for its structures in order or two states learn from point to point.
         let independent = !self.calc.evaluates_in_order() && self.states.is_none();
         let found: Vec<MoptResult<(ImageValue, f64)>> = if images.len() > 1 && independent {
-            images.par_iter().map(one).collect()
+            let batch = crate::core_infra::batch::Batch::new();
+            images
+                .par_iter()
+                .map(|image| batch.run(|| one(image)))
+                .collect()
         } else {
             images.iter().map(one).collect()
         };
@@ -498,11 +505,9 @@ pub fn cell_chain<'a>(
     let mut notes = Vec::new();
     if let Some(distance) = config.bezier_spacing {
         let before = chain.len();
-        chain = bezier_by_spacing(
-            &chain,
-            distance * Units::ANGSTROM_TO_BOHR,
-            ChainKind::Variables,
-        );
+        let bohr = distance * Units::ANGSTROM_TO_BOHR;
+        refuse_endless(chain_length(&chain, ChainKind::Variables), bohr)?;
+        chain = bezier_by_spacing(&chain, bohr, ChainKind::Variables);
         notes.push(format!(
             "The first chain is put on the Bezier curve of its {before} images (-ndb \
              {distance}): {} images.",

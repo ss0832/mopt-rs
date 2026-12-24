@@ -57,7 +57,7 @@ struct PythonSurface {
 
 impl PythonSurface {
     fn value(&self, x: &[f64], index: Option<usize>, hessian: bool) -> MoptResult<MicroEval> {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let f = self.function.bind(py);
             let value = match index {
                 Some(i) => f.call1((x, i, hessian))?,
@@ -114,6 +114,7 @@ impl ChainSurface for PythonSurface {
             energy: v.energy,
             gradient: v.gradient,
             hessian: v.hessian,
+            held: None,
         })
     }
 }
@@ -154,7 +155,7 @@ fn relax_environment<'py>(
     settings.rms_tolerance = tolerance;
     settings.mode_kill.enabled = mode_kill;
     let result = py
-        .allow_threads(|| relax(&problem, &initial, &settings))
+        .detach(|| relax(&problem, &initial, &settings))
         .map_err(err)?;
     let d = PyDict::new(py);
     d.set_item("positions", result.y)?;
@@ -188,7 +189,7 @@ impl Calculator for FunctionCalculator {
     fn evaluate(&self, sys: &MolecularSystem, req: &EvalRequest) -> MoptResult<EvalOutput> {
         let x: Vec<f64> = sys.coords_flat_bohr().iter().copied().collect();
         let index = self.image.load(Ordering::SeqCst);
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let value = self
                 .function
                 .bind(py)
@@ -390,7 +391,7 @@ fn observe_band(
         keep.after_iteration(report, machine)?;
     }
     if let Some(callback) = observer {
-        let stop: bool = Python::with_gil(|py| {
+        let stop: bool = Python::attach(|py| {
             callback
                 .call1(
                     py,
@@ -668,7 +669,7 @@ impl StructureBand<'_> {
                     ));
                 }
                 let calc: Box<dyn Calculator> = Box::new(FunctionCalculator {
-                    function: Python::with_gil(|py| function.clone_ref(py)),
+                    function: Python::attach(|py| function.clone_ref(py)),
                     image: Arc::clone(&image),
                     rigid_body_invariant: self.rigid_body_invariant,
                 });
@@ -732,6 +733,9 @@ impl StructureBand<'_> {
             .with_excited_state(config.excited_state);
         if let Some(shared) = &shared {
             surface = surface.with_constraints(Arc::clone(shared));
+        }
+        if rigid && template.active_cell().is_none() {
+            surface = surface.turning_about(&settings.fixed_components);
         }
         if !config.model_function.is_empty() {
             let (spec, root) = (config.model_function.clone(), config.excited_state);
@@ -891,7 +895,7 @@ impl StructureBand<'_> {
                 start: first.clone(),
                 electrons: false,
                 calc: Box::new(FunctionCalculator {
-                    function: Python::with_gil(|py| function.clone_ref(py)),
+                    function: Python::attach(|py| function.clone_ref(py)),
                     image: Arc::clone(&image),
                     rigid_body_invariant: self.rigid_body_invariant,
                 }),
@@ -950,7 +954,7 @@ impl StructureBand<'_> {
                         .iter()
                         .map(|x| map.system(x).map(|s| s.coords_flat_bohr()))
                         .collect::<MoptResult<Vec<_>>>()?;
-                    let stop: bool = Python::with_gil(|py| {
+                    let stop: bool = Python::attach(|py| {
                         callback
                             .call1(
                                 py,
@@ -1053,7 +1057,7 @@ impl VariableBand<'_> {
         };
         let function = match &self.surface {
             BandSurface::Function(f) => Some(PythonSurface {
-                function: Python::with_gil(|py| f.clone_ref(py)),
+                function: Python::attach(|py| f.clone_ref(py)),
                 dimension,
                 analytic: false,
             }),

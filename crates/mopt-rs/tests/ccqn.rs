@@ -276,6 +276,8 @@ fn argon_minimum(criteria: ConvergenceCriteria) -> MolecularSystem {
             methods: vec!["rsirfo_bfgs".into()],
             criteria,
             max_iterations: 500,
+            // Which saddle a search from here reaches depends on the last digits of the minimum.
+            start_from_model: false,
             ..OptimizerSettings::default()
         },
         argon_cluster(),

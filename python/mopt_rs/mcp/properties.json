@@ -1,0 +1,1500 @@
+{
+ "about": "What to run for a chemical property, and where the answer stands: the recipes of the MCP tool find_property (both servers). words: what a question about it contains, in lower case (English and Japanese). In arguments, {structure}, {second_structure}, {smiles} and {calculator} are replaced by the arguments of the tool; {stepN:PATTERN} is the path of that file of the job of step N.",
+ "default_calculator": "gxtb",
+ "properties": [
+  {
+   "id": "structure",
+   "title": "Structure from a SMILES or a name",
+   "words": [
+    "smiles",
+    "build",
+    "draw",
+    "3d structure",
+    "coordinates of",
+    "make a molecule",
+    "構造を作",
+    "立体構造",
+    "座標",
+    "分子を作"
+   ],
+   "needs": [
+    "smiles"
+   ],
+   "steps": [
+    {
+     "tool": "moledit",
+     "arguments": {
+      "INPUT": [
+       "smiles",
+       "{smiles}"
+      ],
+      "output": "molecule.xyz"
+     },
+     "read": [
+      {
+       "file": "molecule.xyz",
+       "what": "a structure built from the SMILES and relaxed with a force field"
+      }
+     ]
+    }
+   ],
+   "answer": "Write the SMILES of the molecule from its name yourself, and state it to the user, who can check it. The structure is a start for the other properties, not a result.",
+   "notes": [
+    "Optimize the structure (optmain) before any property is read from it."
+   ]
+  },
+  {
+   "id": "geometry",
+   "title": "Optimized geometry: bond lengths, angles, point group",
+   "words": [
+    "geometry",
+    "optimize",
+    "optimise",
+    "optimization",
+    "optimisation",
+    "equilibrium structure",
+    "bond length",
+    "bond distance",
+    "bond angle",
+    "dihedral angle",
+    "point group",
+    "symmetry",
+    "最適化",
+    "安定構造",
+    "平衡構造",
+    "結合長",
+    "結合距離",
+    "結合角",
+    "二面角",
+    "点群",
+    "対称性"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}"
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the optimized structure (Angstrom)"
+      },
+      {
+       "file": "energy_profile.csv",
+       "what": "the energy (Hartree) of every iteration; the last line is the final one"
+      },
+      {
+       "file": "symmetry.txt",
+       "what": "the point group"
+      },
+      {
+       "file": "mopt.log",
+       "what": "'converged!!!' where the optimization converged"
+      }
+     ]
+    }
+   ],
+   "answer": "Compute distances and angles from the coordinates of *_optimized.xyz.",
+   "notes": [
+    "Report no geometry of a run without 'converged!!!' in mopt.log as an optimized one.",
+    "The numbers belong to the conformer of the input; for a flexible molecule search the conformers first (property conformers)."
+   ]
+  },
+  {
+   "id": "energy",
+   "title": "Energy of a given structure",
+   "words": [
+    "energy",
+    "single point",
+    "total energy",
+    "electronic energy",
+    "エネルギー",
+    "一点計算",
+    "全エネルギー"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "single_point",
+     "arguments": {
+      "structure": "{structure}",
+      "calculator": "{calculator}"
+     },
+     "read": []
+    }
+   ],
+   "answer": "energy_hartree of the answer. A total energy alone has no chemical meaning: compare it with that of another structure of the same atoms.",
+   "notes": [
+    "Take every energy of a difference with the same calculator and settings; energies of different methods do not compare."
+   ]
+  },
+  {
+   "id": "reaction_energy",
+   "title": "Reaction energy, enthalpy and free energy; relative stability",
+   "words": [
+    "reaction energy",
+    "reaction enthalpy",
+    "reaction free energy",
+    "heat of reaction",
+    "exothermic",
+    "endothermic",
+    "exergonic",
+    "endergonic",
+    "thermodynamic",
+    "more stable",
+    "stability",
+    "isomer",
+    "equilibrium constant",
+    "proton affinity",
+    "pka",
+    "反応熱",
+    "反応エネルギー",
+    "反応エンタルピー",
+    "発熱",
+    "吸熱",
+    "安定性",
+    "どちらが安定",
+    "異性体",
+    "平衡定数",
+    "プロトン親和力"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}",
+      "frequency_analysis": true
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the optimized structure (Angstrom)"
+      },
+      {
+       "file": "energy_profile.csv",
+       "what": "the energy (Hartree) of every iteration; the last line is the final one"
+      },
+      {
+       "file": "thermochemistry.txt",
+       "what": "zero-point energy, enthalpy, entropy and Gibbs free energy (Hartree) at the temperature and pressure of the run"
+      },
+      {
+       "file": "normal_modes.txt",
+       "what": "vibrations"
+      }
+     ]
+    }
+   ],
+   "answer": "Run the step for every reactant and product by itself; the reaction enthalpy (free energy) is the sum over the products minus the sum over the reactants of 'Total enthalpy' ('Total Gibbs free energy'), times 627.51 for kcal/mol. K = exp(-dG/RT) with the free energies in the standard state of the question. A proton has no electronic energy (enthalpy 2.5 RT, 1.48 kcal/mol at 298 K).",
+   "notes": [
+    "Take every energy of a difference with the same calculator and settings; energies of different methods do not compare.",
+    "A frequency below zero (imaginary) in normal_modes.txt says that the structure is no minimum.",
+    "The numbers belong to the conformer of the input; for a flexible molecule search the conformers first (property conformers).",
+    "The free energies are those of an ideal gas at the pressure of the run; for a solution at 1 mol/L give concentration=1. A pKa needs a solvation model, which the built-in methods do not have."
+   ]
+  },
+  {
+   "id": "thermochemistry",
+   "title": "Zero-point energy, enthalpy, entropy, heat capacity, Gibbs free energy",
+   "words": [
+    "gibbs",
+    "free energy",
+    "enthalpy",
+    "entropy",
+    "heat capacity",
+    "zero-point",
+    "zero point",
+    "zpe",
+    "thermochemistry",
+    "自由エネルギー",
+    "エンタルピー",
+    "エントロピー",
+    "熱容量",
+    "零点",
+    "ゼロ点",
+    "熱化学"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}",
+      "frequency_analysis": true
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the optimized structure (Angstrom)"
+      },
+      {
+       "file": "energy_profile.csv",
+       "what": "the energy (Hartree) of every iteration; the last line is the final one"
+      },
+      {
+       "file": "thermochemistry.txt",
+       "what": "zero-point energy, enthalpy, entropy and Gibbs free energy (Hartree) at the temperature and pressure of the run"
+      },
+      {
+       "file": "normal_modes.txt",
+       "what": "vibrations"
+      }
+     ]
+    }
+   ],
+   "answer": "Read the lines of thermochemistry.txt; temperature (K) and pressure (Pa) are arguments of optmain.",
+   "notes": [
+    "A frequency below zero (imaginary) in normal_modes.txt says that the structure is no minimum.",
+    "The numbers belong to the conformer of the input; for a flexible molecule search the conformers first (property conformers).",
+    "Low frequencies are treated with the quasi-harmonic correction of Grimme (frequency_correction_method)."
+   ]
+  },
+  {
+   "id": "vibrations",
+   "title": "Vibrational frequencies",
+   "words": [
+    "vibration",
+    "vibrational",
+    "frequency",
+    "frequencies",
+    "infrared",
+    "raman",
+    "normal mode",
+    "ir spectrum",
+    "振動",
+    "赤外",
+    "基準振動",
+    "ラマン",
+    "波数"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}",
+      "frequency_analysis": true,
+      "infrared": true
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the optimized structure (Angstrom)"
+      },
+      {
+       "file": "energy_profile.csv",
+       "what": "the energy (Hartree) of every iteration; the last line is the final one"
+      },
+      {
+       "file": "normal_modes.txt",
+       "what": "'Freq [cm^-1]': the harmonic frequencies, with reduced masses, force constants and displacements"
+      },
+      {
+       "file": "infrared.csv",
+       "what": "wavenumber (cm^-1) and infrared intensity (km/mol) of every mode"
+      },
+      {
+       "file": "*.molden",
+       "what": "the modes for a viewer; moledit draws the spectrum from it"
+      }
+     ]
+    }
+   ],
+   "answer": "Report the frequencies of normal_modes.txt as harmonic ones; which bond a mode belongs to is seen from its displacements.",
+   "notes": [
+    "A frequency below zero (imaginary) in normal_modes.txt says that the structure is no minimum.",
+    "The infrared intensities are those of the harmonic approximation; Raman activities are not computed. With a calculator other than the built-in g-xTB and GFN methods leave infrared out."
+   ]
+  },
+  {
+   "id": "frontier_orbitals",
+   "title": "HOMO, LUMO, gap; ionization energy, electron affinity, hardness, electrophilicity",
+   "words": [
+    "homo",
+    "lumo",
+    "orbital energy",
+    "orbital energies",
+    "band gap",
+    "homo-lumo",
+    "gap",
+    "ionization",
+    "ionisation",
+    "electron affinity",
+    "electronegativity",
+    "hardness",
+    "electrophilicity",
+    "chemical potential",
+    "イオン化",
+    "電子親和力",
+    "電気陰性度",
+    "軌道エネルギー",
+    "ギャップ",
+    "硬さ",
+    "求電子性"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}"
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the optimized structure (Angstrom)"
+      },
+      {
+       "file": "energy_profile.csv",
+       "what": "the energy (Hartree) of every iteration; the last line is the final one"
+      }
+     ]
+    },
+    {
+     "tool": "run_descriptors",
+     "arguments": {
+      "INPUT": [
+       "{step1:*_optimized.xyz}"
+      ],
+      "othersoft": "{calculator}"
+     },
+     "read": [
+      {
+       "file": "descriptors_global.csv",
+       "what": "homo, lumo, gap, ionization_potential, electron_affinity, chemical_potential, hardness, electrophilicity in Hartree and eV"
+      },
+      {
+       "file": "descriptors_atoms.csv",
+       "what": "charges, Fukui functions"
+      }
+     ]
+    }
+   ],
+   "answer": "Read descriptors_global.csv. The ionization energy and the electron affinity are vertical (from the energies with one electron less or more at the same structure).",
+   "notes": [
+    "Orbital energies depend on the method much more than ionization energies do.",
+    "A negative electron affinity says that the anion is not bound; its value has no physical meaning then."
+   ]
+  },
+  {
+   "id": "charges",
+   "title": "Atomic charges and bond orders",
+   "words": [
+    "atomic charge",
+    "partial charge",
+    "charges",
+    "mulliken",
+    "loewdin",
+    "bond order",
+    "wiberg",
+    "mayer",
+    "polar bond",
+    "電荷",
+    "部分電荷",
+    "結合次数",
+    "分極"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}"
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the optimized structure (Angstrom)"
+      },
+      {
+       "file": "energy_profile.csv",
+       "what": "the energy (Hartree) of every iteration; the last line is the final one"
+      }
+     ]
+    },
+    {
+     "tool": "run_descriptors",
+     "arguments": {
+      "INPUT": [
+       "{step1:*_optimized.xyz}"
+      ],
+      "othersoft": "{calculator}"
+     },
+     "read": [
+      {
+       "file": "descriptors_atoms.csv",
+       "what": "mulliken, lowdin and eeqbc charges of the atoms (e)"
+      },
+      {
+       "file": "descriptors_bonds.csv",
+       "what": "Mayer and Wiberg bond orders"
+      }
+     ]
+    }
+   ],
+   "answer": "Read the columns of the two files; the atoms are numbered as in the structure, from 1.",
+   "notes": [
+    "Atomic charges are no observables: name the scheme with the numbers and compare within one scheme only."
+   ]
+  },
+  {
+   "id": "reactive_sites",
+   "title": "Reactive sites: where an electrophile, nucleophile or radical attacks",
+   "words": [
+    "reactive site",
+    "where does",
+    "attack",
+    "nucleophilic",
+    "electrophilic",
+    "fukui",
+    "regioselectivity",
+    "site selectivity",
+    "反応点",
+    "反応部位",
+    "求核",
+    "福井関数",
+    "位置選択",
+    "どこに反応"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}"
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the optimized structure (Angstrom)"
+      },
+      {
+       "file": "energy_profile.csv",
+       "what": "the energy (Hartree) of every iteration; the last line is the final one"
+      }
+     ]
+    },
+    {
+     "tool": "run_descriptors",
+     "arguments": {
+      "INPUT": [
+       "{step1:*_optimized.xyz}"
+      ],
+      "othersoft": "{calculator}"
+     },
+     "read": [
+      {
+       "file": "descriptors_atoms.csv",
+       "what": "f_plus (attack of a nucleophile), f_minus (attack of an electrophile), f_zero (radical), dual (f_plus - f_minus)"
+      }
+     ]
+    }
+   ],
+   "answer": "The atom with the largest f_plus takes a nucleophile, that with the largest f_minus an electrophile.",
+   "notes": [
+    "Fukui functions are an estimate from the molecule alone. Compare the barriers of the ways (property reaction_barrier) for a statement on selectivity."
+   ]
+  },
+  {
+   "id": "dipole",
+   "title": "Dipole and quadrupole moment",
+   "words": [
+    "dipole",
+    "quadrupole",
+    "polarity",
+    "polar molecule",
+    "双極子",
+    "四極子",
+    "極性"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}"
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the optimized structure (Angstrom)"
+      },
+      {
+       "file": "energy_profile.csv",
+       "what": "the energy (Hartree) of every iteration; the last line is the final one"
+      }
+     ]
+    },
+    {
+     "tool": "run_descriptors",
+     "arguments": {
+      "INPUT": [
+       "{step1:*_optimized.xyz}"
+      ],
+      "othersoft": "{calculator}",
+      "desc": [
+       "dipole",
+       "quadrupole"
+      ]
+     },
+     "read": [
+      {
+       "file": "descriptors_extended.csv",
+       "what": "dipole (x, y, z, total) in Debye, quadrupole in Debye Angstrom"
+      }
+     ]
+    }
+   ],
+   "answer": "The row 'dipole,,total' in Debye.",
+   "notes": [
+    "The dipole moment of an ion depends on the origin of the coordinates."
+   ]
+  },
+  {
+   "id": "aromaticity",
+   "title": "Aromaticity of rings",
+   "words": [
+    "aromatic",
+    "aromaticity",
+    "homa",
+    "antiaromatic",
+    "nics",
+    "芳香族",
+    "芳香性",
+    "反芳香"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}"
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the optimized structure (Angstrom)"
+      },
+      {
+       "file": "energy_profile.csv",
+       "what": "the energy (Hartree) of every iteration; the last line is the final one"
+      }
+     ]
+    },
+    {
+     "tool": "run_descriptors",
+     "arguments": {
+      "INPUT": [
+       "{step1:*_optimized.xyz}"
+      ],
+      "othersoft": "{calculator}",
+      "desc": [
+       "aromaticity",
+       "mci",
+       "pdi"
+      ]
+     },
+     "read": [
+      {
+       "file": "descriptors_extended.csv",
+       "what": "homa and other indices from the bond lengths, and electron delocalization indices (mci, pdi), one row per ring"
+      }
+     ]
+    }
+   ],
+   "answer": "HOMA is 1 for a fully aromatic ring and about 0 for one without aromaticity.",
+   "notes": [
+    "NICS (magnetic shielding) is not available."
+   ]
+  },
+  {
+   "id": "sterics",
+   "title": "Size of ligands and substituents: cone angle, buried volume, Sterimol",
+   "words": [
+    "steric",
+    "sterics",
+    "bulky",
+    "bulkiness",
+    "cone angle",
+    "buried volume",
+    "sterimol",
+    "tolman",
+    "かさ高",
+    "立体障害",
+    "円錐角",
+    "埋没体積"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}"
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the optimized structure (Angstrom)"
+      },
+      {
+       "file": "energy_profile.csv",
+       "what": "the energy (Hartree) of every iteration; the last line is the final one"
+      }
+     ]
+    },
+    {
+     "tool": "run_descriptors",
+     "arguments": {
+      "INPUT": [
+       "{step1:*_optimized.xyz}"
+      ],
+      "othersoft": "{calculator}",
+      "desc": [
+       "sterics"
+      ]
+     },
+     "read": [
+      {
+       "file": "descriptors_extended.csv",
+       "what": "the values of each descriptor"
+      }
+     ]
+    }
+   ],
+   "answer": "The descriptors around a metal are chosen by themselves. For a bond of a substituent give desc_sterimol=['A-B'], for a cone angle on given atoms desc_on=['cone_angle:METAL;DONOR;ATOMS'] (atoms from 1).",
+   "notes": [
+    "Without a metal atom desc_on or desc_sterimol has to name the atoms."
+   ]
+  },
+  {
+   "id": "bond_strength",
+   "title": "Bond dissociation energies",
+   "words": [
+    "bond strength",
+    "how strong",
+    "bond energy",
+    "bond dissociation",
+    "bde",
+    "weakest bond",
+    "strongest bond",
+    "homolysis",
+    "heterolysis",
+    "break a bond",
+    "bond breaks",
+    "結合エネルギー",
+    "結合解離",
+    "結合の強さ",
+    "弱い結合",
+    "切れやすい"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "run_bde",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}"
+     },
+     "read": [
+      {
+       "file": "bde.csv",
+       "what": "De, D0, dH and dG (kcal/mol) of every bond"
+      },
+      {
+       "file": "bde_report.html",
+       "what": "the same on the structure"
+      }
+     ]
+    }
+   ],
+   "answer": "dH_kcal_mol at 298 K is what tables call the bond dissociation enthalpy. bonds=['1-2'] restricts the run to given bonds; heterolytic=true adds the ionic cleavages.",
+   "notes": [
+    "The numbers belong to the conformer of the input; for a flexible molecule search the conformers first (property conformers).",
+    "The bonds of a ring are not cut into two fragments."
+   ]
+  },
+  {
+   "id": "conformers",
+   "title": "Conformers and their populations",
+   "words": [
+    "conformer",
+    "conformation",
+    "conformational",
+    "rotamer",
+    "boltzmann",
+    "lowest energy structure",
+    "flexible",
+    "配座",
+    "コンフォマー",
+    "立体配座",
+    "回転異性体",
+    "ボルツマン",
+    "最安定構造"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "confsearch",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}",
+      "confsearch_options": [
+       "method=torsion"
+      ],
+      "max_samples": 30
+     },
+     "read": [
+      {
+       "file": "conformers.csv",
+       "what": "rank, relative energy (kcal/mol), Boltzmann weight at 298.15 K, degeneracy"
+      },
+      {
+       "file": "ensemble.txt",
+       "what": "averages over the ensemble"
+      },
+      {
+       "file": "*_EQ*.xyz",
+       "what": "the structures, numbered by the column eq"
+      }
+     ]
+    }
+   ],
+   "answer": "The lowest row of conformers.csv; use its structure for the other properties.",
+   "notes": [
+    "max_samples is the number of trials: more for more rotatable bonds. mopt.log says how many trials did not converge."
+   ]
+  },
+  {
+   "id": "rotation_barrier",
+   "title": "Energy along a bond length, an angle or a torsion",
+   "words": [
+    "scan",
+    "rotation barrier",
+    "rotational barrier",
+    "torsion",
+    "torsional",
+    "potential energy curve",
+    "dissociation curve",
+    "回転障壁",
+    "スキャン",
+    "ねじれ",
+    "ポテンシャル曲線"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "relaxedscan",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}",
+      "scan_tgt": [
+       "dihedral",
+       "A,B,C,D",
+       "0,180"
+      ],
+      "number_of_samples": 13
+     },
+     "read": [
+      {
+       "file": "*_scan_energy_profile_*.csv",
+       "what": "the energy (Hartree) at every value of the coordinate, all else relaxed"
+      }
+     ]
+    }
+   ],
+   "answer": "The highest minus the lowest energy times 627.51 is the barrier in kcal/mol, to the width of the steps. Replace A,B,C,D by the atoms (from 1); 'bond','A,B','1.0,3.0' (Angstrom) and 'angle','A,B,C','90,180' work alike.",
+   "notes": [
+    "The exact top is a saddle point: optimize the highest point with saddle_order=1 (property transition_state)."
+   ]
+  },
+  {
+   "id": "transition_state",
+   "title": "Transition state from a guess",
+   "words": [
+    "transition state",
+    "saddle point",
+    "imaginary frequency",
+    "activated complex",
+    "遷移状態",
+    "鞍点",
+    "虚振動"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}",
+      "saddle_order": 1,
+      "calc_exact_hess": 5,
+      "frequency_analysis": true
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the saddle point"
+      },
+      {
+       "file": "normal_modes.txt",
+       "what": "one frequency below zero, whose displacement is the reaction"
+      },
+      {
+       "file": "thermochemistry.txt",
+       "what": "zero-point energy, enthalpy, entropy and Gibbs free energy (Hartree) at the temperature and pressure of the run"
+      }
+     ]
+    },
+    {
+     "tool": "ircmain",
+     "arguments": {
+      "INPUT": [
+       "{step1:*_optimized.xyz}"
+      ],
+      "othersoft": "{calculator}"
+     },
+     "read": [
+      {
+       "file": "irc_energies_gradients.csv",
+       "what": "the energy along the path"
+      },
+      {
+       "file": "irc_structures.xyz",
+       "what": "the path; its first and last structures lead to the two minima"
+      }
+     ]
+    }
+   ],
+   "answer": "A transition state has exactly one frequency below zero, and the ends of its IRC, optimized, are the reactant and the product meant.",
+   "notes": [
+    "Without a guess use the property reaction_barrier."
+   ]
+  },
+  {
+   "id": "reaction_barrier",
+   "title": "Reaction barrier and mechanism between a reactant and a product",
+   "words": [
+    "barrier",
+    "activation energy",
+    "activation",
+    "reaction path",
+    "mechanism",
+    "kinetics of",
+    "how fast",
+    "rate-determining",
+    "活性化エネルギー",
+    "活性化",
+    "障壁",
+    "反応経路",
+    "反応機構",
+    "律速",
+    "反応座標"
+   ],
+   "needs": [
+    "structure",
+    "second_structure"
+   ],
+   "steps": [
+    {
+     "tool": "ieipmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}",
+       "{second_structure}"
+      ],
+      "othersoft": "{calculator}",
+      "opt_method": [
+       "gsm"
+      ]
+     },
+     "read": [
+      {
+       "file": "*_ts_guess.xyz",
+       "what": "an estimate of the transition state"
+      },
+      {
+       "file": "*_path.xyz",
+       "what": "the path between the two"
+      }
+     ]
+    },
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{step1:*_ts_guess.xyz}"
+      ],
+      "othersoft": "{calculator}",
+      "saddle_order": 1,
+      "calc_exact_hess": 5,
+      "frequency_analysis": true
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the transition state"
+      },
+      {
+       "file": "normal_modes.txt",
+       "what": "exactly one frequency below zero"
+      },
+      {
+       "file": "thermochemistry.txt",
+       "what": "zero-point energy, enthalpy, entropy and Gibbs free energy (Hartree) at the temperature and pressure of the run"
+      }
+     ]
+    },
+    {
+     "tool": "ircmain",
+     "arguments": {
+      "INPUT": [
+       "{step2:*_optimized.xyz}"
+      ],
+      "othersoft": "{calculator}"
+     },
+     "read": [
+      {
+       "file": "irc_structures.xyz",
+       "what": "the path down to both sides"
+      },
+      {
+       "file": "irc_energies_gradients.csv",
+       "what": "its energies"
+      }
+     ]
+    },
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}",
+      "frequency_analysis": true
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the optimized structure (Angstrom)"
+      },
+      {
+       "file": "energy_profile.csv",
+       "what": "the energy (Hartree) of every iteration; the last line is the final one"
+      },
+      {
+       "file": "thermochemistry.txt",
+       "what": "zero-point energy, enthalpy, entropy and Gibbs free energy (Hartree) at the temperature and pressure of the run"
+      }
+     ]
+    }
+   ],
+   "answer": "The barrier is the energy ('Total Gibbs free energy' for the free energy) of the transition state of step 2 minus that of the reactant of step 4, times 627.51 for kcal/mol. Step 3 shows that the transition state joins the two minima.",
+   "notes": [
+    "The atoms have the same order in both structures.",
+    "Take every energy of a difference with the same calculator and settings; energies of different methods do not compare.",
+    "For unknown products or several steps run run_mapper, which explores the network of reactions from one structure."
+   ]
+  },
+  {
+   "id": "rate_constant",
+   "title": "Rate constant and half-life",
+   "words": [
+    "rate constant",
+    "half-life",
+    "half life",
+    "eyring",
+    "arrhenius",
+    "turnover",
+    "速度定数",
+    "半減期",
+    "反応速度",
+    "アイリング"
+   ],
+   "needs": [
+    "network"
+   ],
+   "steps": [
+    {
+     "tool": "run_kinetics",
+     "arguments": {
+      "INPUT": [
+       "a network file of run_mapper, or a JSON file of minima and transition states"
+      ]
+     },
+     "read": [
+      {
+       "file": "rates.csv",
+       "what": "the rate constants of every step (1/s)"
+      },
+      {
+       "file": "populations.csv",
+       "what": "the populations in time"
+      }
+     ]
+    }
+   ],
+   "answer": "For one step without any further calculation: k = (kB T/h) exp(-dG/RT), kB T/h = 6.21e12 1/s at 298.15 K, with the free energy of activation of the property reaction_barrier; the half-life is ln 2 / k.",
+   "notes": [
+    "An error of 1.4 kcal/mol in the barrier is a factor of 10 in the rate at room temperature: give the rate with its uncertainty."
+   ]
+  },
+  {
+   "id": "interaction_energy",
+   "title": "Interaction energy between molecules and its parts",
+   "words": [
+    "interaction energy",
+    "binding energy",
+    "hydrogen bond",
+    "noncovalent",
+    "non-covalent",
+    "dimer",
+    "complexation",
+    "energy decomposition",
+    "eda",
+    "dispersion",
+    "electrostatic",
+    "相互作用",
+    "水素結合",
+    "結合エネルギー分解",
+    "二量体",
+    "分散力",
+    "静電"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}"
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the complex"
+      }
+     ]
+    },
+    {
+     "tool": "edamain",
+     "arguments": {
+      "INPUT": [
+       "{step1:*_optimized.xyz}"
+      ],
+      "othersoft": "{calculator}",
+      "eda": [
+       "auto"
+      ]
+     },
+     "read": [
+      {
+       "file": "eda.csv",
+       "what": "strain, interaction and total binding energy, and the electrostatic, exchange-repulsion, orbital and dispersion parts of the interaction (kcal/mol)"
+      }
+     ]
+    }
+   ],
+   "answer": "Read eda.csv; the parts add up to the interaction energy. eda=['1-3','4-6'] names the fragments where 'auto' (the separate molecules) is not meant.",
+   "notes": [
+    "How the interaction is split depends on the scheme; the terms are given with the built-in g-xTB only.",
+    "Charged fragments need eda_charges."
+   ]
+  },
+  {
+   "id": "excited_states",
+   "title": "Excited states, absorption",
+   "words": [
+    "excited state",
+    "excitation",
+    "absorption",
+    "uv",
+    "uv-vis",
+    "visible spectrum",
+    "colour",
+    "color",
+    "photo",
+    "fluorescence",
+    "励起",
+    "吸収",
+    "紫外",
+    "可視",
+    "色",
+    "蛍光",
+    "光化学"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}"
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the optimized structure (Angstrom)"
+      },
+      {
+       "file": "energy_profile.csv",
+       "what": "the energy (Hartree) of every iteration; the last line is the final one"
+      }
+     ]
+    },
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{step1:*_optimized.xyz}"
+      ],
+      "othersoft": "gfn1xtb",
+      "excited_state": 1,
+      "NSTEP": 1
+     },
+     "read": [
+      {
+       "file": "excitations.txt",
+       "what": "excitation energies in eV and cm^-1 at the structure given"
+      }
+     ]
+    }
+   ],
+   "answer": "The energies of excitations.txt; the wavelength in nm is 1239.84 / (energy in eV).",
+   "notes": [
+    "The built-in gfn1xtb gives singlets of closed-shell molecules for tests of methods, not for predictions. For numbers that count use a program with TDDFT (othersoft pyscf with a functional and a basis set, where it is installed).",
+    "The built-in g-xTB has no excited states."
+   ]
+  },
+  {
+   "id": "spin_states",
+   "title": "Spin states: singlet-triplet gap, ground-state multiplicity",
+   "words": [
+    "spin state",
+    "triplet",
+    "singlet",
+    "singlet-triplet",
+    "multiplicity",
+    "high spin",
+    "low spin",
+    "diradical",
+    "radical",
+    "スピン状態",
+    "三重項",
+    "一重項",
+    "多重度",
+    "高スピン",
+    "低スピン",
+    "ラジカル"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}",
+      "spin_multiplicity": 1
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the optimized structure (Angstrom)"
+      },
+      {
+       "file": "energy_profile.csv",
+       "what": "the energy (Hartree) of every iteration; the last line is the final one"
+      }
+     ]
+    },
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}",
+      "spin_multiplicity": 3
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the optimized structure (Angstrom)"
+      },
+      {
+       "file": "energy_profile.csv",
+       "what": "the energy (Hartree) of every iteration; the last line is the final one"
+      }
+     ]
+    }
+   ],
+   "answer": "The difference of the last energies (last line of energy_profile.csv, column raw, Hartree) times 27.2114 is the adiabatic gap in eV. Metal complexes have more candidates (1, 3, 5 or 2, 4, 6).",
+   "notes": [
+    "Take every energy of a difference with the same calculator and settings; energies of different methods do not compare.",
+    "Spin gaps are sensitive to the method."
+   ]
+  },
+  {
+   "id": "spin_crossing",
+   "title": "Crossing point between two spin states",
+   "words": [
+    "minimum energy crossing",
+    "mecp",
+    "crossing point",
+    "intersystem crossing",
+    "spin-forbidden",
+    "conical intersection",
+    "交差点",
+    "項間交差",
+    "スピン禁制",
+    "円錐交差"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "optmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}",
+      "model_function": [
+       "opt_mesx",
+       "0",
+       "3"
+      ]
+     },
+     "read": [
+      {
+       "file": "*_optimized.xyz",
+       "what": "the crossing point of lowest energy"
+      },
+      {
+       "file": "surface_components.csv",
+       "what": "the energies of the two states"
+      }
+     ]
+    }
+   ],
+   "answer": "Both energies agree at the end; the height above the minimum of the lower state is the barrier of the spin-forbidden step.",
+   "notes": [
+    "model_function holds the charge and the multiplicity of the second state."
+   ]
+  },
+  {
+   "id": "electron_transfer",
+   "title": "Electron transfer: reorganization energy, coupling, rate",
+   "words": [
+    "electron transfer",
+    "reorganization energy",
+    "reorganisation energy",
+    "marcus",
+    "electronic coupling",
+    "charge transfer rate",
+    "hopping",
+    "電子移動",
+    "再配列エネルギー",
+    "マーカス",
+    "電子的結合"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "etmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}"
+     },
+     "read": [
+      {
+       "file": "mopt.log",
+       "what": "the reorganization energy, the coupling and the rate constant"
+      }
+     ]
+    }
+   ],
+   "answer": "See command_help of etmain: the donor, the acceptor and their charges have to be named.",
+   "notes": [
+    "The default is without solvent; dielectric options are in the help."
+   ]
+  },
+  {
+   "id": "dynamics",
+   "title": "Molecular dynamics at a temperature",
+   "words": [
+    "molecular dynamics",
+    "dynamics",
+    "trajectory",
+    "simulate",
+    "simulation",
+    "diffusion",
+    "分子動力学",
+    "トラジェクトリ",
+    "シミュレーション",
+    "拡散"
+   ],
+   "needs": [
+    "structure"
+   ],
+   "steps": [
+    {
+     "tool": "mdmain",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "othersoft": "{calculator}",
+      "NSTEP": 2000,
+      "temperature": 300
+     },
+     "read": [
+      {
+       "file": "*_traj.xyz",
+       "what": "the trajectory"
+      },
+      {
+       "file": "md_properties.csv",
+       "what": "temperature and energies in time"
+      }
+     ]
+    }
+   ],
+   "answer": "NSTEP is the number of steps, timestep='0.5fs' their length.",
+   "notes": [
+    "A few picoseconds show vibrations and fast rotations, no slow reactions."
+   ]
+  },
+  {
+   "id": "reaction_network",
+   "title": "Reactions a molecule can undergo; products that are not known",
+   "words": [
+    "what reactions",
+    "which reactions",
+    "products",
+    "reaction network",
+    "explore reactions",
+    "decompose",
+    "decomposition",
+    "unknown product",
+    "どんな反応",
+    "生成物",
+    "反応ネットワーク",
+    "分解",
+    "反応探索"
+   ],
+   "needs": [
+    "structure",
+    "settings_file"
+   ],
+   "steps": [
+    {
+     "tool": "run_mapper",
+     "arguments": {
+      "INPUT": [
+       "{structure}"
+      ],
+      "config_file": "a settings file of run_mapper (docs: mapper.md; examples/quickstart)"
+     },
+     "read": [
+      {
+       "file": "mapper_report.html",
+       "what": "the network with structures, energies and paths"
+      }
+     ]
+    }
+   ],
+   "answer": "The report lists minima, transition states and the lowest paths between them.",
+   "notes": [
+    "A search takes hundreds of optimizations: begin with a small max_iterations and follow the job with job_wait."
+   ]
+  }
+ ]
+}

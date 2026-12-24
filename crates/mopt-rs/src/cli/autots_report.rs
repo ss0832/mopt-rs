@@ -556,6 +556,9 @@ code { font-size: .88em; }
 "##;
 /// Frames of a path kept in the page at most (evenly spaced, the ends kept).
 const MAX_FRAMES: usize = 200;
+/// `<` in the JSON of a page: no text of a file can end the script element it stands in, or open
+/// a comment there (`<!--` and `<script` would hide the end of the element).
+pub(super) const JSON_LESS_THAN: &str = "\\u003c";
 
 pub(super) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -931,7 +934,7 @@ impl Viewers {
                 .collect(),
         )
         .to_string_compact()
-        .replace("</", "<\\/")
+        .replace('<', JSON_LESS_THAN)
     }
 
     /// A link that saves the structures of `path` as an xyz file (the file is in the link,
@@ -2035,7 +2038,7 @@ pub fn write(config: &AutotsConfig, result: &AutotsResult, path: &Path) -> MoptR
         doc.insert("layers".to_string(), layers);
         JsonValue::Object(doc)
             .to_string_compact()
-            .replace("</", "<\\/")
+            .replace('<', JSON_LESS_THAN)
     };
     let models = viewers.models_json();
 
@@ -2044,6 +2047,7 @@ pub fn write(config: &AutotsConfig, result: &AutotsResult, path: &Path) -> MoptR
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AutoTS {name}</title>
 <style>{style}</style>
@@ -2106,6 +2110,8 @@ pub fn write(config: &AutotsConfig, result: &AutotsResult, path: &Path) -> MoptR
         settings = escape(&settings),
         work = escape(&file_name(&result.directory)),
     );
+    // The page is sent on: no directories of the place it was written in.
+    let html = crate::core_infra::paths::relative_to(&html, &result.directory);
     std::fs::write(path, html)?;
     Ok(())
 }
@@ -2415,6 +2421,7 @@ mod mode_tests {
                 vec![1.0, 0.0, 0.0, -1.0, 0.0, 0.0],
                 vec![0.0, 0.0, 1.0, 0.0, 0.0, -1.0],
             ],
+            infrared: None,
         };
         write_molden(&d, "ts", &sys, None, Some(&modes), &[]).unwrap();
         let (list, shown) = mode_animations(&d).unwrap();

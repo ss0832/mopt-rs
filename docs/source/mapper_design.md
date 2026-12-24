@@ -25,8 +25,7 @@ snapshot records the priority decision at dispatch, before the selected job runs
 | path peak | (no node: a record `PP`, see below) | the highest point of a path that gave no verified TS: its structure and energy (no Hessian, no frequencies) and the minima on its two sides, saved beside the network and not a part of it ([below](#edges)) | built (`path_peaks=failed`, the default) |
 | higher-order saddle | `2SP`, `3SP`, ... | a stationary point with k ≥ 2 negative curvatures, with its descending directions (± each unstable mode) followed to lower saddles or minima | built, experimental, off by default (`higher_saddles=on`) |
 
-- **Every EQ is checked by vibrational analysis by default** (user decision, 2026-11-17:
-  `-map_opt verify_minima=on`, the default; `off` takes minima without the check, and the
+- **Every EQ is checked by vibrational analysis by default** (`-map_opt verify_minima=on`, the default; `off` takes minima without the check, and the
   network file says so in `minima_verified`). Built (`cli/mapper_minima.rs`), and so are the
   TS frequencies from the IRC start check:
   - Every minimization of the mapper (inputs, IRC ends, quenched frames, the ends of path
@@ -45,15 +44,15 @@ snapshot records the priority decision at dispatch, before the selected job runs
 - **Numbers.** Each kind is numbered on its own from 0 (`EQ0`, `EQ1`, ..., `TS0`, ...,
   `DC0`, ...). Files are named after the label (`structures/EQ000003.xyz`,
   `paths/TS000007_irc.xyz`; the file runs from minimum to minimum, with the minimization
-  of each end of the IRC before and after it, as the path file of a crossing point does:
-  user request, 2026-11-19). Built. Saddle points of order k ≥ 2 are numbered on their own
+  of each end of the IRC before and after it, as the path file of a crossing point does).
+  Built. Saddle points of order k ≥ 2 are numbered on their own
   for every order, the order before `SP` (`2SP0`, `2SP1`, ..., `3SP0`;
-  `structures/2SP000003.xyz`; user, 2026-11-18): the order in front needs no separator from
+  `structures/2SP000003.xyz`): the order in front needs no separator from
   the number. `2SP` is what the literature writes SP2 (an index-2 saddle point). A saddle
   point of order 1 is always a `TS`. The files keep the kind as `2SP`, `3SP`, the order being
   the digits before `SP` (built). Crossing points are numbered the same way, each tag on its
   own (`MECP0`, `MECP1`, ..., `MECI0`, ...; `structures/MECP000000.xyz`), whatever their pair
-  of states, which the node records (user question, 2026-11-18).
+  of states, which the node records.
 - **Level.** Every node is computed at one level: 1, the exploration, or 2, a refinement on
   another surface. The levels are never mixed in one node or edge. A network taken to another
   surface is a network of its own, in a run directory of its own, that names the network it
@@ -73,7 +72,7 @@ snapshot records the priority decision at dispatch, before the selected job runs
   different unless `mirror=true`. Distances are minimum-image distances in a cell. Built.
   - The thresholds are 0.125 Angstrom and 0.05 kcal/mol (those of the conformer ensembles of
     CREST: Pracht, Bohle, Grimme, Phys. Chem. Chem. Phys. 2020, 22, 7169), not MultiOptPy's
-    0.30 Angstrom and 1 kcal/mol (user request, 2026-11-19: a sharper test of identity).
+    0.30 Angstrom and 1 kcal/mol (a sharper test of identity).
     Measured on the two runs of 1000 jobs of the urea synthesis with GFN1-xTB, from the last
     structure of every minimization of an IRC end in the trajectories of the jobs (1182 and
     1005 of them) against the minima of the network:
@@ -95,7 +94,7 @@ snapshot records the priority decision at dispatch, before the selected job runs
     260 and 184 minima of these runs, 79 and 78 pairs are a structure and its mirror image (the
     same distances between the atoms to 1e-4 Angstrom, the signed volumes with the other
     sign), and no pair is the same structure twice. They stay different nodes by default,
-    since a mirror image may be the other enantiomer (user decision, 2026-11-19);
+    since a mirror image may be the other enantiomer;
     `mirror=true` makes them one.
 - **Several states** (`states`): nodes are the same only on the same state, crossing points
   only of the same pair of states. Built.
@@ -195,9 +194,8 @@ snapshot records the priority decision at dispatch, before the selected job runs
   The string is written from the structure (`workflow::explore::smiles`: the bonds of the
   identity test, bond orders from the usual valences, the usual ions and the charge of the
   structure, canonical by individualization and refinement; `@` and `@@` at tetrahedral
-  centres of four different neighbours, so that R and S are two species (user request,
-  2026-11-19); `/` and `\` at the double bonds outside rings whose two ends each have
-  neighbours that differ, so that E and Z are two species (user request, 2026-11-19); no
+  centres of four different neighbours, so that R and S are two species; `/` and `\` at the double bonds outside rings whose two ends each have
+  neighbours that differ, so that E and Z are two species; no
   aromatic symbols). It is a view over the nodes, not a kind of node: the network, its
   identity test and the exploration do not change, so two conformers stay two minima with
   their own transition states. The report lists the species (conformers, the lowest, the sum
@@ -208,7 +206,7 @@ snapshot records the priority decision at dispatch, before the selected job runs
   one species alone when asked (the map, the graph, the circle, the disconnectivity graph and
   the energy diagram; the last two are made when the page is written, for the 12 lowest
   species). The circle has a second form with a circle per species and the links between
-  species as lines from circle to circle (user request, 2026-11-19). Transition states, crossing points and saddle
+  species as lines from circle to circle. Transition states, crossing points and saddle
   points have no string.
 
 ## Edges
@@ -220,7 +218,7 @@ assume two minima per edge.
 | Edge | Joins | How it is made | State |
 |---|---|---|---|
 | TS edge | a TS and its IRC ends (EQ or DC) | IRC both ways from the TS, each end minimized or tested for separation | built |
-| TS edge with an unknown end | a TS and the ends of its IRC that are known (none, one) | an endpoint unresolved by minimization, vibration analysis, or a linked saddle search has no node or barrier (`None`). The TS and any verified connection stay in the network | built (`open_ts_edges`; user decision, 2026-11-20) |
+| TS edge with an unknown end | a TS and the ends of its IRC that are known (none, one) | an endpoint unresolved by minimization, vibration analysis, or a linked saddle search has no node or barrier (`None`). The TS and any verified connection stay in the network | built (`open_ts_edges`) |
 | crossing edge | a crossing point and the minima on its two sides | a minimization on each of the two states from the crossing point | built (`states`) |
 | barrierless dissociation | an EQ and a DC | a complex of two molecules and the DC of the two (`dissociation_edges`) | built for complexes; from a path that rises without a maximum (an AFIR pull, an ADDF path) planned |
 | TS–TS link (VRI) | TS1 and TS2 | an IRC side of TS1 that ends at a saddle (an imaginary mode of magnitude at least 50 cm^-1 at the optimized endpoint) instead of a minimum: TS2 is optimized at order 1 (or matched with a known TS) and followed in its turn, and the TS edge of TS1 has TS2 as that end | built (`workflow/mapper/follow.rs`) |
@@ -236,9 +234,12 @@ assume two minima per edge.
   - At the optimized endpoint, any imaginary vibration at or above `irc_end_threshold_cm1`
     triggers refinement of TS2. A near stop along the IRC with a single negative curvature
     can also identify a ridge the path left before reaching its endpoint. In that case the
-    stored side is cut at TS2. Chains TS1 → TS2 → TS3 are followed up to three links deep.
+    stored side is cut at TS2. A side that converged is checked before its minimization, and
+    also ends at a transition state of the network that its last point already is. TS2 must
+    lie within 0.2 Angstrom of the point of the path and not more than 1 kJ/mol above it (an
+    IRC only runs down); otherwise it is a reaction of its own. Chains TS1 → TS2 → TS3 are followed up to three links deep.
   - an end whose minimization does not converge (and whose fragments have not parted) →
-    unknown (built; user decision, 2026-11-20). The other side is followed as well, the TS
+    unknown (built). The other side is followed as well, the TS
     is a node of the network with its IRC and the end that is known, and the edge is kept
     apart from the TS edges (`open_ts_edges` of the network file and the database) with a
     warning. Before, the TS was dropped with the warning and only the peak of the path was
@@ -255,12 +256,11 @@ assume two minima per edge.
 - **Bifurcations and N-furcations.** One TS can lead to N minima through one or more VRIs
   along its IRC, chains TS1 → TS2 → TS3, or an IRC end at a saddle of order k (up to 2k
   descending directions, each minimized). These become one bottleneck with N ends.
-- **Path peaks** (built; user decisions, 2026-11-19). `path_peaks=failed`, the default: the
+- **Path peaks** (built). `path_peaks=failed`, the default: the
   peak of a path is saved when the job got no transition state from it, for whatever reason,
   and not when it did; `all` saves the peak of every path, also of one that gave a
   transition state; `off` saves none. A saved peak costs the two minimizations of its
-  sides. **They are saved and are not in the network**
-  (user decision, 2026-11-19): a path peak is no node and no edge, the figures and graphs of
+  sides. **They are saved and are not in the network**: a path peak is no node and no edge, the figures and graphs of
   the report do not draw it, the kinetics does not use it, and it joins nothing (the goal of
   a goal-directed search is joined by TS edges only, and `method=connect` still tries a pair
   between which only a path peak lies). What is kept is a record of what the job found, for a
@@ -284,8 +284,14 @@ assume two minima per edge.
     path, the minimization of the second end). A peak that is the same structure as a
     recorded one (the identity test) is not recorded again. The table says for every record
     whether a TS edge joins its two ends by now.
-- **Higher-order saddles** (experimental, `higher_saddles=on`, off by default; user decisions
-  of 2026-11-18). After the solution landscape of Yin, Zhang and coworkers (a map of the
+  - **Path peaks that stand for a transition state** (2.6.0; `ts_searches=none` and
+    `unless_fast`). The record has a bound besides: why the transition state was not searched
+    (`not_searched`, `fast_step`), the upper bound of its energy, and the two sides of the
+    path with their arc lengths. Only these join their minima: `Network::with_bounds` is the
+    network with a node and an edge for each whose two minima no transition-state edge
+    joins, and the kinetics, the figures and the connection to a goal take that. The network
+    file keeps them among the path peaks, never among the nodes.
+- **Higher-order saddles** (experimental, `higher_saddles=on`, off by default). After the solution landscape of Yin, Zhang and coworkers (a map of the
   stationary points of every index and their links, built by downward and upward searches
   between index k and k ± 1) and the work on index-2 saddles in chemistry (Heidrich and
   Quapp; Minyaev; Bofill and Quapp's gentlest ascent of any index):
@@ -310,7 +316,7 @@ assume two minima per edge.
     those of the surface lead from a minimum to transition states. Checked on LJ7 (saddle
     points of higher index are known), the ring opening of cyclobutene (a `2SP`), and a model
     surface before use.
-  - **The steps** (user decision, 2026-11-18), like those of AutoTS one index up; the methods
+  - **The steps**, like those of AutoTS one index up; the methods
     of steps 1 and 2 are chosen by name from a registry, the defaults by measurement:
     | Step | What | Methods |
     |---|---|---|
@@ -333,7 +339,7 @@ assume two minima per edge.
       (the settings of `step3_settings` with `saddle_order` k); a point that keeps exactly k
       negative curvatures is a `kSP` node. Orders above `max_saddle_order` (2) are not
       followed (a warning says so).
-    - **Without `higher_saddles`** (the default; user decision, 2026-11-18): a `kSP` the
+    - **Without `higher_saddles`** (the default): a `kSP` the
       mapper meets is still kept as a node, but its links are not followed. A TS search that
       ends at a point with k ≥ 2 negative curvatures keeps the point and goes on by mode
       kill: the point is displaced by 0.1 along each of its unstable modes but the lowest and
@@ -344,7 +350,7 @@ assume two minima per edge.
       excursion from the original point, up to the mode-kill round limit. An IRC side that
       ends at such a point keeps it (optimized at order k) and the end
       of the side is minimized as before.
-    - **A periodic cell that came apart** (built, user 2026-11-20): a minimum whose
+    - **A periodic cell that came apart** (built): a minimum whose
       molecules in contact (with the images; the contact of the fragments of `channels`) span
       fewer directions than the cell is periodic in (the rank of the lattice translations of
       the closed paths of the contacts and bonds: layers, chains, molecules apart) is a `DC`
@@ -360,8 +366,8 @@ assume two minima per edge.
       masses, a variable cell the masses of the variables of its IRC. The saddle report uses
       the modes counted by the index Hessian. For a variable cell these are coupled atom and
       strain modes. Vibrational thermochemistry uses the fixed-cell atomic spectrum.
-      Modes flatter than 1 cm^-1 are tolerated (user, 2026-11-20), and the criteria of minima
-      and saddle points are one (user, 2026-11-20: 「なぜ基準を分けるんだ」). It replaced a
+      Modes flatter than 1 cm^-1 are tolerated, and the criteria of minima
+      and saddle points are one . It replaced a
       threshold on the curvature without masses (1e-4 Hartree/Bohr^2, or 1e-3 of the largest
       curvature magnitude at the point on soft surfaces), which let collective modes of whole
       molecules pass as minima: four structures of a benzene crystal pulled apart by GFN-FF kept
@@ -417,8 +423,7 @@ assume two minima per edge.
     - **Report**: the saddle points of higher order have a table (order, energy, the number of
       imaginary modes and their wavenumbers, the descents) and are drawn in the Graph and the
       Map as squares above what their descents reach, joined by dashed lines. Every saddle
-      point (TS, `kSP`) shows the number of its imaginary modes and each wavenumber (user
-      request, 2026-11-18).
+      point (TS, `kSP`) shows the number of its imaginary modes and each wavenumber.
 - **Barriers** are stored from both ends of an edge, in Hartree, at the level of the edge.
 
 ## Entrances: how nodes come into the network
@@ -498,7 +503,7 @@ assume two minima per edge.
     minimizes over permutation-inversion isomers; no mirror image, which a path cannot reach;
     the Euclidean distance for plain variables). The two-point method of a gap runs to the far
     end with its atoms in that numbering, so that the path does not exchange identical atoms.
-  - Dijkstra's method from the starts (the nodes of the inputs that are not the goal) gives
+  - Dijkstra's method (Numer. Math. 1959, 1, 269) from the starts (the nodes of the inputs that are not the goal) gives
     the path of least weight to the goal; every pair of the path with a weight above 0 is a
     gap. The tasks of a minimum are the gaps of the current path that it runs (the end nearer
     the start, or the other end when that one may not be explored), `connect:A:B:k` (`A < B`,
@@ -518,7 +523,7 @@ assume two minima per edge.
   user can narrow that with:
   - `excluded_node_ids` (built);
   - `exclude_bond_rearrangement` (built);
-  - `max_bond_changes=N` and `max_species_changes=N` (built; user, 2026-11-19): a new minimum
+  - `max_bond_changes=N` and `max_species_changes=N` (built): a new minimum
     is not explored when, on the way from its input (the chain of the minima the jobs started
     from), the bonds changed more than N times, or the chemical species changed more than N
     times. A step counts for the bonds when the bond graphs of the minimum and of the
@@ -552,7 +557,7 @@ assume two minima per edge.
 
 ## After the goal-directed search
 
-Decided (user, 2026-11-17), to be taken up after the goal-directed search and the missing
+Decided, to be taken up after the goal-directed search and the missing
 connections above; each item says its state (as of 2026-11-20). Defaults come from
 measurement, as for the rest of this page.
 
@@ -564,9 +569,9 @@ measurement, as for the rest of this page.
     still to do are the end condition of such a search, the clustering of crystal structures,
     and a surface mode, which the periodic checks need (benzene crystal with GFN-FF, metal
     surfaces with EAM). Pushes between whole molecules as fragments are built
-    (`afir_fragments = molecules`, 2026-11-20, for molecular crystals as in Kondo et al.);
+    (`afir_fragments = molecules`, 2026-11-20, for molecular crystals as in S. Kondo, T. Hasegawa, S. Maeda, Bull. Chem. Soc. Jpn. 2026, 99, uoag012);
     other fragments generated automatically (functional groups, parts of one molecule) are put
-    off (user, 2026-11-19).
+    off.
   - Replica exchange for the nanoreactor (temperatures or wall strengths). Built
     (2026-11-20; `method_replicas`, [mapper.md](mapper.md)): segments with exchanges of
     neighbouring rungs by Metropolis, each replica's own trajectory searched for reactions.
@@ -602,7 +607,7 @@ measurement, as for the rest of this page.
      `mapper_steer`, which appends checked lines to `steer.txt` of a running job.
   9. Smaller items: a filter of reactive atom pairs (element pairs, functional groups,
      charges), and GraphML output. Planned.
-  10. Saddle points of higher index with the nonadiabatic paths (user, 2026-11-18): the
+  10. Saddle points of higher index with the nonadiabatic paths: the
       saddles of index k of `path::hisd` (HiSD, HiOSD) on each electronic state, together with
       the crossing points (MECP, MECI) and the Zhu-Nakamura surface hopping of `mdmain`, to map
       the paths a molecule takes after photoexcitation as a whole: which minima and crossings
@@ -610,7 +615,7 @@ measurement, as for the rest of this page.
       around a conical intersection (the index-2 saddles that bound its funnel, the branches of
       a seam). Its nodes, edges and identity rules are written here before it is built.
       Planned.
-- **Entrance channels** (built; user, 2026-11-19). A dissociation channel as the start of a
+- **Entrance channels** (built). A dissociation channel as the start of a
   bimolecular reaction. In published kinetics on such networks (the user's account; the
   papers are not named here) the start is not one structure of the separated reactants but
   many of one channel (of the order of a hundred, all the same channel by its fragments),
@@ -632,7 +637,7 @@ measurement, as for the rest of this page.
     to the whole population on that node: the kinetics of such a network starts with all of
     it on the entrance channel unless `--start-node` or `--initial` says otherwise.
   - Not for plain variables, periodic cells, or a run of several states (refused).
-- **Conformers of the transition states** (built; user, 2026-11-19: `ts_conformers=on`, off by
+- **Conformers of the transition states** (built: `ts_conformers=on`, off by
   default; one conformer search per transition state is many times the cost of a job).
   - Beside the tasks of the method every minimum has one task for every transition state of
     its TS edges of which it is the end with the lowest number (`tsconf:<node>`): the search
@@ -650,7 +655,7 @@ measurement, as for the rest of this page.
     of the search that found it.
   - What the search refuses about its start is a warning of the job. Not for plain variables,
     `-remap`, `-single_points`, or a run of several states (refused).
-- **Step 1 by another two-point method** (built; user, 2026-11-19). The first path of a pair
+- **Step 1 by another two-point method** (built). The first path of a pair
   of atoms of `afir_ts` comes from the AFIR push by default; `method_step1=NAME`
   (`method_step1_KEY` its settings) takes it from a method of the registry of two-point
   methods that goes on from the minimum along the pair, without a push and without a second
@@ -663,13 +668,12 @@ measurement, as for the rest of this page.
     `top_n_candidates` highest) are the guesses; `method_relax` does not run after it (the
     method is the path method), and `step2_settings` are not used.
   - `neb` and `dmf` are refused here: they relax a path that exists and are the methods of
-    `method_relax` (user, 2026-11-19). `addf` is refused too: it explores a minimum as a
+    `method_relax`. `addf` is refused too: it explores a minimum as a
     whole (`method=addf`).
-  - A method of two ends (`gsm`, `fsm`, `dsafir`, ...) is refused as well (user decision,
-    2026-11-19): between the minimum and the end of an AFIR push it adds little to the push
+  - A method of two ends (`gsm`, `fsm`, `dsafir`, ...) is refused as well: between the minimum and the end of an AFIR push it adds little to the push
     itself. Its place is between known minima and a structure the user gives: `method=connect`
     with `goal=FILE` and `method_path=NAME`.
-- **Networks of other runs** (built; user, 2026-11-19): `run_mapper -merge RUN_DIR ...
+- **Networks of other runs** (built): `run_mapper -merge RUN_DIR ...
   --output_dir DIR` writes the networks of several runs as one, without a calculation.
   - The runs must have the same atoms in the same order and the same states; that they ran
     on the same surface is the user's word (the settings of the first are those of the
@@ -684,7 +688,7 @@ measurement, as for the rest of this page.
     like a run directory by `run_kinetics`, `-remap`, `-single_points` and the report; it is
     not continued by `--restart` (its jobs come from different runs: start a new run from
     its structures, or draw it again with `-remap`).
-- **Steering a run** (built; user, 2026-11-19). A file `steer.txt` in the run directory is
+- **Steering a run** (built). A file `steer.txt` in the run directory is
   read before every choice of jobs, applied, appended to `steer.log` with the number of jobs
   told by then, and removed. Its lines:
   - `explore EQ5` (or the number of the node): the next jobs are the open tasks of that
@@ -763,7 +767,7 @@ surface in every stage of a run; a time-dependent or stateful bias is refused wi
 
 ## Several electronic states: transition states and crossing points together
 
-User request (2026-11-18): the transition states of every surface and the crossing points
+The aim: the transition states of every surface and the crossing points
 between the surfaces (MECP, MECI) in one network, with the surfaces shown apart in the report.
 Built (`workflow/mapper/crossing.rs`, `driver_states.rs`, `cli/mapper_states.rs`).
 
@@ -784,7 +788,7 @@ Built (`workflow/mapper/crossing.rs`, `driver_states.rs`, `cli/mapper_states.rs`
   (`Crossing { kind, states }`, in the order of the run).
 - **Identity:** with several states two nodes are the same only on the same state (two
   crossing points only of the same pair), besides the bond graph, energy and RMSD.
-- **How crossing points are found** (decisions of the user, 2026-11-18). As transition
+- **How crossing points are found**. As transition
   states are, by AFIR: every minimum of PESi has, for every AFIR push of `afir_ts` (its pairs
   of atoms and `gamma`) and every other state PESj of the pairs searched, crossing tasks whose
   jobs run an AFIR path from the minimum and take crossing-point candidates from it. Two kinds
@@ -815,7 +819,7 @@ Built (`workflow/mapper/crossing.rs`, `driver_states.rs`, `cli/mapper_states.rs`
     iterations.
   - `model`, task `xafir:J:<push>`: the path on a model function of the two states whose
     minima lie near their crossing points, `-mf seam` for an MECP (`(E_1 + E_2) / 2 +
-    (E_1 - E_2)^2 / alpha`; Sato et al., J. Phys. Chem. A 2009, 113, 1704; with AFIR: Maeda,
+    (E_1 - E_2)^2 / alpha`; Maeda, Ohno, Morokuma, J. Phys. Chem. A 2009, 113, 1704; with AFIR: Maeda,
     Saito, Morokuma, J. Phys. Chem. Lett. 2011, 2, 852) and `-mf avoiding` for an MECI (the
     Avoiding model function of Maeda, Ohno, Morokuma, Adv. Phys. Chem. 2012, 268124;
     `crossing_amf_branch=lower` for `-mf avoiding_lower`). One path gives several candidates,
@@ -861,8 +865,7 @@ Built (`workflow/mapper/crossing.rs`, `driver_states.rs`, `cli/mapper_states.rs`
   force threshold over two (above 1e-3 Hartree from about 34 atoms with the default RMS
   threshold). Both states are computed at the end of the search for this, before
   anything runs down from it: with a larger gap the job gets a warning that says how far
-  apart the two states are, the end is no node, and no meta-IRC runs from it (user request,
-  2026-11-19). A conical intersection whose check of the branching plane still finds it not
+  apart the two states are, the end is no node, and no meta-IRC runs from it. A conical intersection whose check of the branching plane still finds it not
   stationary on the seam after its last correction (`seam_check_failed`) is no crossing point
   either, with a warning of its own. A candidate whose two states have the same gradient
   (the gradient projection refuses them, `pes::combine::projection::PARALLEL_LIMIT`) is left
@@ -872,15 +875,17 @@ Built (`workflow/mapper/crossing.rs`, `driver_states.rs`, `cli/mapper_states.rs`
   difference of the two gradients and the gap (the energy of the first state of the pair in
   the order of the states of the run minus that of the second; on the crossing edge, in the
   network files, the tables and the report).
-- **The check on the seam (on by default; user decision, 2026-11-24).** Every crossing point
+- **The check on the seam (on by default).** Every crossing point
   that is accepted gets the vibrational analysis within the seam (`vib::seam_analysis`, as
   `freqmain` does it at a crossing: the Hessians of both states, for an MECI the second
   direction of the branching plane from the gradients at displaced structures): the number of
   imaginary modes on the seam by the one criterion `opt::mode_kill::IMAGINARY_CURVATURE`,
   kept on the crossing edge (`seam_imaginary_modes`; 0: a minimum on the seam). A point with
   one or more is kept in the network but is a saddle point on the seam, not a minimum-energy
-  crossing point: so named in the tables and the report, with a warning. Nothing descends
-  along the seam from it. `crossing_seam_check=off` switches the check off (`not checked`,
+  crossing point: so named in the tables and the report, with a warning. Its tag is its order on
+  the seam (`SSP`, `2SSP`, ...; `NodeKind::Crossing { order }`), and
+  with `crossing_mode_kill` the search goes on down the seam from it (`cli::seam_kill`); the
+  saddle point is kept. `crossing_seam_check=off` switches the check off (`not checked`,
   as where it could not be done, with the reason: a variable cell, or an error of the
   analysis). It costs the Hessians of both states and, for an MECI, four evaluations of both
   states per accepted point; they are counted with the other evaluations.
@@ -916,7 +921,7 @@ Built (`workflow/mapper/crossing.rs`, `driver_states.rs`, `cli/mapper_states.rs`
 - `crossings=off` explores each surface on its own (inputs of several states); on by default
   with `states`. `crossing_pairs=adjacent` searches only neighbouring states (PESk with PESk-1
   and PESk+1: n - 1 pairs of n states instead of n (n - 1) / 2); `all` is the default.
-- **One reaction (`run_automecp`; user request, 2026-11-18).** The counterpart of
+- **One reaction (`run_automecp`).** The counterpart of
   `run_autots` for crossing points is a run of the mapper, not a second implementation: the
   command translates its settings (the pushes of `-ma`, the second state, the steps) into
   mapper settings and adds a summary file. For it the mapper takes AFIR pushes given by their
@@ -928,13 +933,13 @@ Built (`workflow/mapper/crossing.rs`, `driver_states.rs`, `cli/mapper_states.rs`
   mapper. Checked on the model of
   three atoms: a push and a pull give the crossing points at minima of the seam with both
   meta-IRC paths, MECP and MECI, and `--restart` continues to the same network. Its page
-  (`automecp_report.html`; user request, 2026-11-19) is that of `run_autots` with the steps
+  (`automecp_report.html`) is that of `run_autots` with the steps
   of this search: the style, the viewer, the charts and the energy diagram are the same code
   (`cli::autots_report`), and the page is written from the files of the mapper run (the
   network, the trajectories and logs of the jobs, the path files), not from a second record
   of the search. For it the trajectory of a job has the energies of both states in every
   frame of a search on a surface of two states (`states=E1,E2` in the comment).
-- **Which extrema are candidates (built; user request, 2026-11-19).** Where the surface is
+- **Which extrema are candidates (built).** Where the surface is
   not smooth (numerical noise of the energies, a path that zigzags) the function along an
   AFIR path has many small extrema next to each other, and each would be refined to the same
   crossing point. Three rules (`workflow::mapper::CandidateFilter`), for both kinds of path:
@@ -955,7 +960,7 @@ Built (`workflow/mapper/crossing.rs`, `driver_states.rs`, `cli/mapper_states.rs`
   on the lower; the crossing points found are the same. The two defaults are set from this
   model and are to be measured on molecules; `0` switches a rule off.
 - **A search between parallel states is ended (built, off by default;
-  `crossing_parallel_stop=on`; user decision, 2026-11-19).** Where two states are degenerate
+  `crossing_parallel_stop=on`).** Where two states are degenerate
   over a region (fragments apart) the gap is closed and the difference of the two gradients
   is small: the direction of the difference gradient is noise, and a search for a point of
   the seam cannot converge. With the rule a crossing search ends when the gap is at most
@@ -981,11 +986,11 @@ Built (`workflow/mapper/crossing.rs`, `driver_states.rs`, `cli/mapper_states.rs`
   one more converged on the upper Avoiding model function (5 of 12 against 4) and one fewer
   on the lower (10 of 11 against 11, 883 against 507 iterations). Not of one sign, so the
   default stays `energy`; molecules are to decide.
-- **The pages can be moved (user request, 2026-11-19).** `mapper_report.html`,
+- **The pages can be moved.** `mapper_report.html`,
   `automecp_report.html` and `autots_report.html` hold their structures and paths and have
   no links to the files of a run directory: what a page holds is saved from it, and what it
   does not hold is not offered.
-- **Any program for the electronic structure (user request, 2026-11-19).** The crossing
+- **Any program for the electronic structure.** The crossing
   searches use the calculator of the run through the registry of calculators like every
   command, so a program is added without a change of mopt-rs: as a Python class
   (`engine:module:Class`) that hands over `compute` for a charge, a multiplicity and a root,
@@ -1036,8 +1041,7 @@ Built (`workflow/mapper/crossing.rs`, `driver_states.rs`, `cli/mapper_states.rs`
     three atoms whose roots are not coupled cannot
     stand for the saving reported for benzene and naphthalene.
   - *Saddle points within the seam* (a first-order saddle point of the energy restricted to
-    the seam, between two crossing points along it): not searched and not planned for now
-    (user decision, 2026-11-18). What they would be used for: a
+    the seam, between two crossing points along it): not searched and not planned for now. What they would be used for: a
     stationary point of the seam found by a crossing-point optimization can be a saddle point
     of the seam and not a minimum (second-order analysis of the seam: Paterson, Bearpark, Robb,
     Blancafort, J. Chem. Phys. 2004, 121, 11562); the path along the seam through such a saddle
@@ -1046,7 +1050,7 @@ Built (`workflow/mapper/crossing.rs`, `driver_states.rs`, `cli/mapper_states.rs`
     257), which decides which part of the seam a molecule can reach at a given energy.
 - **Kinetics:** the crossing edges are bottlenecks as written below (a hopping probability of
   1 by default, Landau-Zener or Zhu-Nakamura on request).
-- **Report** (user request, 2026-11-18): crossing points are triangles with an outline of their
+- **Report**: crossing points are triangles with an outline of their
   own, apart from the transition states (diamonds), and have their own table; every node names
   its surface (`EQ3 · PES2`, `MECP0 · PES1/PES2`) in the tables, the tooltips and the details.
   A bar above the figures shows one surface at a time (PES1, PES2, ...: its nodes and the
@@ -1113,7 +1117,7 @@ Built (`workflow/mapper/crossing.rs`, `driver_states.rs`, `cli/mapper_states.rs`
 
 ## A network taken to another surface: `-remap` and `-single_points`
 
-User requests, 2026-11-19: the paths of an existing network drawn again on another surface
+The aim: the paths of an existing network drawn again on another surface
 (`-remap`; what these notes called the level-2 refinement), and the single points of a whole
 network at once; both for transition states, crossing points (MECP, MECI) and saddle points
 of higher order.
@@ -1155,7 +1159,7 @@ Rules of both.
 - The crossing searches of a run of several states (the AFIR paths towards crossing points,
   the searches from the minima) are not run: the crossing points of the first network are
   the items.
-- What does not come through is left out, and the run goes on (user request, 2026-11-19: on
+- What does not come through is left out, and the run goes on (on
   real molecules some of every kind fail). A minimum that does not converge, or whose
   minimization fails, gives no node and a warning (`DriverSettings::skip_failed_inputs`; in
   any other run an input that fails ends the run); its items run from another minimum that
@@ -1194,8 +1198,8 @@ Rules of both.
 | TS–TS link at an IRC end | on (built) | the IRC end is examined anyway; it costs nothing more |
 | possible bifurcation from the exact Hessians of the IRC | on (built; `irc_hessians`, `bifurcation_threshold_cm1`) | the lowest curvature across the path where the IRC computed an exact Hessian anyway: negative means a valley-ridge inflection may lie before that point. Recorded on the edge as a possibility (side, arc lengths, curvature) with a warning, never as confirmed ends. The mapper's IRC asks for an exact Hessian every 10 points by default (about a tenth more cost for GFN1). Every 10 points misses a ridge shorter than that |
 | confirming a possible bifurcation (± along that mode, minimized) | off (built; `confirm_bifurcations=on`) | an extra Hessian and two minimizations per possible bifurcation |
-| the curvature across the path at the exact Hessians of the IRC, and where it changes sign | on (built) | no cost of its own: the lowest curvature across the path at every exact Hessian the IRC computes anyway (every `irc_hessian_interval`-th point, 10 by default) is kept on the side (`transverse_cm1` of the path in the network file), and a possible bifurcation gets the arc length at which that curvature changes sign (`inflection`, linear between the two Hessians around it): an estimate of where the valley turns into a ridge. An exact Hessian at every point is not a mode of its own (user decision, 2026-11-19: it costs too much; the possible bifurcation is what one Hessian in every few points shows); `irc_hessian_interval` sets how many |
-| relaxed scan to confirm a barrierless dissociation | off (built; `confirm_dissociations=on`) | for every barrierless edge of a complex of two molecules: a relaxed scan with the parts of `relaxedscan` (user, 2026-11-19). The distance between the centres of the two molecules (the constraint `fbond`) is held at values `dissociation_scan_step` (0.3 Angstrom) apart from the complex outwards, every point minimized under the constraint from the one before, until the molecules are a channel by the test of the channels (at most 40 points); the energies are kept on the edge (`scan`). The maxima of the curve are found as for the curve of a relaxed scan; one more than `dissociation_scan_tolerance` (0.5 kcal/mol) above the channel is a barrier: the edge is marked `barrier` with a warning, and the kinetics does not treat it as a capture |
+| the curvature across the path at the exact Hessians of the IRC, and where it changes sign | on (built) | no cost of its own: the lowest curvature across the path at every exact Hessian the IRC computes anyway (every `irc_hessian_interval`-th point, 10 by default) is kept on the side (`transverse_cm1` of the path in the network file), and a possible bifurcation gets the arc length at which that curvature changes sign (`inflection`, linear between the two Hessians around it): an estimate of where the valley turns into a ridge. An exact Hessian at every point is not a mode of its own (it costs too much; the possible bifurcation is what one Hessian in every few points shows); `irc_hessian_interval` sets how many |
+| relaxed scan to confirm a barrierless dissociation | off (built; `confirm_dissociations=on`) | for every barrierless edge of a complex of two molecules: a relaxed scan with the parts of `relaxedscan`. The distance between the centres of the two molecules (the constraint `fbond`) is held at values `dissociation_scan_step` (0.3 Angstrom) apart from the complex outwards, every point minimized under the constraint from the one before, until the molecules are a channel by the test of the channels (at most 40 points); the energies are kept on the edge (`scan`). The maxima of the curve are found as for the curve of a relaxed scan; one more than `dissociation_scan_tolerance` (0.5 kcal/mol) above the channel is a barrier: the edge is marked `barrier` with a warning, and the kinetics does not treat it as a capture |
 
 ## Kinetics of each kind
 
@@ -1205,10 +1209,10 @@ Rules of both.
 - **Crossing edge:** by default the crossing point as the bottleneck with a hopping
   probability of 1. Landau–Zener with a coupling is built, with the double passage of a
   peaked crossing (`1 - P^2`) or of a sloped one (`2 P (1 - P)`), told apart by the product of
-  the slopes of the two states. Also built (user request, 2026-11-17):
+  the slopes of the two states. Also built:
   - Zhu–Nakamura (`zhu_nakamura`) for sloped crossings above the crossing energy, and for
     peaked crossings (the nonadiabatic-tunnelling type) at every energy from the higher
-    minimum up, tunnelling below the crossing included (user request, 2026-11-17). It needs
+    minimum up, tunnelling below the crossing included. It needs
     the coupling like Landau–Zener: for two states of the same spin it comes from the
     adiabatic gap (`freqmain -diabatize` writes the model from the adiabatic energies alone,
     sloped or peaked), for two spin states it is the spin–orbit coupling. The energies below
@@ -1244,9 +1248,8 @@ Rules of both.
     - `trajectories`, the ratio counted from short trajectories started at TS1 (Wigner
       sampling).
   - The sensitivity tools of the kinetics show how much the split matters.
-- **Path peak:** not used (path peaks are records beside the network; user decision,
-  2026-11-19).
-- **TS edge with an unknown end:** not used (user decision, 2026-11-20): the kinetics has no
+- **Path peak:** not used (path peaks are records beside the network).
+- **TS edge with an unknown end:** not used: the kinetics has no
   state to send the flux to, and its notes name every such transition state. A TS–TS link
   that ends at such a transition state leads to nothing beyond it and is left out as well.
 - **Higher-order saddle** (experimental): not a bottleneck of its own. It joins the
@@ -1260,7 +1263,7 @@ Rules of both.
 - **Kinetic parameters from the mapper.** The network supplies the frequencies of every EQ
   (from its Hessian check) and every TS (from its IRC start check), so `tst` needs no
   annotations (built). The `kinetics` key runs the kinetics at the end of a mapper run
-  (user request; built, `cli/mapper_kinetics.rs`; on LJ7, `tests/cli_mapper_kinetics.rs`, the
+  (built, `cli/mapper_kinetics.rs`; on LJ7, `tests/cli_mapper_kinetics.rs`, the
   populations at 1 s are the Boltzmann weights of the joined minima within 1e-6, and runs
   stopped at three points and restarted give the same populations within 1e-9):
   - `kinetics=on` (off by default): when the exploration ends (its stop rules, its job limit,
@@ -1302,7 +1305,6 @@ Rules of both.
   link from the start of TS1 to every minimum beyond its TS–TS link); the rest planned.
 - The possible bifurcations of an IRC (`irc.possible_bifurcations` of a TS edge: side, arc
   lengths, wavenumber) are in both files and in the warnings of the network. Built.
-- Every report a run writes is shown to the user who asked for it.
 
 ## Names
 

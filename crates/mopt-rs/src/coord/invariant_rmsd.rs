@@ -16,6 +16,9 @@
 //! Positions are compared as they are: molecules in a periodic cell are made whole first
 //! ([`crate::coord::graph::whole_molecules`]).
 //!
+//! References: W. Kabsch, Acta Crystallogr. A 1976, 32, 922; W. Kabsch, Acta Crystallogr. A 1978,
+//! 34, 827.
+//!
 //! MultiOptPy: `Entrypoints/conformation_search.py:check_identical` (sorted distance matrices,
 //!  which ignore the numbering and the handedness); the assignment is new.
 //!

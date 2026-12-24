@@ -28,7 +28,7 @@ reference of the option):
 |---|---|---|---|
 | `nve`, `velocityverlet` | velocity Verlet | none | |
 | `nosehooverchain` (the default) | velocity Verlet | Nose-Hoover chain of three (Martyna, Tuckerman, Tobias, Klein) | |
-| `nosehoover`, `nvt` | velocity Verlet | one Nose-Hoover thermostat | |
+| `nosehoover`, `nvt` | velocity Verlet | one Nose-Hoover thermostat (Nose, J. Chem. Phys. 1984, 81, 511; Hoover, Phys. Rev. A 1985, 31, 1695) | |
 | `langevin`, `baoab` | BAOAB (Leimkuhler, Matthews) | Langevin | |
 | `bussi`, `csvr` | velocity Verlet | velocity rescaling (Bussi, Donadio, Parrinello) | |
 | `berendsen` | velocity Verlet | Berendsen | |
@@ -165,7 +165,7 @@ temperature, pressure, volume), `plot_conserved_.png` (`plot_pressure_.png`,
 each in its own run directory with the seed one above the one before. A restart replays the
 journal with the seed written in `settings.json`: the same trajectory, bit for bit.
 
-Umbrella sampling (`-umbrella cv=EXPR ...`): windows of the harmonic restraint
+Umbrella sampling (`-umbrella cv=EXPR ...`; Torrie, Valleau, J. Comput. Phys. 1977, 23, 187): windows of the harmonic restraint
 `k / 2 (xi - xi_k)^2` on a variable written in the language of `-ubias` (atomic units),
 run one after the other from the end of the one before (`-time` steps each, the first
 fifth not sampled unless `equilibration=` says otherwise); `umbrella_profile.csv` has the
@@ -322,8 +322,8 @@ there are) without a new run. For a run of plain variables the statistics are ma
 How the results are made, and where the defaults come from:
 
 - The error of a mean is that of the blocking transformation of Flyvbjerg and Petersen
-  (J. Chem. Phys. 1989, 91, 461) at the block size chosen by the criterion of Lee et al.
-  (Phys. Rev. E 2011, 83, 066706; pyblock); `blocking.csv` has every level. A series too
+  (J. Chem. Phys. 1989, 91, 461) at the block size chosen by the criterion of Lee, Conduit,
+  Nemec, López Ríos, and Drummond (Phys. Rev. E 2011, 83, 066706; pyblock); `blocking.csv` has every level. A series too
   short for its correlation time is marked `converged=false` (its error is then the
   largest of the levels with at least four blocks, a lower bound).
 - `g(r)` is normalized with the volume of the cell of every frame (also at constant
@@ -670,7 +670,8 @@ correction `Q` of `qcf=` (Ramirez, Lopez-Ciudad, Kumar, and Marx, J. Chem. Phys.
 `schofield` (`Q = exp(beta hbar omega / 2)`), or `none` (the dipole spectrum itself), at the
 mean temperature of the run; the spectrum is scaled to a largest value of 1.
 
-Green-Kubo integrals (`analysis::correlation::transport`): `L = A int_0^inf <X(0) X(t)> dt`
+Green-Kubo integrals (`analysis::correlation::transport`; Green, J. Chem. Phys. 1954, 22, 398; Kubo,
+J. Phys. Soc. Jpn. 1957, 12, 570): `L = A int_0^inf <X(0) X(t)> dt`
 with the correlation averaged over the components:
 
 | coefficient | `X` | `A` |

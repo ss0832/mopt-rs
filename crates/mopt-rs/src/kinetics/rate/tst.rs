@@ -27,7 +27,9 @@ use crate::domain::MolecularSystem;
 use crate::error::MoptResult;
 use crate::kinetics::conditions::Conditions;
 use crate::kinetics::network::{Bottleneck, KineticState};
-use crate::vib::{point_group, thermochemistry, NormalModes, QuasiHarmonic, ThermoSettings};
+use crate::vib::{
+    point_group, thermochemistry, NormalModes, QuasiHarmonic, ThermoSettings, Thermochemistry,
+};
 
 /// Tolerance (Bohr) of the point-group analysis, that of `freqmain`.
 pub const SYMMETRY_TOLERANCE: f64 = 1e-2;
@@ -98,6 +100,27 @@ impl Tst {
         symmetry_number: Option<u32>,
         c: &Conditions,
     ) -> MoptResult<f64> {
+        self.thermochemistry(
+            system,
+            frequencies,
+            energy,
+            multiplicity,
+            symmetry_number,
+            c,
+        )
+        .map(|t| t.gibbs.total)
+    }
+
+    /// The enthalpies, entropies and free energies of which [`Tst::gibbs`] is the last.
+    pub fn thermochemistry(
+        &self,
+        system: &MolecularSystem,
+        frequencies: &[f64],
+        energy: f64,
+        multiplicity: u32,
+        symmetry_number: Option<u32>,
+        c: &Conditions,
+    ) -> MoptResult<Thermochemistry> {
         let sigma = match (symmetry_number, self.settings.symmetry) {
             (Some(s), _) => s,
             (None, SymmetryChoice::Auto) => point_group(system, SYMMETRY_TOLERANCE).symmetry_number,
@@ -121,9 +144,7 @@ impl Tst {
             force_constants: Vec::new(),
             temperatures: Vec::new(),
         };
-        Ok(thermochemistry(system, &modes, energy, &settings)?
-            .gibbs
-            .total)
+        thermochemistry(system, &modes, energy, &settings)
     }
 }
 

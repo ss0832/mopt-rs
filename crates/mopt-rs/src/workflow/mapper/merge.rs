@@ -339,7 +339,10 @@ pub fn merge_into(
     for p in &other.path_peaks {
         let mut known = false;
         for q in &net.path_peaks {
-            if q.level == p.level && q.system.same_as(q.energy, &p.system, p.energy, matcher)? {
+            if q.level == p.level
+                && (q.bound.is_some() || p.bound.is_none())
+                && q.system.same_as(q.energy, &p.system, p.energy, matcher)?
+            {
                 known = true;
                 break;
             }

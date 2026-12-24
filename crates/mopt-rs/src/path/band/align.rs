@@ -37,11 +37,52 @@ use faer::{Col, Mat};
 use super::{centroid, BLOCK_ATOM};
 use crate::coord::alignment::proper_rotation_from_covariance;
 use crate::domain::PeriodicCell;
+use crate::math::linalg::symmetric_eigen;
 
 /// `point` moved to its centroid.
 fn centred(point: &Col<f64>) -> Col<f64> {
     let c = centroid(point, BLOCK_ATOM);
     Col::from_fn(point.nrows(), |k| point[k] - c[k % BLOCK_ATOM])
+}
+
+/// Singular values of the covariance below this share of the largest one leave the turn about
+/// the common axis to rounding.
+const LINE: f64 = 1e-4;
+
+/// The shortest turn of the axis of the one structure onto that of the other, when one of them
+/// is linear (the `covariance` has one singular value): every turn about the axis fits as well,
+/// and the usual formula would take one by the rounding errors, another one in every run.
+fn turn_of_a_line(covariance: &Mat<f64>) -> Option<[[f64; 3]; 3]> {
+    let (values, vectors) = symmetric_eigen(&(covariance * covariance.transpose())).ok()?;
+    if values[2].is_nan() || values[2] <= 0.0 || values[1].max(0.0) > LINE * LINE * values[2] {
+        return None;
+    }
+    let u = [vectors[(0, 2)], vectors[(1, 2)], vectors[(2, 2)]];
+    let mut v = [0.0; 3];
+    for (c, value) in v.iter_mut().enumerate() {
+        *value = (0..3).map(|r| covariance[(r, c)] * u[r]).sum();
+    }
+    let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let v = v.map(|x| x / norm);
+    let cosine: f64 = (0..3).map(|k| u[k] * v[k]).sum();
+    if cosine < -1.0 + 1e-8 {
+        return None;
+    }
+    // R = I + [w] + [w]^2 / (1 + cos) with w = u x v.
+    let w = [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ];
+    let cross = [[0.0, -w[2], w[1]], [w[2], 0.0, -w[0]], [-w[1], w[0], 0.0]];
+    let mut out = [[0.0; 3]; 3];
+    for (r, row) in out.iter_mut().enumerate() {
+        for (c, value) in row.iter_mut().enumerate() {
+            let square: f64 = (0..3).map(|k| cross[r][k] * cross[k][c]).sum();
+            *value = f64::from(u8::from(r == c)) + cross[r][c] + square / (1.0 + cosine);
+        }
+    }
+    Some(out)
 }
 
 /// The rotation that turns the centred structure `mobile` onto the centred structure
@@ -55,6 +96,9 @@ fn rotation_onto(mobile: &Col<f64>, reference: &Col<f64>) -> [[f64; 3]; 3] {
                 covariance[(r, c)] += mobile[3 * atom + r] * reference[3 * atom + c];
             }
         }
+    }
+    if let Some(turn) = turn_of_a_line(&covariance) {
+        return turn;
     }
     let rotation = proper_rotation_from_covariance(&covariance);
     let mut out = [[0.0; 3]; 3];
@@ -203,6 +247,26 @@ mod tests {
 
     fn col(values: &[f64]) -> Col<f64> {
         Col::from_fn(values.len(), |k| values[k])
+    }
+
+    #[test]
+    fn a_linear_structure_does_not_turn_the_chain_about_its_axis() {
+        // Linear, then bent: the bent one has the axis of the linear one after the shortest turn,
+        // whatever the rounding errors of the linear one are.
+        let bent = col(&[0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.4, 1.1, 0.0]);
+        let mut seen = Vec::new();
+        for noise in [0.0, 1e-15, -3e-15] {
+            let line = col(&[0.0, 0.0, 0.0, 1.1, noise, -noise, -1.0, 2.0 * noise, noise]);
+            let mut chain = vec![line, bent.clone()];
+            align_chain_onto_previous(&mut chain);
+            seen.push(chain[1].clone());
+        }
+        for other in &seen[1..] {
+            let d = &seen[0] - other;
+            assert!((0..9).all(|k| d[k].abs() < 1e-12), "{seen:?}");
+        }
+        // It stays in its plane.
+        assert!((0..3).all(|a| seen[0][3 * a + 2].abs() < 1e-12), "{seen:?}");
     }
 
     fn rotated_about_z(point: &Col<f64>, angle: f64) -> Col<f64> {

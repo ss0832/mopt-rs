@@ -1,11 +1,15 @@
 # Licenses of the Rust dependencies
 
 mopt-rs (the Python package `mopt-py`) links these crates directly. The versions are those
-resolved in `Cargo.lock` for v2.5.0. Each entry gives the license expression from the crate's
+resolved in `Cargo.lock` for v2.6.0. Each entry gives the license expression from the crate's
 `Cargo.toml`, the copyright line, and the license text as the crate ships it. The standard
 Apache License 2.0 text is reproduced once in Appendix A and referred to from the entries that
 offer that option. The third-party notices that faer ships for the algorithms it ports are in
 Appendix B.
+
+`deny.toml` lists the licences that a dependency, direct or not, may have: those that can be
+combined with GPL-3.0-or-later. `cargo test --test dependency_licences` and the workflow
+`dependencies` (`cargo deny check`) refuse every other.
 
 | Crate | Version | License | Copyright |
 |---|---|---|---|
@@ -13,7 +17,7 @@ Appendix B.
 | `rayon` | 1.12.0 | MIT OR Apache-2.0 | 2010 The Rust Project Developers |
 | `libm` | 0.2.16 | MIT (contributions also Apache-2.0) | 2018 Jorge Aparicio; portions musl libc and CORE-MATH |
 | `ctrlc` | 3.5.3 | MIT OR Apache-2.0 | 2017 CtrlC developers (stated in `LICENSE-APACHE`) |
-| `pyo3` | 0.23.5 | MIT OR Apache-2.0 | 2023-present PyO3 Project and Contributors |
+| `pyo3` | 0.30.1 | MIT OR Apache-2.0 | 2023-present PyO3 Project and Contributors |
 
 ## faer 0.24.4
 
@@ -183,7 +187,7 @@ DEALINGS IN THE SOFTWARE.
 
 ctrlc also offers the Apache License 2.0; its text is in Appendix A.
 
-## pyo3 0.23.5
+## pyo3 0.30.1
 
 License expression: `MIT OR Apache-2.0`.
 

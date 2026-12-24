@@ -326,3 +326,270 @@ fn a_hole_hops_between_two_ethylenes() {
     ])
     .is_err());
 }
+
+/// The electron exchange of ethylene with its radical cation, two molecules that no bond joins:
+/// by symmetry no reaction energy and a quarter of the reorganization energy as the barrier of the
+/// two molecules; the continuum adds the work and the outer sphere; the crossing of the whole pair
+/// holds the distance.
+/// The options that choose the state, the crossing, and the geometry of the spheres.
+#[test]
+fn the_settings_of_an_electron_transfer() {
+    use mopt_rs::workflow::electron_transfer::CrossingSearch;
+    let base = scratch("settings");
+    let (file, [a, b]) = ethylene_dimer(&base);
+    let of = |extra: &[&str]| {
+        let pair = [
+            "-elec",
+            "1",
+            "-et_donor",
+            a.as_str(),
+            "-et_acceptor",
+            b.as_str(),
+        ];
+        config_from_cli(&[&[file.as_str(), "-os", "gfn1xtb"][..], &pair, extra].concat())
+    };
+    let c = of(&[]).unwrap();
+    assert!((c.temperature - 298.15).abs() < 1e-12 && c.states == 10);
+    assert!(c.bridge.is_none() && c.final_start.is_none());
+    assert!(matches!(c.crossing_search, CrossingSearch::Projection));
+    assert!(c.pair.centres.is_none() && c.pair.radii.is_none());
+    let c = of(&[
+        "-et_temperature",
+        "350",
+        "-et_states",
+        "4",
+        "-et_bridge",
+        "none",
+        "-et_final",
+        "end.xyz",
+        "-et_crossing",
+        "penalty",
+        "-et_mult_crossing",
+        "3",
+        "2",
+        "1",
+        "2",
+        "1",
+        "-et_centers",
+        "1",
+        "2,3",
+        "-et_medium",
+        "water",
+        "-et_ionic",
+        "0.5",
+        "-et_radii",
+        "2.0",
+        "2.5",
+    ])
+    .unwrap();
+    assert_eq!((c.temperature, c.states), (350.0, 4));
+    assert_eq!(c.bridge.as_deref(), Some(&[][..]));
+    assert_eq!(
+        c.final_start.as_deref(),
+        Some(std::path::Path::new("end.xyz"))
+    );
+    assert!(matches!(
+        c.crossing_search,
+        CrossingSearch::PenaltyThenProjection { .. }
+    ));
+    assert_eq!(c.pair.crossing_multiplicities, Some([3, 2, 1, 2, 1]));
+    let centres = c.pair.centres.as_ref().unwrap();
+    assert_eq!((centres[0].len(), centres[1].len()), (1, 2));
+    let radii = c.pair.radii.unwrap();
+    assert!(
+        (radii[1] / Units::ANGSTROM_TO_BOHR - 2.5).abs() < 1e-9,
+        "{radii:?}"
+    );
+    assert!(c.pair.medium.is_some());
+    assert_eq!(of(&["-et_bridge", "3,4"]).unwrap().bridge.unwrap().len(), 2);
+    for wrong in [
+        &["-et_temperature", "-3"][..],
+        &["-et_crossing", "other"],
+        &["-et_mult_crossing", "3", "2"],
+        &["-et_mult_crossing", "0", "2", "1", "2", "1"],
+        &["-et_centers", "1"],
+        &["-et_radii", "2.0"],
+    ] {
+        assert!(of(wrong).is_err(), "{wrong:?}");
+    }
+}
+
+#[test]
+fn two_molecules_exchange_an_electron_at_a_distance() {
+    let base = scratch("pair");
+    let (file, [a, b]) = ethylene_dimer(&base);
+    let registry = CalculatorRegistry::native();
+    let run = |extra: &[&str]| {
+        let mut args = vec![
+            file.as_str(),
+            "-os",
+            "gfn1xtb",
+            "-elec",
+            "1",
+            "-spin",
+            "2",
+            "-et_donor",
+            &a,
+            "-et_acceptor",
+            &b,
+            "-et_charges",
+            "1",
+            "1",
+        ];
+        args.extend_from_slice(extra);
+        let config = config_from_cli(&args).unwrap();
+        let mut out = run_with(&config, &base, None, &registry).unwrap();
+        out.remove(0)
+    };
+    let ev = Units::HARTREE_TO_EV;
+    let out = run(&[
+        "-et_rate",
+        "encounter",
+        "-et_contact",
+        "off",
+        "-et_medium",
+        "water",
+        "-et_distance",
+        "4",
+        "4.5",
+        "5",
+    ]);
+    let r = out.pair.as_ref().expect("two molecules");
+    assert!(r.reaction_energy.abs() < 1e-5);
+    assert_eq!(r.crossings.len(), 3);
+    for c in &r.crossings {
+        let inside = c.distortion[0] + c.distortion[1];
+        assert!(c.converged && (c.energies[0] - c.energies[1]).abs() < 1e-4);
+        assert!(
+            (4.0 * inside * ev - r.four_point[0] * ev).abs() < 0.03,
+            "{} against {} eV",
+            4.0 * inside * ev,
+            r.four_point[0] * ev
+        );
+        // A neutral molecule and an ion: no work; the solvent a quarter of its reorganization.
+        assert!(c.work.abs() < 1e-12 && (c.solvent - 0.25 * c.outer).abs() < 1e-6);
+        assert!((c.barrier - inside - c.solvent).abs() < 1e-12);
+        assert!(c.rate.unwrap() > 0.0, "{:?}", c.coupling);
+    }
+    let v: Vec<f64> = r
+        .crossings
+        .iter()
+        .map(|c| *c.coupling.as_ref().unwrap())
+        .collect();
+    assert!(v[0] > v[1] && v[1] > v[2] && v[0] * ev < 0.2, "{v:?}");
+    let (d, k) = r.best.unwrap();
+    println!(
+        "log10 k = {k:.2} at {:.2} Angstrom; coupling {:.4} eV",
+        d / Units::ANGSTROM_TO_BOHR,
+        v[0] * ev
+    );
+    assert!(r.with_diffusion.unwrap() < 10.5 && r.with_diffusion.unwrap() <= k);
+    for name in [
+        "et_pair.csv",
+        "et_pair.json",
+        "crossings.xyz",
+        "donor_with.xyz",
+    ] {
+        assert!(out.directory.join(name).is_file(), "{name}");
+    }
+
+    // The procedure of the paper, the default, at one distance.
+    // The two cations of V11 with their unpaired electrons parallel, so that they do not bind.
+    let parallel = ["-et_mult", "3", "2", "1", "2", "1"];
+    let out = run(&[
+        &["-et_distance", "4.2", "-et_coupling", "0.03"][..],
+        &parallel,
+    ]
+    .concat());
+    let r = out.pair.as_ref().unwrap();
+    let c = &r.crossings[0];
+    let e = c.edeel.as_ref().expect("-et_rate edeel is the default");
+    // An exchange between two equal molecules: lambda is four times the barrier.
+    let lambda = e.reorganization.unwrap();
+    assert!((lambda - 4.0 * e.nonadiabatic).abs() * ev < 1e-3, "{e:?}");
+    let v = *c.coupling.as_ref().unwrap();
+    assert!((v * ev - 0.03).abs() < 1e-9);
+    assert!((e.nonadiabatic - v - e.adiabatic.unwrap()).abs() < 1e-12);
+    // The crossing lies above the relaxed pair at its distance.
+    assert!(e.from_pair.is_some_and(|(v, ok)| ok && v > 0.0), "{e:?}");
+    // log10 k = log10(kappa (R T / p) (k_B T / h)) - dG / (k_B T ln 10), with 24.465 L/mol and
+    // 6.2124e12 / s at 298.15 K.
+    let kt = Units::BOLTZMANN_HARTREE_PER_K * 298.15;
+    let expected = (c.transmission.unwrap() * 24.465 * 6.2124e12).log10()
+        - e.adiabatic.unwrap() / kt / 10.0_f64.ln();
+    assert!(
+        (c.rate.unwrap().log10() - expected).abs() < 1e-3,
+        "{expected}"
+    );
+    let gap = (c.energies[0] - c.energies[1]).abs();
+    assert!(c.converged && gap < 1e-4, "{gap}");
+    let centre = |atoms: &str| -> [f64; 3] {
+        let x = c.system.coords_flat_bohr();
+        let atoms: Vec<usize> = atoms
+            .split(',')
+            .map(|i| i.parse::<usize>().unwrap() - 1)
+            .collect();
+        std::array::from_fn(|q| {
+            atoms.iter().map(|i| x[3 * i + q]).sum::<f64>() / atoms.len() as f64
+        })
+    };
+    let (p, q) = (centre(&a), centre(&b));
+    let d = (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f64>().sqrt();
+    assert!((d / Units::ANGSTROM_TO_BOHR - 4.2).abs() < 1e-6, "{d}");
+    // From the relaxed pair, with electronic energies, and the first-order constant.
+    let pair = [
+        "-et_rate",
+        "pair",
+        "-et_distance",
+        "4.2",
+        "-et_coupling",
+        "0.03",
+        "-et_free_energy",
+        "off",
+    ];
+    let out = run(&[&pair[..], &parallel].concat());
+    let c = &out.pair.as_ref().unwrap().crossings[0];
+    let e = c.edeel.as_ref().unwrap();
+    assert!(
+        (e.nonadiabatic - e.from_pair.unwrap().0).abs() * ev < 1e-4,
+        "{e:?}"
+    );
+    assert!(
+        (e.reorganization.unwrap() - 4.0 * e.nonadiabatic).abs() * ev < 5e-3,
+        "{e:?}"
+    );
+    assert!(c.first_order.unwrap() > c.rate.unwrap(), "{c:?}");
+    // What belongs to the other rate constant is refused, not left out in silence.
+    let refused: [(&[&str], &str); 4] = [
+        (&["-et_medium", "water"], "-et_rate"),
+        (&["-et_contact", "off"], "-et_rate"),
+        // The solvent of the calculator with another model of it, or with a term in vacuum.
+        (&["-cpcm", "water", "-et_medium", "water"], "twice"),
+        (&["-cpcm", "water", "-et_rate", "pair"], "in vacuum"),
+    ];
+    for (extra, said) in refused {
+        let mut args = vec![
+            file.as_str(),
+            "-os",
+            "gfn1xtb",
+            "-elec",
+            "1",
+            "-spin",
+            "2",
+            "-et_donor",
+            &a,
+            "-et_acceptor",
+            &b,
+            "-et_charges",
+            "1",
+            "1",
+        ];
+        args.extend(extra);
+        let e = match config_from_cli(&args) {
+            Ok(config) => run_with(&config, &base, None, &registry).unwrap_err(),
+            Err(e) => e,
+        };
+        assert!(e.to_string().contains(said), "{extra:?}: {e}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

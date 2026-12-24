@@ -10,6 +10,9 @@
 //! potential by an infinitely smooth switching function below the cutoff: the energy and
 //! all its derivatives are continuous, and time grows with the number of atoms.
 //!
+//! Reference: the form of the potential, Jones, Proc. R. Soc. Lond. A 1924, 106, 463,
+//! doi:10.1098/rspa.1924.0082.
+//!
 //! MultiOptPy: `Calculator/lj_calculation_tools.py:LennardJonesCore`.
 //!
 //! This file is part of mopt-rs.
@@ -67,6 +70,7 @@ impl Calculator for LennardJones {
 
     fn citations(&self) -> Vec<String> {
         vec![
+            "J. E. Jones, Proc. R. Soc. Lond. A 1924, 106, 463 (Lennard-Jones potential)".to_string(),
             "A. K. Rappe, C. J. Casewit, K. S. Colwell, W. A. Goddard III, W. M. Skiff, J. Am. Chem. Soc. 1992, 114, 10024 (UFF parameters)".to_string(),
         ]
     }
@@ -259,6 +263,7 @@ impl Calculator for TruncatedLennardJones {
 
     fn citations(&self) -> Vec<String> {
         vec![
+            "J. E. Jones, Proc. R. Soc. Lond. A 1924, 106, 463 (Lennard-Jones potential)".to_string(),
             "A. K. Rappe, C. J. Casewit, K. S. Colwell, W. A. Goddard III, W. M. Skiff, J. Am. Chem. Soc. 1992, 114, 10024 (UFF parameters)".to_string(),
         ]
     }

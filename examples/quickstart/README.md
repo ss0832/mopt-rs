@@ -46,5 +46,18 @@ Made for mopt-rs 2.5.0:
 |---|---|---|
 | `constraints_nullspace/` | ethanol, butane and ammonia (from SMILES with `moledit smiles`, UFF), the transition state of HCN and HNC and ethanol with its carbon atoms fixed (both optimized with the built-in g-xTB), and HNO (a guess), for the two ways of keeping hard constraints (`-constraint_method projection` and `nullspace`) | made for this page |
 
+Also made for this page: `mapper_claisen/` (allyl vinyl ether) and `extended_afir/`
+(ammonia and ethane, for pushes on coordinates other than distances), both for mopt-rs 2.5.0.
+
+Made for mopt-rs 2.6.0:
+
+| Directory | What it is | Source |
+|---|---|---|
+| `mapper_oniom_water/` | allyl vinyl ether (g-xTB) among ten water molecules (GFN-FF) and the settings of `run_mapper` with ONIOM | made for this page |
+| `mapper_benzene_crystal/` | four benzene molecules in the cell of the crystal and the settings of `run_mapper` with a variable cell (GFN-FF) | made for this page |
+| `mapper_mgo_wgs/` | water and carbon monoxide on a cluster of MgO(100), Mg9O9 with its lower layer fixed (atoms 1 to 9), and the settings of `run_mapper` (built-in g-xTB) | made for this page: the ideal lattice (Mg-O 2.105 Angstrom) with the molecules placed over it |
+| `model_ligand/` | PMe3 and PF3 (`learn.json`), and Pd(PH3) with chlorobenzene (the pi complex and the transition state of the oxidative addition, built-in g-xTB) with the settings of `run_biasopt` for a model ligand (`settings.json`) | built for this page |
+| `eda/` | the water dimer and a guess of the transition state of butadiene and ethylene, for `edamain` and `-eda` | made for this page |
+
 The commands that use them are in the README at the top of the repository and, with what
 each run did, in `docs/source/quickstart.md`.

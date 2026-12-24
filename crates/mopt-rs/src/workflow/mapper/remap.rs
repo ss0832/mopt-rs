@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 use super::configuration::Configuration;
 use super::crossing::{refine_crossing, surface_name};
 use super::driver::LEFT_OUT;
-use super::follow::{follow_guesses, follow_saddle_point, Guess};
+use super::follow::{follow_saddle_point, Guess};
 use super::method::{ExplorationMethod, Job, JobContext, JobOutcome, PairSearchRequest, Task};
 use super::network::{ElectronicState, Network, Node, NodeKind};
 use crate::core_infra::json::JsonValue;
@@ -64,8 +64,8 @@ pub enum RemapKind {
 /// An item of the first network that is drawn again.
 #[derive(Debug, Clone)]
 pub struct RemapItem {
-    /// Its name among the items, stable between runs: `ts:EDGE`, `x:EDGE`, `sp:NODE` (the
-    /// numbers of the first network).
+    /// Its name among the items, stable between runs: `ts:EDGE`, `x:EDGE`, `sp:NODE`, `pp:PEAK`
+    /// (the numbers of the first network).
     pub key: String,
     /// What it is in the first network, for the log (`TS3 between EQ0 and EQ5`).
     pub label: String,
@@ -113,6 +113,10 @@ pub struct RemapSettings {
     pub path: String,
     /// Its settings (`method_path_KEY`).
     pub path_settings: Vec<(String, String)>,
+    /// `method_peaks=all`: transition states are also searched from the path peaks that are
+    /// records beside the first network (paths that gave none there), not only from those
+    /// that stand for a transition state (`standing`, the default).
+    pub all_peaks: bool,
 }
 
 impl Default for RemapSettings {
@@ -120,6 +124,7 @@ impl Default for RemapSettings {
         Self {
             path: DEFAULT_PATH.to_string(),
             path_settings: Vec::new(),
+            all_peaks: false,
         }
     }
 }
@@ -131,13 +136,25 @@ impl RemapSettings {
         for (k, v) in extra {
             match k.as_str() {
                 "path" => s.path = v.trim().to_string(),
+                "peaks" => {
+                    s.all_peaks = match v.trim() {
+                        "all" => true,
+                        "standing" => false,
+                        other => {
+                            return Err(MoptError::parse(format!(
+                                "method_peaks={other}: standing (the path peaks that stand for \
+                                 a transition state, the default) or all"
+                            )))
+                        }
+                    }
+                }
                 other => match other.strip_prefix("path_") {
                     Some(key) if !key.is_empty() => {
                         s.path_settings.push((key.to_string(), v.clone()));
                     }
                     _ => {
                         return Err(MoptError::parse(format!(
-                            "remap has no setting method_{other} (path, path_KEY)"
+                            "remap has no setting method_{other} (path, path_KEY, peaks)"
                         )))
                     }
                 },
@@ -282,10 +299,7 @@ impl Remap {
         let mut outcome = JobOutcome::default();
         let first = Guess {
             system: item.point.clone(),
-            origin: format!(
-                "the transition state of {} in the first network",
-                item.label
-            ),
+            origin: format!("the highest point of {} in the first network", item.label),
         };
         let mut guesses = Vec::new();
         // The path of the chain on this surface, for its peak (`path_peaks`).
@@ -352,7 +366,19 @@ impl Remap {
                 *converged,
                 &mut outcome,
             )?,
-            None => follow_guesses(job, ctx, &guesses, &mut outcome)?,
+            None => {
+                // The point of the first network with the direction of its path there.
+                let path: Vec<super::method::PathPoint> = item
+                    .chain
+                    .iter()
+                    .map(|c| super::method::PathPoint {
+                        system: c.clone(),
+                        energy: f64::NAN,
+                        biased_energy: f64::NAN,
+                    })
+                    .collect();
+                super::follow::follow_guesses_on(job, ctx, &guesses, &path, &mut outcome)?
+            }
         };
         if !followed {
             return Ok(JobOutcome::stopped());

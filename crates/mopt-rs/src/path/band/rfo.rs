@@ -88,13 +88,14 @@ use faer::{Col, Mat};
 use super::align::RigidMotion;
 use super::force::{path_curvature, UpwindProjection};
 use super::global::{GlobalRfoSettings, GlobalSolve};
+use super::quadratic::QuadraticSettings;
 use super::redistribute::ImageSource;
 use super::ridge::TransverseMode;
 use super::Compatibility;
 use crate::domain::{MolecularSystem, Quantity};
 use crate::error::{MoptError, MoptResult, ResultExt};
 use crate::io::npy::{read_npy_matrix, write_npy_matrix};
-use crate::math::linalg::{col_dot, col_norm, symmetric_eigen};
+use crate::math::linalg::{col_dot, col_max_abs, col_norm, symmetric_eigen};
 use crate::math::projection::{build_tr_rot_basis, project_out_basis_mat, project_out_basis_vec};
 use crate::opt::step::rsirfo::{Rsirfo, RsirfoTrust};
 use crate::opt::step::{PreviousPoint, StepGenerator, StepInput};
@@ -128,6 +129,9 @@ pub struct ChainRfoSettings {
     /// neighbour uphill enters the force of an image (see the module documentation; not
     /// in MultiOptPy's form).
     pub sweep: bool,
+    /// The chain is relaxed on the quadratic models of its images between two calculations
+    /// ([`super::quadratic`]; not in MultiOptPy's form).
+    pub quadratic: Option<QuadraticSettings>,
     /// For chains of structures: take the translations and rotations of an image out of its
     /// Hessian after every update (`-update_proj`; on by default).
     pub project_updates: bool,
@@ -145,6 +149,7 @@ impl Default for ChainRfoSettings {
             directory: None,
             global: None,
             sweep: false,
+            quadratic: None,
             project_updates: true,
         }
     }
@@ -438,6 +443,25 @@ pub struct ChainRfo {
     pub(super) ridge: Vec<Option<Col<f64>>>,
     /// The transverse modes of the last iteration.
     ridge_previous: Vec<Option<Col<f64>>>,
+    /// On quadratic models: the radius of trust of every image, and the energies the models
+    /// were made with.
+    pub(super) model_trust: Vec<f64>,
+    pub(super) model_energies: Vec<f64>,
+    /// The directions that constraints held at the images then.
+    pub(super) model_held: Vec<Option<Mat<f64>>>,
+}
+
+/// The largest component (Hartree/Bohr) up to which the difference between the calculated change of the
+/// gradient and that of the model says nothing about the curvature: some ten times the error that
+/// calculators leave in a gradient.
+const NOISE: f64 = 1e-4;
+
+/// Whether an update of `hessian` after the step `step` with the change `y` of the gradient learns
+/// something from it. An image at rest (an end in its minimum) hardly moves any more: the change of
+/// its gradient is then the noise of the calculator, and an update with it can make a curvature
+/// negative, along which the image would leave.
+pub(super) fn learns(hessian: &Mat<f64>, step: &Col<f64>, y: &Col<f64>) -> bool {
+    col_max_abs(&(y - hessian * step)) > NOISE
 }
 
 impl ChainRfo {
@@ -486,6 +510,9 @@ impl ChainRfo {
             solve: None,
             ridge: Vec::new(),
             ridge_previous: Vec::new(),
+            model_trust: Vec::new(),
+            model_energies: Vec::new(),
+            model_held: Vec::new(),
         };
         if let Some(directory) = built.settings.directory.clone() {
             std::fs::create_dir_all(&directory)
@@ -517,6 +544,11 @@ impl ChainRfo {
     /// Whether the steps of the images count on the moves of their neighbours.
     pub fn together(&self) -> bool {
         self.settings.global.is_some() || self.settings.sweep
+    }
+
+    /// The settings of the relaxation on quadratic models, when that is asked for.
+    pub fn quadratic(&self) -> Option<QuadraticSettings> {
+        self.settings.quadratic
     }
 
     /// The settings of the step for the whole chain, when that is asked for.
@@ -871,7 +903,9 @@ impl ChainRfo {
                 let y = &gradients[i] - &prev.raw_gradient;
                 // The update puts curvature along the rigid motions of the image; the kept
                 // Hessian has none there, updated or not.
-                apply_update(slot.updater.as_mut(), &mut surface, &prev.step, &y, false)?;
+                if legacy || self.template.is_none() || learns(&surface, &prev.step, &y) {
+                    apply_update(slot.updater.as_mut(), &mut surface, &prev.step, &y, false)?;
+                }
                 if self.settings.project_updates {
                     project_out_rigid(&mut surface, basis.as_ref());
                 }

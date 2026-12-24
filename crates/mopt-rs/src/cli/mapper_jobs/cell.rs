@@ -712,7 +712,7 @@ impl CommandJobs<'_> {
             &self.log,
             &mut [&mut collector, &mut watch],
         )?;
-        say_not_stationary(&collector, &settings, &self.log);
+        say_not_stationary(&collector, &settings, &self.log, false);
         Ok(irc_outcome(collector, end.is_none()))
     }
 

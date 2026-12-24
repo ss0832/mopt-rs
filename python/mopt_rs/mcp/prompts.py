@@ -23,13 +23,25 @@ def list_prompts() -> list[dict[str, Any]]:
     """The prompts."""
     return [
         {
+            "name": "answer_question",
+            "title": "Answer a question about chemistry",
+            "description": "Compute the property a question is about and answer it with the "
+            "numbers.",
+            "arguments": [
+                _argument("question", "The question in your own words.", True),
+                _argument("structure", "An xyz file under the root of the server.", False),
+            ],
+        },
+        {
             "name": "optimize_structure",
             "title": "Optimize a structure",
             "description": "Optimize the structure of an xyz file with optmain and report the "
             "result.",
             "arguments": [
                 _argument("structure", "An xyz file under the root of the server.", True),
-                _argument("calculator", "The calculator (-os), e.g. lj or gfn1xtb.", False),
+                _argument(
+                    "calculator", "The calculator (-os), e.g. gxtb (the default) or gfn2xtb.", False
+                ),
             ],
         },
         {
@@ -44,11 +56,30 @@ def list_prompts() -> list[dict[str, Any]]:
 
 def get_prompt(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """The messages of the prompt ``name``."""
-    if name == "optimize_structure":
+    if name == "answer_question":
+        question, structure = arguments.get("question"), arguments.get("structure")
+        if not isinstance(question, str):
+            raise invalid_params("answer_question needs the argument question")
+        description = "Answer a question about chemistry"
+        about = (
+            f"The structure is in {structure}."
+            if isinstance(structure, str)
+            else "No structure is given: write the SMILES of the molecule, say which one you "
+            "took, and give it as smiles."
+        )
+        body = (
+            f"Answer this question with calculations of mopt-rs: {question}\n\n{about} Call the "
+            "tool find_property with the question. Choose the recipe that fits (or one of "
+            "other_properties), call the tools of its steps in their order, follow each job with "
+            "job_wait, and read the files that the recipe names. Check that the optimizations "
+            "converged. Answer with the numbers and their units, the calculator, and the notes "
+            "of the recipe that matter here; say so where the question cannot be answered so."
+        )
+    elif name == "optimize_structure":
         structure = arguments.get("structure")
         if not isinstance(structure, str):
             raise invalid_params("optimize_structure needs the argument structure")
-        calculator = arguments.get("calculator") or "lj"
+        calculator = arguments.get("calculator") or "gxtb"
         description = "Optimize a structure"
         body = (
             f"Optimize the structure in {structure} with mopt-rs. Call the tool optmain with "

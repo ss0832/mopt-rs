@@ -332,6 +332,51 @@ def component_tools(commands: list[Command]) -> list[dict[str, Any]]:
     """The tools of the components."""
     return [
         _tool(
+            "find_property",
+            "What to run for a question about chemistry (energies, geometries, vibrations, "
+            "free energies, barriers, orbital energies, charges, bond strengths, conformers, "
+            "interaction energies, spin states, ...): the tools to call with their arguments, "
+            "the files with the answer, how to read it, and what to be careful about. Give the "
+            "question in the words of the user (English or Japanese), or a property by its "
+            "name; without either, the list of the properties.",
+            {
+                "question": {
+                    "type": "string",
+                    "maxLength": 4000,
+                    "description": "The question, e.g. How strong is the C-O bond of ethanol?",
+                },
+                "property": {
+                    "type": "string",
+                    "description": "A property by its name (from other_properties).",
+                },
+                "structure": {
+                    "type": "string",
+                    "description": "The structure it is about: an xyz file under the root.",
+                },
+                "second_structure": {
+                    "type": "string",
+                    "description": "The second structure, e.g. the product of a reaction (the "
+                    "same atoms in the same order).",
+                },
+                "smiles": {
+                    "type": "string",
+                    "description": "The SMILES of the molecule, where there is no structure yet.",
+                },
+                "calculator": {
+                    "type": "string",
+                    "description": "The calculator (-os); the default is the built-in g-xTB, gxtb.",
+                },
+                "charge": {"type": "integer", "description": "Total charge, where it is not 0."},
+                "multiplicity": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Spin multiplicity 2S + 1, where it is not 1.",
+                },
+            },
+            [],
+            True,
+        ),
+        _tool(
             "list_commands",
             "The commands of mopt-rs with whether they are implemented, their features, their "
             "numbers of options, and the name of the tool that starts each.",

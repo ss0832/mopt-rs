@@ -271,6 +271,8 @@ class Optimizer:
         user_constraints: list[str] | None = None,
         constraint_functions: list[TermCallback | dict[str, Any]] | None = None,
         constraint_method: str | None = None,
+        # None: as optmain, "lindh2007d3" for minima and "lindh" for crossing points (opt_mesx,
+        # opt_meci); "identity": the unit matrix.
         model_hessian: str | None = None,
         model_hessian_interval: int = 50,
         mode_kill: bool = False,
@@ -1402,6 +1404,9 @@ def electron_transfer_rate(
     nuclear_frequency: float | None = None,
     standard_pressure: float = 101_325.0,
 ) -> dict[str, float]: ...
+def run_edamain(
+    args: list[str], console: bool = True, base: str | os.PathLike[str] | None = None
+) -> list[dict[str, Any]]: ...
 def run_etmain(args: list[str], console: bool = True) -> list[dict[str, Any]]: ...
 def et_inner_sphere(
     g_initial: list[float], g_final: list[float], barrier: float

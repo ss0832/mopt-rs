@@ -50,7 +50,8 @@ pub fn polynomial_real_roots(coefficients: &[f64]) -> MoptResult<Vec<f64>> {
     Ok(roots)
 }
 
-/// Brent's method on a bracketing interval `[a, b]` (`f(a) f(b) < 0`).
+/// Brent's method (R. P. Brent, Comput. J. 1971, 14, 422) on a bracketing interval `[a, b]`
+/// (`f(a) f(b) < 0`).
 ///
 /// Mirrors `scipy.optimize.brentq`: terminates when the bracket half-width falls below
 /// `xtol + rtol * |x|` or `f(x) == 0`; errors after `max_iter` iterations.

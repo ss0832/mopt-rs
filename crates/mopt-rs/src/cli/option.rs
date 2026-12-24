@@ -121,11 +121,11 @@ mod tests {
     fn unimplemented_options_are_rejected_only_when_used() {
         let p = parser("optmain", OPTMAIN);
         let ok = p.parse(["x.xyz", "-opt", "rsirfo_bfgs", "-gi", "1", "-modelhess"]);
-        // -modelhess without a value takes MultiOptPy's implicit model.
+        // -modelhess without a value takes the default model.
         let parsed = ok.unwrap();
         assert_eq!(
             parsed.get_opt_str("use_model_hessian"),
-            Some("fischerd3old")
+            Some(crate::model_hessian::DEFAULT_MODEL)
         );
         assert!(reject_unavailable(&parsed, OPTMAIN).is_ok());
         let parsed = p.parse(["x.xyz", "-sqm1"]).unwrap();

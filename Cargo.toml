@@ -13,20 +13,27 @@ members = [
 ]
 
 [workspace.package]
-version = "2.5.0"
+version = "2.6.0"
 edition = "2021"
 authors = ["ss0832"]
 license = "GPL-3.0-or-later"
 description = "Geometry optimization, saddle points, reaction paths, IRC, reaction-network mapping and kinetics for molecules and periodic systems"
 repository = "https://github.com/ss0832/mopt-rs"
+homepage = "https://mopt-rs.readthedocs.io/en/stable/"
+# Checked by clippy (incompatible_msrv).
+rust-version = "1.87"
 
 [workspace.dependencies]
+# The crates of the workspace: by path here, by version in a registry.
+mopt-rs = { path = "crates/mopt-rs", version = "2.6.0" }
+mopt-chem = { path = "crates/mopt-chem", version = "2.6.0" }
+mopt-descriptors = { path = "crates/mopt-descriptors", version = "2.6.0" }
 faer = { version = "0.24.4", default-features = false, features = ["std", "rayon", "linalg"] }
 rayon = "1.12.0"
 libm = "0.2.16"
 # Ctrl-C and SIGTERM of the `mopt` binary (the library has no signal handling of its own).
 ctrlc = { version = "3.4.7", features = ["termination"] }
-pyo3 = { version = "0.23.5", features = ["abi3-py312", "generate-import-lib"] }
+pyo3 = { version = "0.30.1", features = ["abi3-py312", "generate-import-lib"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

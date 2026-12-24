@@ -396,6 +396,29 @@ mod tests {
     }
 
     #[test]
+    fn a_line_of_dense_points_has_no_marks() {
+        let drawn = |n: usize| {
+            let mut fig = PlotFigure::new("E", "point", "kcal/mol");
+            let xs: Vec<f64> = (0..n).map(|k| k as f64).collect();
+            let ys = xs.iter().map(|x| (0.01 * x).sin()).collect();
+            fig.add_series(PlotSeries {
+                label: "E".to_string(),
+                xs,
+                ys,
+                color: Rgb::BLUE,
+                style: PlotStyle::LinePoints,
+            });
+            let svg = fig.to_svg_string();
+            (
+                svg.matches("<polyline").count(),
+                svg.matches("<circle").count(),
+            )
+        };
+        assert!(drawn(50).1 >= 50);
+        assert!(drawn(3000).0 == 1 && drawn(3000).1 <= 1);
+    }
+
+    #[test]
     fn a_colored_grid_fills_the_plot() {
         // x + 10 y at the centres of 4 by 2 cells over [0, 4] x [0, 2].
         let grid = ColorGrid::sample("height", (0.0, 4.0), (0.0, 2.0), (4, 2), |x, y| {

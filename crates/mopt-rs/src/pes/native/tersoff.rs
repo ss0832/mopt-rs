@@ -15,6 +15,8 @@
 //!
 //! MultiOptPy's Tersoff energy and gradient are inconsistent; see `docs/source/migration_surfaces.md`.
 //!
+//! Reference: the first form, Tersoff, Phys. Rev. B 1988, 37, 6991, doi:10.1103/PhysRevB.37.6991.
+//!
 //! MultiOptPy: `Calculator/tersoff_calculation_tools.py:TersoffCore`.
 //!
 //! This file is part of mopt-rs.
@@ -541,7 +543,10 @@ impl Calculator for Tersoff {
     }
 
     fn citations(&self) -> Vec<String> {
-        vec!["J. Tersoff, Phys. Rev. B 1989, 39, 5566 (Tersoff potential)".to_string()]
+        vec![
+            "J. Tersoff, Phys. Rev. B 1988, 37, 6991 (Tersoff potential)".to_string(),
+            "J. Tersoff, Phys. Rev. B 1989, 39, 5566 (multicomponent form)".to_string(),
+        ]
     }
 
     fn name(&self) -> &str {

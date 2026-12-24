@@ -27,7 +27,9 @@
 //! `calc_exact_hess` in `step2_settings` the crossing points are optimized with
 //! [`super::mapper_settings::CROSSING_METHOD`] and no exact Hessians, the defaults of every
 //! crossing search of the mapper; every crossing point that is found is checked within the seam
-//! (`crossing_seam_check`, on by default). A restart goes on with the recorded settings and
+//! (`crossing_seam_check`, on by default), and from a saddle point on the seam the search goes
+//! on down it (`crossing_mode_kill`, on by default here; `mode_kill: false` in `step2_settings`
+//! switches it off). A restart goes on with the recorded settings and
 //! warns of every option given that differs from them ([`restart_notes`]); a run that ends
 //! without a crossing point is an error after its files are written.
 //!
@@ -425,6 +427,28 @@ pub fn mapper_document(config: &AutomecpConfig, document: &JsonValue) -> MoptRes
         }
         settings.insert("crossing_descend".to_string(), JsonValue::Bool(false));
     }
+    // The search goes on down the seam from a saddle point on it, unless mode_kill of
+    // step2_settings or crossing_mode_kill says otherwise, or the check that finds such points
+    // is switched off.
+    let switched_off = |key: &str| {
+        let on_the_line = config
+            .mapper_options
+            .iter()
+            .flat_map(|item| item.split_whitespace())
+            .filter_map(|pair| pair.split_once('='))
+            .rfind(|(k, _)| k.trim() == key)
+            .map(|(_, v)| JsonValue::String(v.trim().to_string()));
+        on_the_line
+            .as_ref()
+            .or_else(|| settings.get(key))
+            .is_some_and(|v| same_setting(v, "off") || same_setting(v, "false"))
+    };
+    if !step("step2_settings")?.contains_key("mode_kill")
+        && !settings.contains_key("crossing_mode_kill")
+        && !switched_off("crossing_seam_check")
+    {
+        settings.insert("crossing_mode_kill".to_string(), JsonValue::Bool(true));
+    }
     let mut out = BTreeMap::new();
     out.insert("mapper_settings".to_string(), JsonValue::Object(settings));
     out.insert("step1_settings".to_string(), JsonValue::Object(step1));
@@ -461,7 +485,7 @@ pub fn summary_csv(network: &Network) -> String {
         let Some(node) = network.nodes.get(e.crossing) else {
             continue;
         };
-        let NodeKind::Crossing { kind, states } = &node.kind else {
+        let NodeKind::Crossing { kind, states, .. } = &node.kind else {
             continue;
         };
         let name = |s| {
@@ -663,6 +687,8 @@ pub fn run_with(
     // The pushes start from the input as it is given (2.4.0): its energy on its own state, not
     // minimized. Not a setting of run_mapper, whose inputs are always minimized.
     mapper_config.settings.minimize_inputs = false;
+    // The page of the run shows the trajectories of its jobs, a few of them.
+    mapper_config.settings.job_files = super::mapper_job_files::JobFiles::Keep;
     let run = mapper::run_with(&mapper_config, &dir, console, registry)?;
     let summary = dir.join(SUMMARY_FILE);
     std::fs::write(&summary, summary_csv(&run.network))?;

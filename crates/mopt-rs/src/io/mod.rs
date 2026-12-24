@@ -15,6 +15,7 @@ pub mod smiles_input;
 pub mod software_conf;
 pub mod wavefunction_files;
 pub mod xyz;
+pub mod zip;
 
 pub use chem_formats::{
     parse_gamess_inp, parse_gjf_str, parse_mol2_str, parse_mol_str, parse_orca_inp,

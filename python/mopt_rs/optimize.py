@@ -338,6 +338,9 @@ def _drive(
                 results.append(journal.evaluate(calc, task))
                 spins.append(None)
         report = optimizer.tell(results, spins)
+        if report.get("turning_axis"):
+            # A gradient that turned a dimer: it belongs to the iteration it comes before.
+            continue
         energies.append(float(report["energy"]))
         reports.append(report)
         if callback is not None and callback(report):

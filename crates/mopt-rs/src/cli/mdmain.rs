@@ -356,13 +356,13 @@ pub struct MdmainResult {
 /// MultiOptPy's run directory `<date>/<stem>_MD_ASE_<timestamp>/` under `base` (with
 /// `_traj<k>` for the trajectories after the first of `-traj`).
 pub fn run_directory(base: &Path, input: &Path, now: &DateTime, k: usize) -> PathBuf {
-    let stem = input.with_extension("");
+    let stem = crate::core_infra::paths::run_stem(base, &now.date_dir(), input);
     let suffix = if k > 0 {
         format!("_traj{k}")
     } else {
         String::new()
     };
-    base.join(now.date_dir()).join(format!(
+    PathBuf::from(format!(
         "{}_MD_ASE_{}{suffix}",
         stem.to_string_lossy(),
         now.timestamp()

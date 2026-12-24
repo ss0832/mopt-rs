@@ -2,12 +2,12 @@
 //! `-opt ggad` with `-order k`.
 //!
 //! The step is `-beta (I - 2 V V^T) g`, the gradient reflected across `k` directions `V`
-//! (J. Yin, L. Zhang, P. Zhang, SIAM J. Sci. Comput. 2019, 41, A3576), with Barzilai-Borwein
-//! lengths `beta = s^T y / y^T y` (`s` the last step, `y` the change of the reflected
-//! gradient; the first step and every step with `s^T y <= 0` of a fixed length), limited by
-//! the optimizer's trust radius. The directions come from the Hessian of the optimizer (the
-//! exact one with `-fc 1`, otherwise the updated one; the curvatures of an updated Hessian
-//! are only as good as the update):
+//! (J. Yin, L. Zhang, P. Zhang, SIAM J. Sci. Comput. 2019, 41, A3576), with the lengths of
+//! J. Barzilai, J. M. Borwein, IMA J. Numer. Anal. 1988, 8, 141, `beta = s^T y / y^T y`
+//! (`s` the last step, `y` the change of the reflected gradient; the first step and every step
+//! with `s^T y <= 0` of a fixed length), limited by the optimizer's trust radius. The directions
+//! come from the Hessian of the optimizer (the exact one with `-fc 1`, otherwise the updated one;
+//! the curvatures of an updated Hessian are only as good as the update):
 //!
 //! - `hisd`: the eigenvectors of `k` of the lowest eigenvalues, the limit of fast
 //!   direction dynamics. Of the `2k + 2` lowest eigenvectors those with the largest

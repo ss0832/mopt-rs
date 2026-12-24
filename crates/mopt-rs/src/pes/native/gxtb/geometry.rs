@@ -123,7 +123,8 @@ impl GeometryLayer {
         setup: &EeqbcSetup,
         tau: f64,
     ) -> MoptResult<Self> {
-        let numbers: Vec<u8> = sys.elements.iter().map(|e| e.atomic_number()).collect();
+        let elements: Vec<u8> = sys.elements.iter().map(|e| e.atomic_number()).collect();
+        let numbers = params.caps().numbers(&elements)?;
         let flat = sys.coords_flat_bohr();
         let coords: Vec<[f64; 3]> = (0..sys.n_atoms())
             .map(|a| [flat[3 * a], flat[3 * a + 1], flat[3 * a + 2]])

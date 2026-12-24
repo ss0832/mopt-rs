@@ -209,10 +209,12 @@ impl SearchSurface for CellSearchSurface<'_> {
             None
         };
         let mut biased_gradient = v.slope;
+        let mut held = None;
         if let Some(set) = &self.constraints {
             let frame = set.frame(x).context("the constraints of the search")?;
             biased_gradient = frame.project(&biased_gradient);
             hessian = hessian.map(|h| frame.step_hessian(&h));
+            held = (frame.basis.ncols() > 0).then_some(frame.basis);
         }
         Ok(SurfaceValue {
             energy,
@@ -220,6 +222,7 @@ impl SearchSurface for CellSearchSurface<'_> {
             biased_energy: v.biased,
             biased_gradient,
             hessian,
+            held,
         })
     }
 }

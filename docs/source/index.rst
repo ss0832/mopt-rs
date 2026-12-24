@@ -25,6 +25,7 @@ The same documents are installed with the Python package (``python -m mopt_rs.do
    excited_states
    bias_potentials
    bias_optimization
+   model_ligands
 
 .. toctree::
    :maxdepth: 2
@@ -58,6 +59,7 @@ The same documents are installed with the Python package (``python -m mopt_rs.do
    settings_automecp
    kinetics
    electron_transfer
+   energy_decomposition
 
 .. toctree::
    :maxdepth: 2

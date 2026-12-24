@@ -66,7 +66,8 @@ def command(directory: Path, name: str, *arguments: str) -> subprocess.Popen[str
 
 
 def calls(log: Path) -> int:
-    return len(log.read_text(encoding="utf-8").splitlines()) if log.exists() else 0
+    files = log.parent.glob(f"{log.name}.*")
+    return sum(len(file.read_text(encoding="utf-8").splitlines()) for file in files)
 
 
 def wait_for_calls(log: Path, count: int, process: subprocess.Popen[str]) -> None:

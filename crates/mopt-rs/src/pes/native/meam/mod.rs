@@ -888,6 +888,7 @@ impl Calculator for Meam {
         vec![
             "M. I. Baskes, Phys. Rev. B 1992, 46, 2727 (modified embedded-atom method)".to_string(),
             "M. I. Baskes, J. E. Angelo, C. L. Bisson, Modell. Simul. Mater. Sci. Eng. 1994, 2, 505 (screening)".to_string(),
+            "J. H. Rose, J. R. Smith, F. Guinea, J. Ferrante, Phys. Rev. B 1984, 29, 2963 (universal equation of state)".to_string(),
         ]
     }
 

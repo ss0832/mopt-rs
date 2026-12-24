@@ -121,7 +121,16 @@ fn node_json(n: &Node) -> JsonValue {
             ),
         },
     ];
-    if let NodeKind::Crossing { states, .. } = &n.kind {
+    if let NodeKind::Crossing {
+        kind,
+        states,
+        order,
+    } = &n.kind
+    {
+        // The kind of a saddle point on the seam is its order there (SSP, 2SSP, ...).
+        if *order > 0 {
+            entries.push(("crossing_kind", text(kind.tag())));
+        }
         entries.push((
             "states",
             JsonValue::Array(states.iter().map(state_json).collect()),
@@ -222,7 +231,7 @@ pub(super) fn cell_of(m: &Map, what: &str) -> MoptResult<Option<PeriodicCell>> {
 }
 
 /// A side of an IRC.
-fn side_json(s: &IrcSide) -> JsonValue {
+pub(super) fn side_json(s: &IrcSide) -> JsonValue {
     let mut entries = vec![
         ("name", text(&s.name)),
         ("end", text(&s.end)),
@@ -241,7 +250,7 @@ fn side_json(s: &IrcSide) -> JsonValue {
 }
 
 /// The side of an IRC of the entry `s` of `what`.
-fn side_of(s: &JsonValue, what: &str) -> MoptResult<IrcSide> {
+pub(super) fn side_of(s: &JsonValue, what: &str) -> MoptResult<IrcSide> {
     let s = as_map(s, what)?;
     Ok(IrcSide {
         name: str_of(s, "name", what)?,
@@ -736,7 +745,13 @@ fn node_of(
     let kind = match str_of(m, "kind", &what)?.as_str() {
         "EQ" => NodeKind::Minimum,
         "TS" => NodeKind::TransitionState,
-        tag @ ("MECP" | "MECI") => {
+        tag if matches!(tag, "MECP" | "MECI") || NodeKind::order_of_seam_tag(tag).is_some() => {
+            let order = NodeKind::order_of_seam_tag(tag).unwrap_or(0);
+            let crossing = if order > 0 {
+                str_of(m, "crossing_kind", &what)?
+            } else {
+                tag.to_string()
+            };
             let states = list(m, "states", &what)?;
             let [a, b] = states else {
                 return Err(MoptError::parse(format!(
@@ -744,12 +759,17 @@ fn node_of(
                 )));
             };
             NodeKind::Crossing {
-                kind: if tag == "MECP" {
-                    CrossingKind::Mecp
-                } else {
-                    CrossingKind::Meci
+                kind: match crossing.as_str() {
+                    "MECP" => CrossingKind::Mecp,
+                    "MECI" => CrossingKind::Meci,
+                    other => {
+                        return Err(MoptError::parse(format!(
+                            "{what}: unknown crossing_kind '{other}' (MECP, MECI)"
+                        )))
+                    }
                 },
                 states: [state_of(a, &what)?, state_of(b, &what)?],
+                order,
             }
         }
         "DC" => NodeKind::Dissociated,
@@ -757,7 +777,8 @@ fn node_of(
             Some(kind) => kind,
             None => {
                 return Err(MoptError::parse(format!(
-                    "{what}: unknown kind '{other}' (EQ, TS, MECP, MECI, DC, 2SP to 9SP)"
+                    "{what}: unknown kind '{other}' (EQ, TS, MECP, MECI, SSP, 2SSP to 9SSP, HSSP, DC, 2SP \
+                     to 9SP)"
                 )))
             }
         },

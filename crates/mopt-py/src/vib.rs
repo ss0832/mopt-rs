@@ -95,7 +95,7 @@ fn normal_modes<'py>(
     let h = square(&hessian, n)?;
     let left_out = directions(n, gradient)?;
     let modes = py
-        .allow_threads(|| vib::normal_modes_without(&sys, &h, project, &left_out))
+        .detach(|| vib::normal_modes_without(&sys, &h, project, &left_out))
         .map_err(err)?;
     modes_dict(py, &modes)
 }
@@ -223,7 +223,7 @@ fn vibrational_analysis<'py>(
     let left_out = directions(n, gradient)?;
     let chosen = settings(&sys, options.as_ref())?;
     let analysis = py
-        .allow_threads(|| vib::analyze_without(&sys, &h, energy, &chosen, &left_out))
+        .detach(|| vib::analyze_without(&sys, &h, energy, &chosen, &left_out))
         .map_err(err)?;
     let t = &analysis.thermo;
     let thermo = PyDict::new(py);
@@ -401,7 +401,7 @@ fn transverse_profile<'py>(
         });
     }
     let profile = py
-        .allow_threads(|| vib::transverse_profile(&points, project))
+        .detach(|| vib::transverse_profile(&points, project))
         .map_err(err)?;
     let d = PyDict::new(py);
     d.set_item("arc_length", profile.arc_length.clone())?;

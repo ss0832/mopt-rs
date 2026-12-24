@@ -1,6 +1,6 @@
 //! The HTML pages of mopt-rs run in a browser: the report of `run_mapper` (a surface of two
 //! variables with the surface behind the map, the six-hump camel function, HNO in two spin states
-//! with its species, crossing points and kinetics), that of `run_autots` (LEPS with an
+//! with its species, crossing points and kinetics), those of `run_automecp`, that of `run_autots` (LEPS with an
 //! oscillator), the editor of `moledit`, the pages of `run_bde`, `relaxedscan` and `run_biasopt`
 //! (and the job pages of the runs), written from the files of `examples/quickstart/`, then
 //! checked by `tools/html/check_pages.py` in a headless Chrome, Chromium or Edge: every control
@@ -47,16 +47,22 @@ fn fresh(dir: &Path) {
     std::fs::create_dir_all(dir).unwrap();
 }
 
-fn map(dir: &Path, inputs: &[&str], settings: &str) {
+fn map(dir: &Path, inputs: &[&str], settings: &str, job_files: &str) {
     fresh(dir);
     let mut args: Vec<String> = inputs.iter().map(|i| example(i)).collect();
-    args.extend(["-cfg".to_string(), example(settings)]);
+    args.extend([
+        "-cfg".to_string(),
+        example(settings),
+        "-map_opt".to_string(),
+        format!("job_files={job_files}"),
+    ]);
     let parsed = parser("run_mapper", RUN_MAPPER).parse(args).unwrap();
     let config = MapperConfig::from_args(&parsed, None).unwrap();
     mapper::run_with(&config, dir, None, &CalculatorRegistry::native()).unwrap();
 }
 
-/// The HTML files under `dir` (the pages of the jobs of a mapper run: the index alone).
+/// The HTML files under `dir` (of the pages that stay of removed jobs of a mapper run: the
+/// index and the first).
 fn pages_in(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -68,7 +74,10 @@ fn pages_in(dir: &Path, out: &mut Vec<PathBuf>) {
             pages_in(&p, out);
         } else if p.extension().is_some_and(|e| e == "html") {
             let in_jobs = p.parent().is_some_and(|d| d.ends_with("jobs"));
-            if !in_jobs || p.file_name().is_some_and(|n| n == "index.html") {
+            if !in_jobs
+                || p.file_name()
+                    .is_some_and(|n| n == "index.html" || n == "job_000000.html")
+            {
                 out.push(p);
             }
         }
@@ -96,16 +105,19 @@ fn every_page_runs_in_a_browser_without_errors_or_nan() {
         &root.join("mapper_mb2d"),
         &["model_surfaces/mb2d_start.txt"],
         "model_surfaces/config_mapper_mb2d.json",
+        "keep",
     );
     map(
         &root.join("mapper_camel"),
         &["model_surfaces/six_hump_camel_start.txt"],
         "model_surfaces/config_mapper_six_hump_camel.json",
+        "remove",
     );
     map(
         &root.join("mapper_hno_states"),
         &["mapper_states/hno.xyz"],
         "mapper_states/config_mapper_hno_states_gxtb.json",
+        "keep",
     );
     let autots_dir = root.join("autots_leps_ho");
     fresh(&autots_dir);
@@ -148,6 +160,28 @@ fn every_page_runs_in_a_browser_without_errors_or_nan() {
         ),
         0
     );
+    // Methanol: several bonds to click, with equivalent ones, and the heterolytic cleavages.
+    let methanol = other.join("methanol.xyz");
+    std::fs::write(
+        &methanol,
+        "6\n0 1\nC -0.047 0.664 0.000\nO -0.047 -0.758 0.000\nH -1.092 0.969 0.000\n\
+         H 0.437 1.080 0.891\nH 0.437 1.080 -0.891\nH 0.878 -1.031 0.000\n",
+    )
+    .unwrap();
+    assert_eq!(
+        run(
+            "run_bde",
+            &[
+                &methanol.display().to_string(),
+                "-os",
+                "gxtb",
+                "--heterolytic",
+                "--output_dir",
+                &other.join("bde_methanol").display().to_string()
+            ]
+        ),
+        0
+    );
     // A relaxed scan of an O-H bond of water (GFN-FF) and the first stage of `run_biasopt` on
     // the seven-atom cluster of the quick start (pair potentials of `lj`).
     let mut scan = relaxedscan::config_from_cli(&[
@@ -178,6 +212,23 @@ fn every_page_runs_in_a_browser_without_errors_or_nan() {
         0
     );
 
+    // Crossing points between two spin states: minima without vibrations beside some that have
+    // them, so that only a part of the network has free energies.
+    let crossings = root.join("automecp_o2_ethylene");
+    assert_eq!(
+        run(
+            "run_automecp",
+            &[
+                &example("automecp/o2_ethylene.xyz"),
+                "-cfg",
+                &example("automecp/config_automecp_o2_ethylene_gxtb.json"),
+                "--output_dir",
+                &crossings.display().to_string()
+            ]
+        ),
+        0
+    );
+
     let mut pages = Vec::new();
     pages_in(&root, &mut pages);
     let names: Vec<String> = pages
@@ -186,6 +237,16 @@ fn every_page_runs_in_a_browser_without_errors_or_nan() {
         .collect();
     for want in ["mapper_report.html", "autots_report.html", "_editor.html"] {
         assert!(names.iter().any(|n| n.ends_with(want)), "{want}: {names:?}");
+    }
+    // No page may load anything from elsewhere or send anything out, whatever text of an input
+    // file it holds.
+    for page in &pages {
+        let text = std::fs::read_to_string(page).unwrap();
+        assert!(
+            text.contains("Content-Security-Policy\" content=\"default-src 'none'; script-src"),
+            "{}",
+            page.display()
+        );
     }
 
     let script = repo().join("tools/html/check_pages.py");
@@ -217,6 +278,29 @@ fn every_page_runs_in_a_browser_without_errors_or_nan() {
         }
         _ => panic!("{text}\n{}", String::from_utf8_lossy(&out.stderr)),
     }
+    // The same pages used (a path, a temperature, atoms chosen and moved, an archive), and what
+    // they offer compared with the lists of `tools/html/baseline`.
+    let used: Vec<&PathBuf> = pages
+        .iter()
+        .filter(|p| {
+            p.file_name().is_some_and(|n| {
+                let n = n.to_string_lossy();
+                n == "mapper_report.html" || n.ends_with("_editor.html")
+            })
+        })
+        .collect();
+    assert!(used.len() >= 4, "{used:?}");
+    let out = Command::new(py)
+        .arg(repo().join("tools/html/check_facts.py"))
+        .args(&used)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     if keep.is_none() {
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -349,8 +349,83 @@ pub fn symmetric_eigenvalues(a: &Mat<f64>) -> MoptResult<Col<f64>> {
 }
 
 /// faer's eigendecomposition of the lower triangle of `a` with `par`: the
-/// eigenvalues, and the eigenvectors when `vectors`.
+/// eigenvalues, and the eigenvectors when `vectors`. faer does not converge on some matrices of
+/// low rank with rounding noise beside it (the projector on the distance of two atoms along an
+/// axis, `1` with `1e-17` next to it); Jacobi's method, slower and certain, answers for those. A matrix with an
+/// element that is not finite is an error, with or without vectors.
 fn self_adjoint_evd(
+    a: MatRef<'_, f64>,
+    vectors: bool,
+    par: Par,
+) -> MoptResult<(Col<f64>, Option<Mat<f64>>)> {
+    let first = match self_adjoint_evd_once(a, vectors, par) {
+        Ok(found) if found.0.iter().all(|x| x.is_finite()) => return Ok(found),
+        Ok(_) => MoptError::linalg("eigendecomposition failed: eigenvalues not finite"),
+        Err(e) => e,
+    };
+    let n = a.nrows();
+    let bad = (0..n)
+        .flat_map(|j| (j..n).map(move |i| (i, j)))
+        .filter(|&(i, j)| !a[(i, j)].is_finite())
+        .count();
+    if bad > 0 {
+        return Err(MoptError::linalg(format!(
+            "eigendecomposition failed: {bad} element(s) of the {n} x {n} matrix not finite"
+        )));
+    }
+    jacobi_eigen(a).map_or(Err(first), |(w, v)| Ok((w, vectors.then_some(v))))
+}
+
+/// The eigenvalues and eigenvectors of the lower triangle of a finite matrix by cyclic Jacobi
+/// rotations, until every element beside the diagonal is below the rounding error of the
+/// largest element (`None` after 60 sweeps, which quadratic convergence does not need).
+fn jacobi_eigen(a: MatRef<'_, f64>) -> Option<(Col<f64>, Mat<f64>)> {
+    let n = a.nrows();
+    let mut m = Mat::from_fn(n, n, |i, j| if i >= j { a[(i, j)] } else { a[(j, i)] });
+    let mut v = Mat::<f64>::identity(n, n);
+    let largest = (0..n)
+        .flat_map(|j| (0..n).map(move |i| (i, j)))
+        .fold(0.0, |x: f64, at| x.max(m[at].abs()));
+    let small = largest * f64::EPSILON / n.max(1) as f64;
+    for _ in 0..60 {
+        let mut rotated = false;
+        for p in 0..n {
+            for q in p + 1..n {
+                let off = m[(q, p)];
+                if off.abs() <= small {
+                    continue;
+                }
+                rotated = true;
+                let theta = 0.5 * (m[(q, q)] - m[(p, p)]) / off;
+                let t = theta.signum() / (theta.abs() + theta.hypot(1.0));
+                let c = 1.0 / t.hypot(1.0);
+                let s = t * c;
+                for k in 0..n {
+                    let (x, y) = (m[(k, p)], m[(k, q)]);
+                    m[(k, p)] = c * x - s * y;
+                    m[(k, q)] = s * x + c * y;
+                    let (x, y) = (v[(k, p)], v[(k, q)]);
+                    v[(k, p)] = c * x - s * y;
+                    v[(k, q)] = s * x + c * y;
+                }
+                for k in 0..n {
+                    let (x, y) = (m[(p, k)], m[(q, k)]);
+                    m[(p, k)] = c * x - s * y;
+                    m[(q, k)] = s * x + c * y;
+                }
+                m[(p, q)] = 0.0;
+                m[(q, p)] = 0.0;
+            }
+        }
+        if !rotated {
+            return Some((Col::from_fn(n, |k| m[(k, k)]), v));
+        }
+    }
+    None
+}
+
+/// One call of faer's eigendecomposition ([`self_adjoint_evd`]).
+fn self_adjoint_evd_once(
     a: MatRef<'_, f64>,
     vectors: bool,
     par: Par,
@@ -529,6 +604,47 @@ pub fn safe_inverse(a: &Mat<f64>, reg: f64) -> MoptResult<Mat<f64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The projector on the distance of atoms 1 and 38 of 74 along the z axis, with its rounding
+    /// noise: faer alone gives up on it.
+    #[test]
+    fn a_projector_with_rounding_noise_has_its_eigenvalues() {
+        let n = 222;
+        let mut d = vec![0.0; n];
+        for (k, x) in [2.534_068_468_300_690_6e-17, 6.212_018_701_357_485e-17, 1.0]
+            .into_iter()
+            .enumerate()
+        {
+            d[k] = x;
+            d[111 + k] = -x;
+        }
+        let mut a = Mat::from_fn(n, n, |i, j| d[i] * d[j]);
+        let (w, v) = symmetric_eigen(&a).unwrap();
+        assert!((w[n - 1] - 2.0).abs() < 1e-14 && w[n - 2].abs() < 1e-14);
+        assert!((v[(2, n - 1)].abs() - 0.5f64.sqrt()).abs() < 1e-14);
+        a[(5, 3)] = f64::NAN;
+        let e = symmetric_eigenvalues(&a).unwrap_err().to_string();
+        assert!(e.contains("not finite"), "{e}");
+    }
+
+    #[test]
+    fn jacobi_agrees_with_faer() {
+        let n = 24;
+        let a = Mat::from_fn(n, n, |i, j| {
+            let (i, j) = (i as f64, j as f64);
+            (i * j * 0.37).cos() / (1.0 + (i - j).abs()) + if i == j { 0.1 * i } else { 0.0 }
+        });
+        let (w, _) = symmetric_eigen(&a).unwrap();
+        let (jw, jv) = jacobi_eigen(a.as_ref()).unwrap();
+        let mut sorted: Vec<f64> = jw.iter().copied().collect();
+        sorted.sort_by(f64::total_cmp);
+        for k in 0..n {
+            assert!((sorted[k] - w[k]).abs() < 1e-13);
+        }
+        let back =
+            &jv * Mat::from_fn(n, n, |i, j| if i == j { jw[i] } else { 0.0 }) * jv.transpose();
+        assert!((&back - &a).norm_max() < 1e-13);
+    }
 
     #[test]
     fn the_pseudo_inverse_of_a_gram_matrix_with_its_rank() {

@@ -21,6 +21,7 @@ use mopt_rs::domain::{EvalOutput, EvalRequest, MolecularSystem, Quantity};
 use mopt_rs::error::MoptResult;
 use mopt_rs::pes::registry::CalculatorRegistry;
 use mopt_rs::pes::Calculator;
+use mopt_rs::workflow::mapper::NodeKind;
 
 const R1: f64 = 2.0;
 const R2: f64 = 5.5;
@@ -383,6 +384,100 @@ fn every_crossing_point_is_checked_within_the_seam_unless_switched_off() {
     let ((points, on), (_, off)) = (runs[0], runs[1]);
     assert!(points >= 1);
     assert!(on >= off, "{on} against {off} for {points} point(s)");
+}
+
+/// N2O to N2 and a triplet oxygen atom with g-xTB. The open p shell of the far atom turns almost
+/// freely: an SCF that went on from the structure before ended where the orbital Hessian has a
+/// curvature of -4e-6 Hartree, and the Hessian of the nuclei, and with it the run, failed there.
+#[test]
+fn the_nearly_free_turn_of_an_open_shell_does_not_end_the_search() {
+    let dir = scratch("n2o");
+    let settings = r#"{
+      "step1_settings": {"othersoft": "gxtb", "NSTEP": 300},
+      "step2_settings": {"tight_convergence_criteria": true, "NSTEP": 300},
+      "step3_settings": {"NSTEP": 300, "tight_convergence_criteria": true, "mode_kill": true,
+                         "intrinsic_reaction_coordinates": ["0.1", "300", "lqa"]}
+    }"#;
+    let mut given = args(
+        &dir,
+        settings,
+        &["-ma", "-300", "2", "3", "-state2", "0", "3"],
+    );
+    let start = dir.join("n2o.xyz");
+    std::fs::write(&start, "3\n0 1\nN 0 0 -1.13\nN 0 0 0\nO 0.7 0 1.6\n").unwrap();
+    given[0] = start.display().to_string();
+    let c = config(&given).unwrap();
+    let run = automecp::run_with(&c, &dir, None, &CalculatorRegistry::native()).unwrap();
+    let net = &run.mapper.network;
+    // The minimum on the seam: N-O 1.70 Angstrom, 80 kcal/mol above N2O.
+    let lowest = net
+        .nodes
+        .iter()
+        .filter(|n| matches!(n.kind, NodeKind::Crossing { .. }))
+        .map(|n| n.energy)
+        .fold(f64::INFINITY, f64::min);
+    assert!((lowest + 184.570920).abs() < 2e-5, "{lowest}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The crossing of singlet and triplet N2O with linear atoms is a saddle point on the seam: both
+/// bends lower it. The search goes on to a minimum on the seam (the mode kill is on by default), and
+/// the saddle point stays in the network; without it the saddle point is all there is.
+#[test]
+fn the_mode_kill_goes_down_the_seam_and_keeps_the_saddle_point() {
+    use mopt_rs::workflow::mapper::SeamCheck;
+    let mut saddles = Vec::new();
+    for kill in [false, true] {
+        let given = if kill { "" } else { r#", "mode_kill": false"# };
+        let dir = scratch(if kill { "seam_kill" } else { "seam_no_kill" });
+        let settings = format!(
+            r#"{{
+          "step1_settings": {{"othersoft": "gxtb", "NSTEP": 300}},
+          "step2_settings": {{"tight_convergence_criteria": true, "NSTEP": 300{given}}}
+        }}"#
+        );
+        let mut given = args(
+            &dir,
+            &settings,
+            &["-ma", "-300", "2", "3", "-state2", "0", "3"],
+        );
+        let start = dir.join("n2o.xyz");
+        std::fs::write(&start, "3\n0 1\nN 0 0 -1.13\nN 0 0 0\nO 0 0 1.6\n").unwrap();
+        given[0] = start.display().to_string();
+        let c = config(&given).unwrap();
+        let run = automecp::run_with(&c, &dir, None, &CalculatorRegistry::native()).unwrap();
+        let net = &run.mapper.network;
+        let mut found: Vec<(usize, f64)> = net
+            .crossing_edges
+            .iter()
+            .map(|e| match &e.seam {
+                Some(SeamCheck::Checked(n)) => (*n, net.nodes[e.crossing].energy),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        found.sort_by(|a, b| b.1.total_cmp(&a.1));
+        assert_eq!(found[0].0, 2, "{found:?}");
+        // The saddle point of order 2 on the seam has its name everywhere.
+        let labels: Vec<String> = net.nodes.iter().map(|n| n.label()).collect();
+        assert!(labels.iter().any(|l| l == "2SSP0"), "{labels:?}");
+        assert_eq!(labels.iter().any(|l| l == "MECP0"), kill, "{labels:?}");
+        let (back, _) = mopt_rs::workflow::mapper::store::read_network(&run.mapper.directory)
+            .unwrap()
+            .unwrap();
+        let again: Vec<String> = back.nodes.iter().map(|n| n.label()).collect();
+        assert_eq!(labels, again);
+        let page = std::fs::read_to_string(&run.report).unwrap();
+        assert!(page.contains("2SSP0"));
+        saddles.push(found[0].1);
+        if kill {
+            let last = found.last().unwrap();
+            assert!(last.0 == 0 && last.1 < found[0].1 - 1e-3, "{found:?}");
+        } else {
+            assert_eq!(found.len(), 1, "{found:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    assert!((saddles[0] - saddles[1]).abs() < 1e-7, "{saddles:?}");
 }
 
 #[test]

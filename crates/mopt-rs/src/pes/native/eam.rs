@@ -30,6 +30,9 @@
 //! tabulated files written by X. W. Zhou (`tools/eam_database` of LAMMPS); see
 //! `third_party/DISPERSION_AND_PARAMETERS.md`.
 //!
+//! Reference: the embedded-atom method, Daw, Baskes, Phys. Rev. B 1984, 29, 6443,
+//! doi:10.1103/PhysRevB.29.6443.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.
@@ -380,6 +383,7 @@ impl Calculator for Eam {
 
     fn citations(&self) -> Vec<String> {
         vec![
+            "M. S. Daw, M. I. Baskes, Phys. Rev. B 1984, 29, 6443 (embedded-atom method)".to_string(),
             "X. W. Zhou, R. A. Johnson, H. N. G. Wadley, Phys. Rev. B 2004, 69, 144113 (embedded-atom potentials)".to_string(),
         ]
     }

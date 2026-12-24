@@ -28,6 +28,8 @@
 //!   S c n` with occupations `0 <= n <= 2` summing to `N`: what the spinors of the generalized
 //!   reference look like in a file for real orbitals (Molden).
 //!
+//! Reference: R. S. Mulliken, J. Chem. Phys. 1955, 23, 1833.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs). `WFAnalyzer/MO_analysis.py` expects
 //! `orbital_coefficients`, `overlap_matrix`, and `orbital_energies` on a calculator, which
 //! none of MultiOptPy's calculators provides.

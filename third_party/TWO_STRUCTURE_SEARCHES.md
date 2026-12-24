@@ -1,6 +1,7 @@
-# Searches of `ieipmain` (iEIP, dimer, spring pair, 2PSHS, ADDF, growing Newton trajectory)
+# Searches of `ieipmain` and the string methods of `nebmain`
 
-The methods of `ieipmain` are written anew in Rust. Where they come from:
+iEIP, dimer, spring pair, 2PSHS, ADDF, growing Newton trajectory, growing and freezing string,
+DS-AFIR, and the local minimax method. They are written anew in Rust. Where they come from:
 
 - Improved elastic image pair method, `crates/mopt-rs/src/path/ieip/`: MultiOptPy 1.21.2
   (`OtherMethod/elastic_image_pair.py`, GPL-3.0-or-later, the predecessor of mopt-rs), whose
@@ -52,11 +53,11 @@ Methods of `ieipmain` that MultiOptPy does not have:
 
   The number of gradients per node and of nodes follow the Q-Chem manual's description of
   its implementation (`FSM_NGRAD` 3, `FSM_NNODE` 12); the bound of 0.3 Angstrom per
-  component of a step follows arXiv:2407.09763.
-- Double-sphere AFIR, `crates/mopt-rs/src/path/dsafir.rs`:
+  component of a step follows J. Marks, J. Gomes, arXiv:2407.09763.
+- Double-sphere AFIR, `crates/mopt-rs/src/path/dsafir/`:
   > S. Maeda, Y. Harabuchi, M. Takagi, K. Saita, K. Suzuki, T. Ichino, Y. Sumiya, K.
   > Sugiyama, Y. Ono, J. Comput. Chem. 2018, 39, 233 (eqs. 6-10, the procedure);
-  > R. Elber, I. Ulitsky, J. Chem. Phys. 1990, 92, 1510, and R. Elber, C. Choi, J. Chem.
+  > A. Ulitsky, R. Elber, J. Chem. Phys. 1990, 92, 1510, and C. Choi, R. Elber, J. Chem.
   > Phys. 1991, 94, 751 (the locally updated planes that relax the path).
 
   The constants the paper leaves open (the force `delta` 0.03 Hartree/Bohr, the Euler step

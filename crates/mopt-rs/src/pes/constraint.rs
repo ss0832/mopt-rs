@@ -80,8 +80,9 @@ pub enum ConstraintMethod {
     Projection,
     /// The steps taken in the null space of the constraint gradients (and of the rigid motions
     /// and the directions of a seam), with the Hessian of the Lagrangian reduced to it
-    /// (`crate::math::null_space`); the default from 2.5.0. Where it does not apply (a
-    /// variable cell, `mnewton_<updater>`, `hisd`/`ggad` at an order, a crossing search in
+    /// (`crate::math::null_space`); the default from 2.5.0 (with a variable cell
+    /// the projection is, and this one where it is given). Where it does not apply
+    /// (`mnewton_<updater>`, `hisd`/`ggad` at an order, a crossing search in
     /// other than Cartesian coordinates) the default falls back to the projection with a
     /// note, and a method given explicitly is refused.
     #[default]
@@ -713,6 +714,15 @@ pub struct ConstraintFrame {
 }
 
 impl ConstraintFrame {
+    /// The frame of no constraint at all in `n` coordinates.
+    pub fn nothing_held(n: usize) -> Self {
+        Self {
+            jacobian: Mat::zeros(0, n),
+            multipliers: Col::zeros(0),
+            curvature: Mat::zeros(n, n),
+        }
+    }
+
     /// Gradient with the constraint directions removed, `g - J^T lambda`.
     pub fn project_gradient(&self, g: &Col<f64>) -> Col<f64> {
         g - self.jacobian.transpose() * &self.multipliers

@@ -35,7 +35,8 @@
 //!   free volume of a solvent of molarity `M` (mol/L) and molecular volume `V` (Angstrom^3),
 //!   `v_free = 8 ((1/(M N_A))^(1/3) - V^(1/3))^3` per solvent molecule, as GoodVibes computes
 //!   it (`get_free_space`, there marked as deprecated and experimental; the source it cites,
-//!   Mammen, Shakhnovich and Whitesides, was not checked here), with GoodVibes's table of
+//!   Mammen, Shakhnovich, Deutch and Whitesides, J. Org. Chem. 1998, 63, 3821,
+//!   doi:10.1021/jo970944f, was not compared here), with GoodVibes's table of
 //!   solvents; per free molecule `k_B T ln(1 / phi)` with `phi` the free fraction of the volume;
 //! - `effective:C`: an effective concentration `C` (mol/L) in place of `c°` in the conversion
 //!   of the standard state, per free molecule `k_B T ln(C / c°)`;

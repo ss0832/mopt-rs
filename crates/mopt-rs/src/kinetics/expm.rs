@@ -17,6 +17,10 @@
 //! 90-digit reference): Pade 3e-9 and 5e-8, the plain non-negative form 1e-8, with the
 //! rebuilt diagonals below 1e-12.
 //!
+//! References: uniformization, Jensen, Scand. Actuar. J. 1953, 87,
+//! doi:10.1080/03461238.1953.10419459; Grassmann, Comput. Oper. Res. 1977, 4, 47,
+//! doi:10.1016/0305-0548(77)90007-7.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.

@@ -556,9 +556,16 @@ fn lex(src: &str) -> MoptResult<Vec<Tok>> {
     Ok(out)
 }
 
+/// The deepest nesting of brackets, signs and powers of an expression, and the most terms of one sum or
+/// product: the parser and the evaluation call themselves for every level.
+const MAX_NESTING: usize = 200;
+const MAX_CHAIN: usize = 2000;
+
 struct Parser<'a> {
     toks: Vec<Tok>,
     pos: usize,
+    /// Levels that are open.
+    open: usize,
     src: &'a str,
     /// Plain variables `q1`, `q2`, ... instead of geometry (objectives).
     variables: bool,
@@ -591,12 +598,15 @@ impl Parser<'_> {
 
     fn expr(&mut self) -> MoptResult<Node> {
         let mut lhs = self.term()?;
+        let mut terms = 1;
         while let Some(op) = match self.peek() {
             Some(Tok::Plus) => Some(Op::Add),
             Some(Tok::Minus) => Some(Op::Sub),
             _ => None,
         } {
             self.pos += 1;
+            terms += 1;
+            self.chain(terms)?;
             lhs = Node::Bin(op, Box::new(lhs), Box::new(self.term()?));
         }
         Ok(lhs)
@@ -604,18 +614,45 @@ impl Parser<'_> {
 
     fn term(&mut self) -> MoptResult<Node> {
         let mut lhs = self.unary()?;
+        let mut factors = 1;
         while let Some(op) = match self.peek() {
             Some(Tok::Star) => Some(Op::Mul),
             Some(Tok::Slash) => Some(Op::Div),
             _ => None,
         } {
             self.pos += 1;
+            factors += 1;
+            self.chain(factors)?;
             lhs = Node::Bin(op, Box::new(lhs), Box::new(self.unary()?));
         }
         Ok(lhs)
     }
 
+    /// The length of a sum or product so far.
+    fn chain(&self, length: usize) -> MoptResult<()> {
+        if length > MAX_CHAIN {
+            return Err(MoptError::parse(format!(
+                "bias expression: more than {MAX_CHAIN} terms in one sum or product; put parts of it in \
+                 brackets"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Every level of brackets, signs and powers comes through here.
     fn unary(&mut self) -> MoptResult<Node> {
+        if self.open == MAX_NESTING {
+            return Err(MoptError::parse(format!(
+                "bias expression: nested deeper than {MAX_NESTING} levels"
+            )));
+        }
+        self.open += 1;
+        let node = self.signed();
+        self.open -= 1;
+        node
+    }
+
+    fn signed(&mut self) -> MoptResult<Node> {
         match self.peek() {
             Some(Tok::Minus) => {
                 self.pos += 1;
@@ -1022,6 +1059,7 @@ impl ExpressionBias {
         let mut p = Parser {
             toks: lex(source)?,
             pos: 0,
+            open: 0,
             src: source,
             variables: false,
             names: &names,
@@ -1303,6 +1341,7 @@ impl VariableExpression {
         let mut p = Parser {
             toks: lex(source)?,
             pos: 0,
+            open: 0,
             src: source,
             variables: true,
             names,
@@ -1399,6 +1438,19 @@ impl GeometricBias for ExpressionBias {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nesting_and_length_are_limited() {
+        let nested = |n: usize| format!("{}dist(1,2){}", "(".repeat(n), ")".repeat(n));
+        assert!(ExpressionBias::parse(&nested(150)).is_ok());
+        for text in [nested(100_000), format!("{}dist(1,2)", "-".repeat(100_000))] {
+            let e = ExpressionBias::parse(&text).unwrap_err().to_string();
+            assert!(e.contains("nested deeper"), "{e}");
+        }
+        let sum = |n: usize| vec!["dist(1,2)"; n].join("+");
+        assert!(ExpressionBias::parse(&sum(MAX_CHAIN)).is_ok());
+        assert!(ExpressionBias::parse(&sum(MAX_CHAIN + 1)).is_err());
+    }
 
     fn value(src: &str) -> f64 {
         let b = ExpressionBias::parse(src).unwrap();

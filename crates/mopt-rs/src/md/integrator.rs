@@ -9,6 +9,9 @@
 //! thermostat in the middle of the drift (Leimkuhler and Matthews). Any other splitting
 //! with one force evaluation per step is a new implementation of the trait.
 //!
+//! Reference: velocity Verlet with a Langevin thermostat (OBABO), Bussi, Parrinello, Phys. Rev. E
+//! 2007, 75, 056707, doi:10.1103/PhysRevE.75.056707.
+//!
 //! MultiOptPy: `MD/thermostat.py:Thermostat` (`Velocity_Verlet`, `Nose_Hoover_thermostat`,
 //! `Langevin_thermostat`: one fixed sequence each).
 //!

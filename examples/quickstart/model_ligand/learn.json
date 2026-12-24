@@ -1,0 +1,14 @@
+{
+  "optmain": [
+    "-os",
+    "gxtb",
+    "-ns",
+    "300"
+  ],
+  "model_ligand": {
+    "ligands": {
+      "PMe3": "PMe3.xyz",
+      "PF3": "PF3.xyz"
+    }
+  }
+}

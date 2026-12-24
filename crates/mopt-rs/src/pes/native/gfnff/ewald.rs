@@ -21,6 +21,8 @@
 //!
 //! The derivatives hold `alpha` and the images fixed (both are piecewise constant).
 //!
+//! Reference: Ewald, Ann. Phys. 1921, 369, 253, doi:10.1002/andp.19213690304.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!
 //! This file is part of mopt-rs.

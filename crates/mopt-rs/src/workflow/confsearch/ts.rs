@@ -398,13 +398,15 @@ pub fn run(
     let saddles: Vec<MoptResult<Relaxed>> = starts
         .par_iter()
         .map(|&i| {
-            jobs.relax(
-                &constrained.ensemble.members()[i].system,
-                &RelaxJob {
-                    saddle_order: 1,
-                    ..RelaxJob::minimize(format!("saddle point from EQ{i}"), Level::Final)
-                },
-            )
+            crate::core_infra::batch::apart(|| {
+                jobs.relax(
+                    &constrained.ensemble.members()[i].system,
+                    &RelaxJob {
+                        saddle_order: 1,
+                        ..RelaxJob::minimize(format!("saddle point from EQ{i}"), Level::Final)
+                    },
+                )
+            })
         })
         .collect();
     for (&i, result) in starts.iter().zip(saddles) {

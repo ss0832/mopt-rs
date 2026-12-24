@@ -31,7 +31,12 @@ import pytest
 pytest.importorskip("mopt_rs._core", reason="the compiled package mopt_rs is not importable")
 
 from mopt_rs.mcp import tables  # noqa: E402
-from mopt_rs.mcp.paths import refused_path_text, refused_value_part  # noqa: E402
+from mopt_rs.mcp.paths import (  # noqa: E402
+    ToolError,
+    refused_path_text,
+    refused_value_part,
+)
+from mopt_rs.mcp.policy import Policy  # noqa: E402
 
 AR7 = """7
 argon cluster
@@ -340,6 +345,35 @@ def test_attacks_are_refused(tmp_path: Path) -> None:
     for args in external:
         text = c.refused("optmain", {"INPUT": ["ar7.xyz"], **args})
         assert "--allow-external" in text, (args, text)
+    (root / "rule.json").write_text(
+        '{"mapper_settings": {"priority": "python:evil:Rule"}}', encoding="utf-8"
+    )
+    classes: list[dict[str, Any]] = [
+        {"mapper_options": ["method=python:evil:Rule"]},
+        {"mapper_options": ["priority=python:evil:Rule"]},
+        {"config_file": "rule.json", "files": ["rule.json"]},
+    ]
+    for args in classes:
+        text = c.refused("run_mapper", {"INPUT": ["ar7.xyz"], **args})
+        assert "--allow-external" in text, (args, text)
+    # The same settings under another name, behind a byte order mark, or where they cannot be checked.
+    rule = '{"mapper_settings": {"priority": "python:evil:Rule"}}'
+    (root / "rule.txt").write_text(rule, encoding="utf-8")
+    (root / "mark.json").write_text("\ufeff" + rule, encoding="utf-8")
+    (root / "mark.cfg").write_text("\ufeff\n " + rule, encoding="utf-8")
+    (root / "deep.json").write_text("[" * 200_000, encoding="utf-8")
+    (root / "digits.json").write_text(f'{{"a": {"1" * 5000}, {rule[1:]}', encoding="utf-8")
+    (root / "broken.json").write_text(rule[:30], encoding="utf-8")
+    for file, why in [
+        ("rule.txt", "--allow-external"),
+        ("mark.json", "--allow-external"),
+        ("mark.cfg", "--allow-external"),
+        ("deep.json", "not valid JSON"),
+        ("digits.json", "not valid JSON"),
+        ("broken.json", "not valid JSON"),
+    ]:
+        text = c.refused("run_mapper", {"INPUT": ["ar7.xyz"], "config_file": file, "files": [file]})
+        assert why in text, (file, text)
     for job in ["../x", "/etc", "mcp_jobs", "job-../../x", ""]:
         c.refused("job_status", {"job_id": job})
     for uri in [
@@ -382,3 +416,31 @@ def test_attacks_are_refused(tmp_path: Path) -> None:
     assert "error" in c.read()
     assert c.result("ping", {}) == {}
     c.close()
+
+
+def test_files_and_texts_that_pyscf_runs_are_refused(tmp_path: Path) -> None:
+    """PySCF runs a configuration file of its directory and evaluates numbers of basis sets and
+    of checkpoint files; none of them may come in through the server."""
+    policy = Policy(False, ["lj"])
+    text = "H S\n 1.0 __import__('os').getpid()"
+    (tmp_path / "own.bas").write_text(text, encoding="utf-8")
+    for refused in (
+        lambda: policy.check_file_name(".pyscf_conf.py"),
+        lambda: policy.check_option("basisset", [text]),
+        lambda: policy.check_option("calc_option", ["mol.basis=" + text]),
+        lambda: policy.check_option("calc_option", ["scf.init_guess=chkfile"]),
+        lambda: policy.check_json({"pyscf": {"scf.init_guess": "chkfile"}}),
+        lambda: policy.check_basis_files(tmp_path, {"basisset": "own.bas"}),
+        lambda: policy.check_basis_files(tmp_path, {"step1": {"sub_basisset": ["H", "own.bas"]}}),
+        lambda: policy.check_basis_files(tmp_path, {"calc_option": ["mol.basis=own.bas"]}),
+    ):
+        with pytest.raises(ToolError, match="--allow-external"):
+            refused()
+    policy.check_option("basisset", ["6-311++g(3df,3pd)"])
+    policy.check_basis_files(tmp_path, {"basisset": "def2-svp", "INPUT": ["own.bas"]})
+    policy.check_directory(tmp_path, "pyscf")
+    (tmp_path / ".pyscf_conf.py").write_text("", encoding="utf-8")
+    policy.check_directory(tmp_path, "lj")
+    with pytest.raises(ToolError, match="which PySCF runs"):
+        policy.check_directory(tmp_path, "pyscf:hf/sto-3g")
+    Policy(True, ["lj"]).check_directory(tmp_path, "pyscf")

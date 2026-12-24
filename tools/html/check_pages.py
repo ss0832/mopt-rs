@@ -21,60 +21,17 @@ SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
 import argparse
-import html
 import json
-import os
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import headless  # noqa: E402
+
 HARNESS = HERE / "page_check.js"
-
-CANDIDATES = [
-    "google-chrome",
-    "google-chrome-stable",
-    "chromium",
-    "chromium-browser",
-    "chrome",
-    "msedge",
-    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-]
-
-
-def find_browser(given: str | None = None) -> str | None:
-    """The browser to run: the one given, ``MOPT_BROWSER``, or the first one installed."""
-    for name in [given, os.environ.get("MOPT_BROWSER"), *CANDIDATES]:
-        if not name:
-            continue
-        found = shutil.which(name)
-        if found:
-            return found
-        if Path(name).is_file():
-            return name
-    return None
-
-
-def with_harness(page: str, max_steps: int, scope: str | None = None) -> str:
-    """The page with the check script first in its head (working the controls of `scope`, a CSS
-    selector, alone when it is given)."""
-    script = (
-        f"<script>window.MOPT_CHECK_MAX_STEPS = {max_steps};"
-        f"window.MOPT_CHECK_SCOPE = {json.dumps(scope)};</script>"
-        f"<script>{HARNESS.read_text(encoding='utf-8')}</script>"
-    )
-    m = re.search(r"<head[^>]*>", page, flags=re.IGNORECASE)
-    if m:
-        return page[: m.end()] + script + page[m.end() :]
-    return script + page
 
 
 def check_page(path: Path, browser: str, budget_ms: int = 180000, max_steps: int = 900) -> dict:
@@ -119,67 +76,20 @@ def check_page(path: Path, browser: str, budget_ms: int = 180000, max_steps: int
 def run_page(
     path: Path, browser: str, budget_ms: int, max_steps: int, scope: str | None = None
 ) -> dict:
-    """One run of the page in the browser (the controls of `scope` alone when it is given)."""
-    page = path.read_text(encoding="utf-8")
-    with tempfile.TemporaryDirectory(prefix="mopt_page_check_") as tmp:
-        copy = Path(tmp) / path.name
-        copy.write_text(with_harness(page, max_steps, scope), encoding="utf-8")
-        profile = Path(tmp) / "profile"
-        command = [
-            browser,
-            "--headless=new",
-            "--disable-gpu",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-extensions",
-            "--mute-audio",
-            f"--user-data-dir={profile}",
-            "--window-size=1400,1000",
-            f"--virtual-time-budget={budget_ms}",
-            "--dump-dom",
-            copy.as_uri(),
-        ]
-        try:
-            run = subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=900,
-            )
-        except subprocess.TimeoutExpired:
-            return {
-                "errors": [{"step": "browser", "message": "the browser did not finish in 900 s"}]
-            }
-    found = re.findall(r'<pre id="mopt-page-check"[^>]*>(.*?)</pre>', run.stdout, flags=re.DOTALL)
-    partial = re.findall(
-        r'<pre id="mopt-page-check-partial"[^>]*>(.*?)</pre>', run.stdout, flags=re.DOTALL
+    """One run of the page in the browser (the controls of `scope`, a CSS selector, alone when it
+    is given)."""
+    script = (
+        f"<script>window.MOPT_CHECK_MAX_STEPS = {max_steps};"
+        f"window.MOPT_CHECK_SCOPE = {json.dumps(scope)};</script>"
+        f"<script>{HARNESS.read_text(encoding='utf-8')}</script>"
     )
-    if not found and partial:
-        # A large page: the browser ended before every control was worked (it ends some seconds
-        # after the page goes on working); what was found up to then counts, and the report says
-        # how far the check got (fewer --max-steps finish).
-        record = json.loads(html.unescape(partial[-1]))
+    record, done = headless.run(path, script, browser, budget_ms / 1000)
+    if record is None:
+        return {"errors": [{"step": "browser", "message": "the page did not load"}]}
+    if not done:
+        # A large page: what was found up to then counts, and the report says how far it got.
         record["incomplete"] = True
-        return record
-    if not found:
-        tail = (run.stderr or "").strip().splitlines()[-3:]
-        where = re.search(r'<html[^>]*data-mopt-check="([^"]*)"', run.stdout)
-        if where:
-            tail.insert(0, "the check got to " + html.unescape(where.group(1)))
-        elif run.stdout:
-            tail.insert(0, "the page did not load (no load event)")
-        return {
-            "errors": [
-                {
-                    "step": "browser",
-                    "message": "the check did not finish within the time budget"
-                    f" (exit {run.returncode}; {' | '.join(tail)})",
-                }
-            ]
-        }
-    return json.loads(html.unescape(found[-1]))
+    return record
 
 
 def problems(record: dict) -> int:
@@ -218,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
-    browser = find_browser(args.browser)
+    browser = headless.find_browser(args.browser)
     if not browser:
         print("check_pages: no browser found (give --browser or MOPT_BROWSER)", file=sys.stderr)
         return 2

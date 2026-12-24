@@ -93,7 +93,7 @@ atoms otherwise (optimize such species with `optmain`). Its own options:
 |---|---|
 | `bde.csv` | one line per bond and cleavage: the bond, the equivalent bonds (separated by spaces), the cleavage, the two fragments (label, formula, charge, multiplicity), `De`, `D0`, `dH`, `dG` in kcal/mol |
 | `species.csv` | every species: formula, charge, multiplicity, electronic energy, zero-point energy, enthalpy, Gibbs free energy (Hartree), imaginary modes, convergence, structure file (relative to the run directory) |
-| `bde_report.html` | the two tables on one page, with the bars of `De` |
+| `bde_report.html` | the molecule and the two tables on one page: click a bond of the molecule (or in the table) for its dissociation energies, drag to turn the molecule |
 | `species/` | the starting and optimized structures (`F1_m4`: a fragment with another spin; `F1_d1`: displaced from a saddle point) |
 | `mopt.log` | what was done, the energies of every bond, the notes |
 

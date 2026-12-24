@@ -497,7 +497,16 @@ impl Rsirfo {
                 let picked = if f.is_initialized() {
                     f.matched_indices(&sub, Some(&along))?
                 } else {
-                    f.set_references(&sub)
+                    let found = f.set_references(&sub);
+                    let wanted = f.settings().target_index;
+                    if found.first().is_some_and(|&first| first != wanted) {
+                        self.notes.push(format!(
+                            "Warning: there is no mode {wanted} to follow among the {} modes (counted \
+                             from 0): the lowest one is followed instead.",
+                            live.len()
+                        ));
+                    }
+                    found
                 };
                 Some(picked.into_iter().map(|c| live[c]).collect())
             }

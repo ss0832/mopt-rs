@@ -156,7 +156,7 @@ pub fn anisotropy_pair_parameters(params: &GxtbParams, za: u8, zb: u8) -> (f64, 
     (s, rbar)
 }
 
-fn delta(coords: &[[f64; 3]], a: usize, b: usize) -> [f64; 3] {
+pub(super) fn delta(coords: &[[f64; 3]], a: usize, b: usize) -> [f64; 3] {
     [
         coords[b][0] - coords[a][0],
         coords[b][1] - coords[a][1],
@@ -356,7 +356,7 @@ impl H0Pair {
 }
 
 /// The shell pairs `(a, b)` of different atoms with `atom(a) < atom(b)`.
-fn offsite_pairs(layout: &BasisLayout) -> Vec<(usize, usize)> {
+pub(super) fn offsite_pairs(layout: &BasisLayout) -> Vec<(usize, usize)> {
     let shells = &layout.shells;
     (0..shells.len())
         .flat_map(|a| {
@@ -367,7 +367,7 @@ fn offsite_pairs(layout: &BasisLayout) -> Vec<(usize, usize)> {
         .collect()
 }
 
-fn block_of(m: &Mat<f64>, layout: &BasisLayout, a: usize, b: usize) -> Vec<f64> {
+pub(super) fn block_of(m: &Mat<f64>, layout: &BasisLayout, a: usize, b: usize) -> Vec<f64> {
     let (sa, sb) = (&layout.shells[a], &layout.shells[b]);
     let mut out = Vec::with_capacity(aos_of(sa.l) * aos_of(sb.l));
     for mu in sa.aos() {
@@ -539,28 +539,30 @@ pub struct OneElectronWeights {
 }
 
 /// One off-site block's part of the weights.
-struct PairWeight {
-    a: usize,
-    b: usize,
-    block: Vec<f64>,
+pub(super) struct PairWeight {
+    /// The row shell.
+    pub(super) a: usize,
+    /// The column shell.
+    pub(super) b: usize,
+    /// The weight of the block of the overlap.
+    pub(super) block: Vec<f64>,
     /// `dE/dse_a = dE/dse_b`.
-    dse: f64,
+    pub(super) dse: f64,
     /// `dE/dd` at fixed overlap and self-energies.
-    grad: [f64; 3],
+    pub(super) grad: [f64; 3],
 }
 
-#[allow(clippy::too_many_arguments)]
-fn pair_weight(
-    params: &GxtbParams,
+/// The weights of the block of the shells `ab` with the constants `pair` and the self-energies
+/// `se` (of the two shells).
+pub(super) fn pair_weight(
+    pair: &H0Pair,
     layout: &BasisLayout,
     coords: &[[f64; 3]],
-    se: &[f64],
+    se: [f64; 2],
     h0_overlap: &Mat<f64>,
     p: &Mat<f64>,
-    a: usize,
-    b: usize,
+    (a, b): (usize, usize),
 ) -> PairWeight {
-    let pair = H0Pair::new(params, layout, a, b);
     let (sa, sb) = (&layout.shells[a], &layout.shells[b]);
     let s = block_of(h0_overlap, layout, a, b);
     // Both blocks of the symmetric H: E = sum (P_ab + P_ba^T) . H_ab.
@@ -573,7 +575,7 @@ fn pair_weight(
     let d = delta(coords, sa.atom, sb.atom);
     let r = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     let u = [d[0] / r, d[1] / r, d[2] / r];
-    let f = pair.prefactor(r, se[a], se[b]);
+    let f = pair.prefactor(r, se[0], se[1]);
     let scaled = scaled_overlap_block(pair.la, pair.lb, u, pair.scales, &s);
     let x: f64 = g.iter().zip(&scaled).map(|(gi, si)| gi * si).sum();
     let pa = distance_polynomial(r, pair.rad_sum, pair.poly_a, SHPOLY[pair.la.min(3)]);
@@ -592,7 +594,7 @@ fn pair_weight(
                 Dual::constant(d[j])
             }
         });
-        let blk = pair.block(dd, Dual::constant(se[a]), Dual::constant(se[b]), &sd);
+        let blk = pair.block(dd, Dual::constant(se[0]), Dual::constant(se[1]), &sd);
         g.iter().zip(&blk).map(|(gi, hi)| gi * hi.eps).sum()
     });
     PairWeight {
@@ -646,7 +648,10 @@ pub fn one_electron_weights(
     for chunk in pairs.chunks(PAIR_CHUNK) {
         let parts: Vec<PairWeight> = chunk
             .par_iter()
-            .map(|&(a, b)| pair_weight(params, layout, coords, se, h0_overlap, p, a, b))
+            .map(|&(a, b)| {
+                let pair = H0Pair::new(params, layout, a, b);
+                pair_weight(&pair, layout, coords, [se[a], se[b]], h0_overlap, p, (a, b))
+            })
             .collect();
         for part in parts {
             let (sa, sb) = (&layout.shells[part.a], &layout.shells[part.b]);
@@ -1539,7 +1544,7 @@ mod tests {
         assert!((dz[0][2][2] - 1.0).abs() < 1e-15 && (dz[2][4][4] - 1.0).abs() < 1e-15);
     }
 
-    /// The gate of WP3: H0 against gxtb-rs's core Hamiltonian, `H0 + Delta H_aniso` against
+    /// H0 against gxtb-rs's core Hamiltonian, `H0 + Delta H_aniso` against
     /// its dumped `h_core` (12 decimals) and `H_ACP` against its dumped ACP Fock term (10
     /// decimals, entries below 1e-10 not printed) for all nine molecules; the energies of its
     /// own run for information (its last-cycle density is not exactly the reported one).
@@ -1553,10 +1558,7 @@ mod tests {
             let core = Mat::from_fn(n, n, |i, j| b.one.h0[(i, j)] + b.one.anisotropy[(i, j)]);
             let daniso = max_abs_diff(&core, &reference(&s, "core_hamiltonian_anisotropic"));
             let dacpm = max_abs_diff(&b.one.acp, &reference(&s, "acp_hamiltonian"));
-            eprintln!(
-                "WP3 gate {}: H0+aniso {daniso:.2e} H_ACP {dacpm:.2e}",
-                s.name
-            );
+            eprintln!("gate {}: H0+aniso {daniso:.2e} H_ACP {dacpm:.2e}", s.name);
             assert!(daniso <= 1e-11, "{}: H0 + aniso {daniso:e}", s.name);
             assert!(dacpm <= 1.5e-10, "{}: ACP {dacpm:e}", s.name);
             let p = reference(&s, "energy_density");
@@ -1570,7 +1572,7 @@ mod tests {
             let acp = dot(&p, &b.one.acp);
             let (deht, dacp) = ((eht - e("eht_h0")).abs(), (acp - e("acp")).abs());
             eprintln!(
-                "WP3 gate {}: H0 {dev:.2e} Tr(P(H0+aniso)) {deht:.2e} Tr(P H_ACP) {dacp:.2e} \
+                "gate {}: H0 {dev:.2e} Tr(P(H0+aniso)) {deht:.2e} Tr(P H_ACP) {dacp:.2e} \
                  (aniso {:.3e} Eh)",
                 s.name,
                 dot(&p, &b.one.anisotropy)
@@ -1706,7 +1708,7 @@ mod tests {
                 }
             }
             eprintln!(
-                "WP3 one-electron {}: tangents {worst_t:.2e} second derivatives {worst_h:.2e}",
+                "one-electron {}: tangents {worst_t:.2e} second derivatives {worst_h:.2e}",
                 s.name
             );
             assert!(worst_t <= 1e-7, "{}: tangent {worst_t:e}", s.name);
@@ -1762,7 +1764,7 @@ mod tests {
                     worst = worst.max((fd - grad[a][k]).abs() / scale);
                 }
             }
-            eprintln!("WP3 dTr(HP)/dR {}: {worst:.2e}", s.name);
+            eprintln!("dTr(HP)/dR {}: {worst:.2e}", s.name);
             assert!(worst <= 1e-7, "{}: {worst:e}", s.name);
         }
     }

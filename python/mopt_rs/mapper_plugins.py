@@ -1,4 +1,4 @@
-"""Exploration methods of the mapper written in Python (``run_mapper -map_opt
+"""Exploration methods and priorities of the mapper written in Python (``run_mapper -map_opt
 method=python:MODULE:CLASS``): a class that gives the tasks of a minimum and, for a job, the
 transition-state guesses and first paths it proposes. The mapper does the rest on the surface
 of the run, as for its own methods: every path is relaxed by a chain method (``neb`` by
@@ -36,9 +36,31 @@ rows or flat; the atoms, charge, multiplicity, and cell of the start), a diction
 
 A proposer computes what it needs itself (with the calculators of :mod:`mopt_rs.calculators`,
 for example); the calculations of the run, their journal, and the restart are the mapper's.
-The pure Rust command line refuses ``python:`` methods: they run from the commands of the
+The pure Rust command line refuses ``python:`` methods and priorities: they run from the commands of the
 Python package (``run_mapper`` installed with ``pip install .``, the distribution
 ``mopt-py``, or ``mopt_rs.cli``).
+
+Which minimum is explored next can be decided by a class as well (``run_mapper -map_opt
+priority=python:MODULE:CLASS``)::
+
+    class MyPriority:
+        def __init__(self, settings: dict[str, str], temperature: float) -> None:
+            # The priority_KEY=VALUE settings (without "priority_") and the temperature of the
+            # run (K).
+            ...
+
+        def select(self, candidates: list[dict], state: dict) -> int | None | dict:
+            # The id of the candidate to explore, or None to end the exploration; or a
+            # dictionary with "node" (that id), "scores" (one number per candidate, for the
+            # files of the run), and "reason" (a text for the log).
+            return candidates[0]["id"]
+
+A candidate is a node as above with ``visits`` (jobs started from it) and ``untried`` (tasks it
+has left; at least one). ``state`` is ``job`` (the number of the job), ``edges`` (the
+transition states: ``ts``, ``energy``, ``ends``, the ids of the two minima, and ``barriers``,
+Hartree), and ``random`` (a number in [0, 1) of the generator of the run: a rule that draws
+uses it, so that ``rng_seed`` gives the same run again). A rule should depend on nothing else:
+a restarted run asks it for its next jobs only. :class:`Pareto` is such a class.
 
 MultiOptPy: no counterpart (new in mopt-rs).
 
@@ -51,6 +73,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -58,26 +81,93 @@ import numpy as np
 
 from mopt_rs._core import ANGSTROM_TO_BOHR as BOHR_PER_ANGSTROM
 
-__all__ = ["make", "propose", "tasks"]
+__all__ = ["Pareto", "make", "make_priority", "propose", "select", "tasks"]
 
 
-def make(spec: str, settings: Mapping[str, str]) -> Any:
-    """The method of the class ``MODULE:CLASS`` (``spec``) made with ``settings``."""
+def _class_of(what: str, spec: str) -> Any:
+    """The class ``MODULE:CLASS`` (``spec``) that the setting ``what`` names."""
     module_name, sep, class_name = spec.rpartition(":")
     if not sep or not module_name or not class_name:
         raise ValueError(
-            f"method=python:{spec}: expected python:MODULE:CLASS (a module that Python imports "
+            f"{what}=python:{spec}: expected python:MODULE:CLASS (a module that Python imports "
             "and a class in it)"
         )
     module = importlib.import_module(module_name)
     cls = getattr(module, class_name, None)
     if cls is None:
-        raise ValueError(f"method=python:{spec}: module {module_name} has no {class_name}")
+        raise ValueError(f"{what}=python:{spec}: module {module_name} has no {class_name}")
+    return cls
+
+
+def make(spec: str, settings: Mapping[str, str]) -> Any:
+    """The method of the class ``MODULE:CLASS`` (``spec``) made with ``settings``."""
+    cls = _class_of("method", spec)
     method = cls(dict(settings))
     for needed in ("tasks", "propose"):
         if not callable(getattr(method, needed, None)):
-            raise ValueError(f"method=python:{spec}: {class_name} has no method {needed}()")
+            raise ValueError(f"method=python:{spec}: {cls.__name__} has no method {needed}()")
     return method
+
+
+def make_priority(spec: str, settings: Mapping[str, str], temperature: float) -> Any:
+    """The priority of the class ``MODULE:CLASS`` (``spec``) made with ``settings``."""
+    cls = _class_of("priority", spec)
+    rule = cls(dict(settings), temperature)
+    if not callable(getattr(rule, "select", None)):
+        raise ValueError(f"priority=python:{spec}: {cls.__name__} has no method select()")
+    return rule
+
+
+def select(
+    rule: Any, candidates: Sequence[Mapping[str, Any]], state: Mapping[str, Any]
+) -> tuple[int | None, list[float], str | None]:
+    """What ``rule`` chooses: the id of a candidate (``None``: the end), the scores, and the
+    reason."""
+    found = rule.select([dict(c) for c in candidates], dict(state))
+    scores: list[float] = []
+    reason = None
+    if isinstance(found, Mapping):
+        scores = [float(x) for x in found.get("scores") or []]
+        reason = None if found.get("reason") is None else str(found["reason"])
+        found = found.get("node")
+    if scores and (len(scores) != len(candidates) or any(math.isnan(x) for x in scores)):
+        raise ValueError(f"select(): {len(scores)} scores for {len(candidates)} candidates")
+    if found is None:
+        return None, scores, reason
+    if isinstance(found, bool) or found not in [c["id"] for c in candidates]:
+        raise ValueError(f"select(): {found!r} is not the id of a candidate")
+    return int(found), scores, reason
+
+
+class Pareto:
+    """The Pareto front of the candidates as a priority, the example of a class for
+    ``priority=python:MODULE:CLASS`` (``priority=python:mopt_rs.mapper_plugins:Pareto``): one of
+    the minima that no other beats in energy, jobs started, and tasks left. The built-in
+    ``priority=pareto`` is the same rule."""
+
+    def __init__(self, settings: Mapping[str, str], temperature: float) -> None:
+        if settings:
+            raise ValueError(f"Pareto takes no settings (given: {', '.join(settings)})")
+
+    def select(
+        self, candidates: Sequence[Mapping[str, Any]], state: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        # Smaller is better in every column.
+        rows = [(c["energy"], c["visits"], -c["untried"]) for c in candidates]
+        front = [
+            k
+            for k, row in enumerate(rows)
+            if not any(
+                other != row and all(a <= b for a, b in zip(other, row, strict=True))
+                for other in rows
+            )
+        ]
+        chosen = front[min(int(state["random"] * len(front)), len(front) - 1)]
+        return {
+            "node": candidates[chosen]["id"],
+            "scores": [1 / len(front) if k in front else 0.0 for k in range(len(rows))],
+            "reason": f"one of the {len(front)} of {len(rows)} minima that no other beats",
+        }
 
 
 def tasks(method: Any, node: Mapping[str, Any]) -> list[tuple[str, str, str]]:

@@ -86,6 +86,27 @@ pub fn irc_states(spec: &[String], root: usize) -> MoptResult<Option<PesExpr>> {
     super::optmain::state_surface(spec, root)
 }
 
+/// Why the first Hessian of a run is not the exact one of its surface: `-modelhess o1numhess`
+/// without `-fc` (an estimate from gradients), or `-ih FILE` (`given`; one of any origin).
+///
+/// MultiOptPy: no counterpart (new in mopt-rs).
+pub fn approximate_start(
+    model_hessian: Option<&str>,
+    exact_hessians: bool,
+    given: Option<&Path>,
+) -> Option<String> {
+    if let Some(file) = given {
+        return Some(format!(
+            "the Hessian of the start was handed in ({})",
+            file.file_name()
+                .map_or_else(|| file.to_string_lossy(), |n| n.to_string_lossy())
+        ));
+    }
+    model_hessian
+        .filter(|name| crate::pes::o1numhess::is_o1numhess(name) && !exact_hessians)
+        .map(|name| format!("the Hessian of the start is an estimate ({name})"))
+}
+
 /// `-fc`, `-update_proj`, and `-irc_opt` on top of `settings`.
 pub fn with_common_options(mut settings: IrcSettings, p: &ParsedArgs) -> MoptResult<IrcSettings> {
     let fc = p.get_i64("calc_exact_hess", -1)?;
@@ -323,6 +344,7 @@ pub fn run_structure(
         log: Some(log),
         states: parts.states.map(std::sync::Mutex::new),
         iteration: parts.iteration,
+        doubt: std::sync::Mutex::default(),
     };
     drive(irc, &surface, output, extra, dir, log)
 }
@@ -348,6 +370,7 @@ pub fn run_structure_observed(
         log: Some(log),
         states: parts.states.map(std::sync::Mutex::new),
         iteration: parts.iteration,
+        doubt: std::sync::Mutex::default(),
     };
     run_irc(&mut irc, &surface, observers)
 }

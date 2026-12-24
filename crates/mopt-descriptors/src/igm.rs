@@ -1080,7 +1080,9 @@ impl<'a> Model<'a> {
 /// hidden, whatever their density. With the cutoff the callers also leave the pairs of the cut
 /// bonds out of the model ([`Model::without_pairs`]), which removes the shell around the bond
 /// that the cutoff does not reach. A density cutoff on the attractive side is the usual way of
-/// leaving covalent bonds out of the plots of NCI and IGM analyses; only the idea is taken.
+/// leaving covalent bonds out of the plots of NCI (E. R. Johnson, S. Keinan, P. Mori-Sánchez,
+/// J. Contreras-García, A. J. Cohen, W. Yang, J. Am. Chem. Soc. 2010, 132, 6498) and IGM
+/// analyses; only the idea is taken.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DensityCutoff {
     /// [`DEFAULT_DENSITY_CUTOFF`] when the fragments cut a covalent bond, none otherwise.

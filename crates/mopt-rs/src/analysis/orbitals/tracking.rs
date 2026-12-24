@@ -20,6 +20,8 @@
 //! structure are normalized with its own overlap matrix, not with `S`, which changes
 //! `C0^T S C1` itself in first order of the displacement.
 //!
+//! Reference: P. H. Schönemann, Psychometrika 1966, 31, 1 (orthogonal Procrustes).
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs). `WFAnalyzer/MO_analysis.py:NROAnalysis`
 //! subtracts the coefficients of two calculations orbital by orbital in the order they come.
 //!

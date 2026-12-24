@@ -204,7 +204,7 @@ struct PairTask {
 /// The plan of a network, kept until the network changes.
 #[derive(Default)]
 struct Cache {
-    key: Option<(usize, usize, usize)>,
+    key: Option<[usize; 4]>,
     tasks: Vec<PairTask>,
     /// `D^2` of pairs (structures never change).
     distances: HashMap<[usize; 2], f64>,
@@ -271,11 +271,12 @@ impl MinimaPairs {
     }
 
     fn plan(&self, network: &Network) -> MoptResult<Vec<PairTask>> {
-        let key = (
+        let key = [
             network.nodes.len(),
             network.ts_edges.len(),
+            network.path_peaks.len(),
             network.jobs.len(),
-        );
+        ];
         let mut cache = self
             .cache
             .lock()
@@ -313,12 +314,7 @@ impl MinimaPairs {
                 starts.push(id);
             }
         }
-        let joined: BTreeSet<[usize; 2]> = network
-            .ts_edges
-            .iter()
-            .filter(|e| e.level == Level::Exploration)
-            .map(|e| ordered(e.ends[0], e.ends[1]))
-            .collect();
+        let joined = network.joined_pairs(Level::Exploration);
         let tried = Self::attempts(network);
         let runnable = |id: usize| network.nodes.get(id).is_some_and(|n| n.excluded.is_none());
         let mut distance = |pair: [usize; 2]| -> MoptResult<f64> {

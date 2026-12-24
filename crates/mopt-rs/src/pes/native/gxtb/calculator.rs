@@ -3,7 +3,7 @@
 //!
 //! One evaluation: check the structure (no cell, elements 1 to 103, charge and multiplicity
 //! possible for the electrons, the reference able to describe the multiplicity); build the
-//! geometry layer; solve the SCF from the previous structure's state where it has the same
+//! geometry layer; solve the SCF from the state of the nearest earlier structure with the same
 //! atoms, charge, multiplicity and reference (G always, after its first structure; `guess=eeqbc`
 //! starts R, U and RO from the EEQ-BC charges every time); then the gradient
 //! ([`super::gradient::gradient`], with the SCF accuracy tightened to at least
@@ -35,16 +35,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use faer::{Col, Mat};
+use rayon::prelude::*;
 
+use super::cap_response::CapDerivative;
+use super::caps::{CapParameter, Caps};
 use super::density::{atomic_magnetization, magnetization_report};
 use super::eeqbc::EeqbcSetup;
-use super::functional::Functional;
+use super::functional::{Functional, TermEnergies};
 use super::geometry::GeometryLayer;
+use super::hessian::Derivatives;
 use super::options::{GxtbOptions, Reference};
 use super::params::GxtbParams;
 use super::response::KeptResponse;
 use super::scf::{self, ElectronCount, Guess, ScfState};
 use super::stability::{self, ExternalMode, StabilityMode, StabilitySettings};
+use crate::core_infra::batch::{Origin, PerJob};
 use crate::domain::{
     structure_hash, Element, EvalOutput, EvalRequest, MolecularSystem, OrbitalData, Orbitals,
     Quantity, SpinCharge,
@@ -62,12 +67,104 @@ struct OtherAtoms {
     setup: Arc<EeqbcSetup>,
 }
 
-/// What the next structure starts from, with what it belongs to.
+/// The converged state of an earlier structure, with what it belongs to.
 #[derive(Debug, Clone)]
 struct Previous {
     elements: Vec<Element>,
     spin_charge: SpinCharge,
-    state: ScfState,
+    coords: Vec<[f64; 3]>,
+    /// The batch of evaluations it comes from ([`crate::core_infra::batch`]); a single
+    /// evaluation is one of its own.
+    batch: u64,
+    origin: Origin,
+    state: Arc<ScfState>,
+}
+
+/// The memory (MB) of the densities kept (the last one is always kept).
+const STATES_MEMORY_MB: f64 = 1024.0;
+
+/// The converged states that the next structures start from: those of the last evaluation, or of
+/// the last batch of evaluations that ran at the same time (the images of a chain), and those
+/// of the batch that runs now; of every job that runs apart its own.
+#[derive(Debug, Default)]
+struct EarlierStates(std::collections::VecDeque<Previous>);
+
+impl EarlierStates {
+    fn memory_mb(state: &ScfState) -> f64 {
+        let matrices = match state.density {
+            super::density::SpinDensity::Restricted(_) => 1.0,
+            super::density::SpinDensity::Collinear { .. } => 2.0,
+            super::density::SpinDensity::General { .. } => 6.0,
+        };
+        let n = state.density.n_ao() as f64;
+        matrices * n * n * 8.0 / 1e6
+    }
+
+    /// Keep the state of `sys` and drop what no structure starts from any more.
+    fn keep(&mut self, sys: &MolecularSystem, coords: &[[f64; 3]], state: ScfState) {
+        let now = crate::core_infra::batch::current();
+        let before = now.and_then(|_| self.before(now));
+        self.0.retain(|p| {
+            if p.origin.is_here() {
+                now.is_some() && (Some(p.batch) == now || Some(p.batch) == before)
+            } else {
+                !p.origin.is_over()
+            }
+        });
+        let batch = now.unwrap_or_else(crate::core_infra::batch::next_number);
+        self.0.push_back(Previous {
+            elements: sys.elements.clone(),
+            spin_charge: sys.spin_charge,
+            coords: coords.to_vec(),
+            batch,
+            origin: Origin::here(),
+            state: Arc::new(state),
+        });
+        let mut memory: f64 = self.0.iter().map(|p| Self::memory_mb(&p.state)).sum();
+        while self.0.len() > 1 && memory > STATES_MEMORY_MB {
+            if let Some(gone) = self.0.pop_front() {
+                memory -= Self::memory_mb(&gone.state);
+            }
+        }
+    }
+
+    /// The batch of the last state of this job that is not of the batch `now`.
+    fn before(&self, now: Option<u64>) -> Option<u64> {
+        let own = self.0.iter().rev().filter(|p| p.origin.is_here());
+        own.map(|p| p.batch).find(|b| Some(*b) != now)
+    }
+
+    /// The state of the structure nearest to `coords` in the last evaluation or batch, where
+    /// all of it has the atoms, charge, multiplicity and reference of `sys`: where two electronic
+    /// states are calculated in turn, each starts anew, since a state that is followed through
+    /// structures where it is no longer the lowest of its kind ends in an unstable solution.
+    /// Never one of the batch that runs now: which of its evaluations is ready first changes
+    /// from run to run.
+    fn nearest(
+        &self,
+        sys: &MolecularSystem,
+        coords: &[[f64; 3]],
+        reference: Reference,
+    ) -> Option<Arc<ScfState>> {
+        let before = self.before(crate::core_infra::batch::current())?;
+        let mut best: Option<(f64, &Previous)> = None;
+        for p in self.0.iter().rev() {
+            if p.batch != before {
+                continue;
+            }
+            if p.spin_charge != sys.spin_charge
+                || p.state.reference != reference
+                || p.elements != sys.elements
+            {
+                return None;
+            }
+            let d = displacement(&p.coords, coords);
+            if best.is_none_or(|(b, _)| d < b) {
+                best = Some((d, p));
+            }
+        }
+        best.map(|(_, p)| p.state.clone())
+    }
 }
 
 /// The solutions of the coupled-perturbed equations of the last Hessian: the start of those of
@@ -132,19 +229,49 @@ pub struct GxtbElectronic {
     pub reference_electrons: Vec<f64>,
 }
 
+/// A solution with the charge model and the geometry layer it was made with.
+pub(super) struct Solved {
+    /// The charge model.
+    pub(super) eeqbc: Arc<EeqbcSetup>,
+    /// The geometry layer.
+    pub(super) geom: GeometryLayer,
+    /// The solution.
+    pub(super) solution: scf::ScfSolution,
+}
+
+/// A solution with its derivatives with respect to parameters of model substituents
+/// ([`Gxtb::cap_point`]).
+#[derive(Debug, Clone)]
+pub struct CapPoint {
+    /// The energy (Hartree).
+    pub energy: f64,
+    /// Its terms.
+    pub terms: TermEnergies,
+    /// The gradient (`3N`, Hartree/Bohr).
+    pub gradient: Vec<f64>,
+    /// The Mulliken charges.
+    pub charges: Vec<f64>,
+    /// The orbitals.
+    pub orbitals: Orbitals,
+    /// The derivatives, in the order of the parameters asked for.
+    pub derivatives: Vec<CapDerivative>,
+}
+
 /// g-xTB 2.0.1 with one of the four references.
 #[derive(Debug)]
 pub struct Gxtb {
     options: GxtbOptions,
+    /// The parameters with the model substituents of the settings.
+    params: GxtbParams,
     /// The charge model, fixed at the first structure (fragments frozen).
     eeqbc: Arc<EeqbcSetup>,
     /// The atoms of the first structure (the fragments belong to them).
     elements: Vec<Element>,
     /// The charge models of the other atoms of the run ([`Self::charge_model`]).
     others: Mutex<Vec<OtherAtoms>>,
-    previous: Mutex<Option<Previous>>,
+    previous: Mutex<EarlierStates>,
     /// The response of the last Hessian.
-    response: Mutex<Option<Arc<ResponseAt>>>,
+    response: PerJob<Arc<ResponseAt>>,
     notes: Mutex<Vec<String>>,
     /// The stability analysis of the run ([`super::stability`]).
     stability: Mutex<StabilityRun>,
@@ -155,7 +282,7 @@ pub struct Gxtb {
     /// The notes that a run gets once ([`Self::note_once`]).
     said: Mutex<BTreeSet<String>>,
     /// The electronic structure of the structure evaluated last.
-    last: Mutex<Option<Arc<GxtbElectronic>>>,
+    last: PerJob<Arc<GxtbElectronic>>,
     /// The `<S^2>` reported last, with the state it belongs to.
     spin_said: Mutex<Option<(SpinCharge, Reference, f64)>>,
 }
@@ -189,19 +316,27 @@ impl Gxtb {
         check_structure(&options, sys)?;
         let eeqbc = Arc::new(options.eeqbc_setup(sys)?);
         options.texture(sys.n_atoms())?;
+        let params = GxtbParams::with_caps(options.caps.clone())?;
+        params.caps().numbers(
+            &sys.elements
+                .iter()
+                .map(|e| e.atomic_number())
+                .collect::<Vec<_>>(),
+        )?;
         Ok(Self {
+            params,
             options,
             eeqbc,
             elements: sys.elements.clone(),
             others: Mutex::new(Vec::new()),
-            previous: Mutex::new(None),
-            response: Mutex::new(None),
+            previous: Mutex::new(EarlierStates::default()),
+            response: PerJob::default(),
             notes: Mutex::new(Vec::new()),
             stability: Mutex::new(StabilityRun::default()),
             warnings: Mutex::new(Vec::new()),
             separation_said: AtomicBool::new(false),
             said: Mutex::new(BTreeSet::new()),
-            last: Mutex::new(None),
+            last: PerJob::default(),
             spin_said: Mutex::new(None),
         })
     }
@@ -215,8 +350,8 @@ impl Gxtb {
         }
         if self.options.name_atoms() {
             return Err(MoptError::config(format!(
-                "{}: eeqbc_fragments, eeqbc_fragment_charges and spin_texture name atoms of the \
-                 first structure of the run; this structure has other atoms",
+                "{}: eeqbc_fragments, eeqbc_fragment_charges, spin_texture and caps name atoms \
+                 of the first structure of the run; this structure has other atoms",
                 self.options.name
             )));
         }
@@ -268,9 +403,7 @@ impl Gxtb {
         let hash = structure_hash(sys);
         let known = self
             .last
-            .lock()
-            .ok()
-            .and_then(|l| l.clone())
+            .get()
             .filter(|e| e.hash == hash && e.spin_charge == sys.spin_charge);
         if let Some(e) = known {
             return Ok(e);
@@ -346,9 +479,7 @@ impl Gxtb {
             reference_electrons: super::orbitals::reference_electrons(geom),
         };
         let electronic = Arc::new(electronic);
-        if let Ok(mut last) = self.last.lock() {
-            *last = Some(Arc::clone(&electronic));
-        }
+        self.last.set(Some(Arc::clone(&electronic)));
         Some((
             OrbitalData {
                 homo_hartree: homo,
@@ -367,12 +498,67 @@ impl Gxtb {
         sys: &MolecularSystem,
         req: &EvalRequest,
     ) -> MoptResult<(EvalOutput, Option<Arc<GxtbElectronic>>)> {
+        self.compute_started(sys, req, Start::Usual)
+    }
+
+    /// [`Self::compute_keeping`] once more where the coupled-perturbed equations found that the SCF
+    /// solution (total energy `energy`, `state`) is a saddle point in the orbitals (`error`): an SCF
+    /// that goes on from the structure before does not look at the orbital Hessian and can end at
+    /// one, or at one so flat (the turn of the open p shell of a far atom, -4e-6 Hartree) that the
+    /// stability analysis lets it pass. The SCF goes down from there along the negative curvature,
+    /// or else is started anew, or anew with the second-order method; the first result whose
+    /// Hessian exists and whose energy is not above that of the saddle point is taken, and
+    /// otherwise `error` stands.
+    fn compute_anew(
+        &self,
+        sys: &MolecularSystem,
+        req: &EvalRequest,
+        (energy, coords, state): (f64, &[[f64; 3]], ScfState),
+        error: MoptError,
+    ) -> MoptResult<(EvalOutput, Option<Arc<GxtbElectronic>>)> {
+        for start in [Start::Downhill(&state), Start::Anew, Start::SecondOrder] {
+            if !matches!(start, Start::Anew) && self.options.scf.temperature != 0.0 {
+                continue;
+            }
+            let Ok(found) = self.compute_started(sys, req, start) else {
+                continue;
+            };
+            let change = found.0.energy.value() - energy;
+            if change <= NOT_ABOVE {
+                self.note(format!(
+                    "Warning: the SCF solution that went on from the structure before is a saddle \
+                     point in the orbitals ({error}). {}; the energy of this structure changed by \
+                     {change:.3e} Hartree.",
+                    match start {
+                        Start::Downhill(_) => "The SCF went on downhill to a minimum",
+                        Start::SecondOrder => {
+                            "The SCF was started anew with the second-order method"
+                        }
+                        _ => "The SCF was started anew",
+                    }
+                ));
+                return Ok(found);
+            }
+        }
+        if let Ok(mut previous) = self.previous.lock() {
+            previous.keep(sys, coords, state);
+        }
+        Err(error)
+    }
+
+    /// One evaluation whose SCF begins as `start` says.
+    fn compute_started(
+        &self,
+        sys: &MolecularSystem,
+        req: &EvalRequest,
+        start: Start<'_>,
+    ) -> MoptResult<(EvalOutput, Option<Arc<GxtbElectronic>>)> {
         let reference = self.switched_reference(check_structure(&self.options, sys)?);
         let eeqbc = self.charge_model(sys)?;
         if let Some(note) = eeqbc.topology_note(sys) {
             self.note(note);
         }
-        let params = GxtbParams::get()?;
+        let params = &self.params;
         let geom = GeometryLayer::build(params, sys, &eeqbc)?;
         if let Some(floor) = &geom.metric_floor {
             let symbols: Vec<&str> = sys.elements.iter().map(|e| e.symbol()).collect();
@@ -381,11 +567,21 @@ impl Gxtb {
         self.warn_of_separation(sys, &geom, &eeqbc);
         let electrons = electron_count(params, &geom, sys.spin_charge, reference)?;
         let functional = Functional { geom: &geom };
-        let guess = self.guess(sys, reference)?;
+        let guess = match start {
+            Start::Usual => self.guess(sys, &geom.coords, reference)?,
+            Start::Downhill(state) => Guess::Previous(state.clone()),
+            Start::Anew | Start::SecondOrder => self.first_guess(sys.n_atoms(), reference)?,
+        };
+        let warm = matches!(start, Start::Usual) && matches!(guess, Guess::Previous(_));
         let derivatives = req.need_gradient || req.need_hessian;
         let broken_symmetry = self.options.broken_symmetry
             || (self.stability_run().broken_symmetry && guess == Guess::Eeqbc);
-        let settings = evaluation_settings(&self.options, req);
+        let mut settings = evaluation_settings(&self.options, req);
+        if matches!(start, Start::Downhill(_) | Start::SecondOrder) {
+            settings.algorithm = scf::ScfAlgorithm::SecondOrder;
+            // What the coupled-perturbed equations take for an instability is followed.
+            settings.second_order.stability_tolerance = 0.5 * super::response::CURVATURE_TOLERANCE;
+        }
         let solution = match guess {
             // The first structure of G: other starting arrangements of the spins as well.
             Guess::Texture(texture) if self.options.spin_search > 0 => {
@@ -423,11 +619,7 @@ impl Gxtb {
             self.note(magnetization_report(&symbols, &m));
         }
         if let Ok(mut previous) = self.previous.lock() {
-            *previous = Some(Previous {
-                elements: sys.elements.clone(),
-                spin_charge: sys.spin_charge,
-                state: solution.state(),
-            });
+            previous.keep(sys, &geom.coords, solution.state());
         }
         let gradient = if derivatives {
             Col::from_iter(super::gradient::gradient(
@@ -465,7 +657,7 @@ impl Gxtb {
                 // Nothing starts from it any more: its memory is free for this Hessian.
                 self.keep_response(None);
             }
-            let found = super::hessian::hessian_from(
+            let found = match super::hessian::hessian_from(
                 params,
                 &eeqbc,
                 &functional,
@@ -478,7 +670,17 @@ impl Gxtb {
                     0.0
                 },
                 form,
-            )?;
+            ) {
+                Err(e) if warm && e.to_string().contains(super::response::INDEFINITE) => {
+                    let saddle = (
+                        solution.energies.total(),
+                        &geom.coords[..],
+                        solution.state(),
+                    );
+                    return self.compute_anew(sys, req, saddle, e);
+                }
+                other => other?,
+            };
             self.note_once(
                 &format!("Hessian {} {}", reference.letter(), form.name()),
                 format!(
@@ -508,10 +710,105 @@ impl Gxtb {
         Ok((out, electronic))
     }
 
+    /// The model substituents ([`super::caps`]).
+    pub fn caps(&self) -> &Caps {
+        self.params.caps()
+    }
+
+    /// The calculator with other parameters of its model substituents (the same kinds on the same
+    /// atoms); the SCF goes on from the previous solution.
+    pub fn set_caps(&mut self, caps: Caps) -> MoptResult<()> {
+        if caps.atoms() != self.params.caps().atoms() {
+            return Err(MoptError::config(format!(
+                "{}: the model substituents of a run stay on their atoms",
+                self.options.name
+            )));
+        }
+        self.params = GxtbParams::with_caps(caps.clone())?;
+        self.options.caps = caps;
+        self.last.clear();
+        self.response.clear();
+        Ok(())
+    }
+
+    /// The converged solution at `sys` with what it was made from, as tight as a Hessian needs it.
+    pub(super) fn solve(&self, sys: &MolecularSystem) -> MoptResult<Solved> {
+        let reference = self.switched_reference(check_structure(&self.options, sys)?);
+        let eeqbc = self.charge_model(sys)?;
+        let geom = GeometryLayer::build(&self.params, sys, &eeqbc)?;
+        let electrons = electron_count(&self.params, &geom, sys.spin_charge, reference)?;
+        let guess = self.guess(sys, &geom.coords, reference)?;
+        let broken_symmetry = self.options.broken_symmetry
+            || (self.stability_run().broken_symmetry && guess == Guess::Eeqbc);
+        let solution = self.converge(
+            &Functional { geom: &geom },
+            (sys.n_atoms(), reference, electrons),
+            &evaluation_settings(&self.options, &EvalRequest::ENERGY_GRAD_HESS),
+            guess,
+            broken_symmetry,
+        )?;
+        if let Ok(mut previous) = self.previous.lock() {
+            previous.keep(sys, &geom.coords, solution.state());
+        }
+        Ok(Solved {
+            eeqbc,
+            geom,
+            solution,
+        })
+    }
+
+    /// The solution at `sys` with its derivatives with respect to the parameters `wanted` (kind and
+    /// parameter) of the model substituents ([`super::cap_response`]).
+    pub fn cap_point(
+        &self,
+        sys: &MolecularSystem,
+        wanted: &[(usize, CapParameter)],
+    ) -> MoptResult<CapPoint> {
+        let params = &self.params;
+        if let Some((kind, _)) = wanted.iter().find(|w| w.0 >= params.caps().kinds().len()) {
+            return Err(MoptError::config(format!(
+                "{}: there is no kind {} of model substituents",
+                self.options.name,
+                kind + 1
+            )));
+        }
+        let Solved {
+            eeqbc,
+            geom,
+            solution,
+        } = self.solve(sys)?;
+        let functional = Functional { geom: &geom };
+        let gradient = super::gradient::gradient(params, &eeqbc, &functional, &solution)?;
+        let mut derivatives = Vec::new();
+        if !wanted.is_empty() {
+            let at = Derivatives::new(
+                params,
+                &eeqbc,
+                &functional,
+                &solution,
+                self.options.scf.temperature,
+                self.options.charge_form(sys.n_atoms()),
+            )?;
+            derivatives = wanted
+                .par_iter()
+                .map(|&(kind, p)| super::cap_response::derivative(&at, params, &eeqbc, kind, p))
+                .collect::<MoptResult<_>>()?;
+        }
+        Ok(CapPoint {
+            energy: solution.energies.total(),
+            terms: solution.energies,
+            gradient,
+            charges: solution.evaluation.populations.atomic_charges.clone(),
+            orbitals: super::orbitals::orbitals_of_solution(&geom, &solution, structure_hash(sys))?,
+            derivatives,
+        })
+    }
+
     /// Keep `response` for later structures (`None`: forget the last one).
+    /// Not in a batch: which of its Hessians is ready last changes from run to run.
     fn keep_response(&self, response: Option<ResponseAt>) {
-        if let Ok(mut last) = self.response.lock() {
-            *last = response.map(Arc::new);
+        if crate::core_infra::batch::current().is_none() {
+            self.response.set(response.map(Arc::new));
         }
     }
 
@@ -525,7 +822,7 @@ impl Gxtb {
         if !self.options.guess_previous {
             return None;
         }
-        let last = self.response.lock().ok()?.clone()?;
+        let last = self.response.get()?;
         (last.elements == sys.elements
             && last.spin_charge == sys.spin_charge
             && displacement(&last.coords, &geom.coords) <= RESPONSE_REACH)
@@ -541,12 +838,12 @@ impl Gxtb {
         triples: &[[usize; 3]],
     ) -> MoptResult<Vec<f64>> {
         let reference = self.switched_reference(check_structure(&self.options, sys)?);
-        let params = GxtbParams::get()?;
+        let params = &self.params;
         let eeqbc = self.charge_model(sys)?;
         let geom = GeometryLayer::build(params, sys, &eeqbc)?;
         let electrons = electron_count(params, &geom, sys.spin_charge, reference)?;
         let functional = Functional { geom: &geom };
-        let guess = self.guess(sys, reference)?;
+        let guess = self.guess(sys, &geom.coords, reference)?;
         let broken_symmetry = self.options.broken_symmetry
             || (self.stability_run().broken_symmetry && guess == Guess::Eeqbc);
         let solution = self.converge(
@@ -777,26 +1074,52 @@ impl Gxtb {
     }
 
     /// Where the SCF of `sys` starts.
-    fn guess(&self, sys: &MolecularSystem, reference: Reference) -> MoptResult<Guess> {
-        let previous = self
-            .previous
-            .lock()
-            .map_err(|_| MoptError::calc("g-xTB: the previous SCF state is not available"))?
-            .clone();
-        let fits = |p: &Previous| {
-            p.elements == sys.elements
-                && p.spin_charge == sys.spin_charge
-                && p.state.reference == reference
-        };
-        Ok(match previous {
-            Some(p) if fits(&p) && (self.options.guess_previous) => Guess::Previous(p.state),
-            _ if reference == Reference::Generalized => {
-                Guess::Texture(self.options.texture(sys.n_atoms())?)
+    fn guess(
+        &self,
+        sys: &MolecularSystem,
+        coords: &[[f64; 3]],
+        reference: Reference,
+    ) -> MoptResult<Guess> {
+        if self.options.guess_previous {
+            let states = self
+                .previous
+                .lock()
+                .map_err(|_| MoptError::calc("g-xTB: the previous SCF states are not available"))?;
+            if let Some(state) = states.nearest(sys, coords, reference) {
+                drop(states);
+                return Ok(Guess::Previous((*state).clone()));
             }
-            _ => Guess::Eeqbc,
+        }
+        self.first_guess(sys.n_atoms(), reference)
+    }
+
+    /// Where the SCF of a first structure of `atoms` atoms starts.
+    fn first_guess(&self, atoms: usize, reference: Reference) -> MoptResult<Guess> {
+        Ok(if reference == Reference::Generalized {
+            Guess::Texture(self.options.texture(atoms)?)
+        } else {
+            Guess::Eeqbc
         })
     }
 }
+
+/// Where the SCF of an evaluation begins.
+#[derive(Debug, Clone, Copy)]
+enum Start<'a> {
+    /// From the structure before where there is one ([`Gxtb::guess`]).
+    Usual,
+    /// From this solution, a saddle point in the orbitals, with the second-order method that
+    /// follows negative curvatures.
+    Downhill(&'a ScfState),
+    /// As for a first structure.
+    Anew,
+    /// As for a first structure, with the second-order method.
+    SecondOrder,
+}
+
+/// Largest energy (Hartree) by which an SCF solution may lie above another one and still count as
+/// not above it.
+const NOT_ABOVE: f64 = 1e-8;
 
 /// The largest SCF accuracy (the scale of the thresholds, [`scf::ScfSettings::accuracy`]) of an
 /// evaluation with a gradient. The gradient formula assumes stationarity; its error is first
@@ -942,6 +1265,11 @@ impl Calculator for Gxtb {
             "T. Froitzheim, M. Mueller, A. Hansen, S. Grimme, ChemRxiv 2025, \
              doi:10.26434/chemrxiv-2025-bjxvt (g-xTB)"
                 .to_string(),
+            "M. Mueller, A. Hansen, S. Grimme, J. Chem. Phys. 2023, 159, 164108 (q-vSZP basis)"
+                .to_string(),
+            "T. Froitzheim, M. Mueller, A. Hansen, S. Grimme, J. Chem. Phys. 2025, 162, 214109 \
+             (EEQ-BC charges)"
+                .to_string(),
         ]
     }
 
@@ -979,6 +1307,45 @@ impl Calculator for Gxtb {
 
     fn orbitals(&self, sys: &MolecularSystem) -> MoptResult<Option<Orbitals>> {
         Gxtb::orbitals(self, sys).map(Some)
+    }
+
+    fn interaction_terms(
+        &self,
+        sys: &MolecularSystem,
+        fragments: &[crate::pes::fragments::Fragment],
+    ) -> MoptResult<Option<crate::pes::fragments::InteractionTerms>> {
+        self.decompose(sys, fragments).map(|e| Some(e.terms()))
+    }
+
+    /// The parameters of every kind of model substituents ([`super::caps`]).
+    fn parameter_derivatives(
+        &self,
+        sys: &MolecularSystem,
+    ) -> MoptResult<Vec<crate::pes::calculator::ParameterDerivative>> {
+        let kinds = self.params.caps().kinds();
+        // The p shell of hydrogen does not exist: the pi scale of such a kind does nothing.
+        let wanted: Vec<(usize, CapParameter)> = (0..kinds.len())
+            .flat_map(|k| CapParameter::ALL.into_iter().map(move |p| (k, p)))
+            .collect();
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let at = self.cap_point(sys, &wanted)?;
+        Ok(wanted
+            .iter()
+            .zip(at.derivatives)
+            .map(
+                |(&(group, p), d)| crate::pes::calculator::ParameterDerivative {
+                    group,
+                    parameter: CapParameter::ALL.iter().position(|q| *q == p).unwrap_or(0),
+                    name: p.name().to_string(),
+                    value: kinds[group].get(p),
+                    d_energy: d.energy,
+                    d_gradient: faer::Col::from_fn(d.gradient.len(), |i| d.gradient[i]),
+                    d_orbital_energies: d.orbital_energies,
+                },
+            )
+            .collect())
     }
 
     fn orbital_basis(&self) -> bool {
@@ -1048,6 +1415,69 @@ mod tests {
                 .collect(),
             ..CalculatorOptions::default()
         }
+    }
+
+    /// The SCF starts from the last structure, in a batch from the nearest structure of the batch
+    /// before, never from one of the same batch, and anew where another state was in between.
+    #[test]
+    fn the_scf_starts_from_the_last_evaluation_or_batch_of_its_state() {
+        let options = GxtbOptions::parse("gxtb", &with(&[])).unwrap();
+        let calc = Gxtb::new(options, &water(1, 0)).unwrap();
+        let moved = |by: f64, charge: i32, multiplicity: u32| {
+            let sys = water(multiplicity, charge);
+            let mut x = sys.coords_flat_bohr();
+            x[3] += by;
+            sys.with_flat_coords_bohr(&x).unwrap()
+        };
+        let run = |by: f64, q: i32, m: u32| {
+            calc.evaluate(&moved(by, q, m), &EvalRequest::ENERGY_ONLY)
+                .unwrap();
+        };
+        let start = |by: f64, q: i32, m: u32| {
+            let sys = moved(by, q, m);
+            let coords: Vec<[f64; 3]> = (0..3)
+                .map(|a| sys.position(crate::domain::AtomId::new(a)).value())
+                .collect();
+            let reference = if m == 1 {
+                Reference::Restricted
+            } else {
+                Reference::Unrestricted
+            };
+            calc.guess(&sys, &coords, reference).unwrap()
+        };
+        let kept = || -> Vec<Guess> {
+            let states = calc.previous.lock().unwrap();
+            let guess = |p: &Previous| Guess::Previous((*p.state).clone());
+            states.0.iter().map(guess).collect()
+        };
+        assert_eq!(start(0.0, 0, 1), Guess::Eeqbc);
+        run(0.0, 0, 1);
+        run(0.3, 0, 1);
+        // Single evaluations: the last one, however far.
+        assert_eq!(kept().len(), 1);
+        assert_eq!(start(0.0, 0, 1), kept()[0]);
+        assert_eq!(start(0.0, 1, 2), Guess::Eeqbc);
+        run(0.0, 1, 2);
+        assert_eq!(start(0.0, 0, 1), Guess::Eeqbc);
+        // Batches of one state: the nearest of the batch before.
+        let first = crate::core_infra::batch::Batch::new();
+        for by in [0.0, 0.3] {
+            first.run(|| run(by, 0, 1));
+        }
+        let second = crate::core_infra::batch::Batch::new();
+        second.run(|| {
+            run(0.25, 0, 1);
+            let kept = kept();
+            assert_eq!(kept.len(), 3);
+            assert_eq!(start(0.02, 0, 1), kept[0]);
+            assert_eq!(start(0.25, 0, 1), kept[1]);
+            // A batch of two states: neither starts from it.
+            run(0.0, 1, 2);
+        });
+        crate::core_infra::batch::Batch::new().run(|| {
+            assert_eq!(start(0.25, 0, 1), Guess::Eeqbc);
+            assert_eq!(start(0.0, 1, 2), Guess::Eeqbc);
+        });
     }
 
     /// The five names are registered; every one has an analytic Hessian and third derivatives

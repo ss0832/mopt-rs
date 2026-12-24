@@ -74,6 +74,23 @@ fn table() -> Vec<(&'static str, Vec<&'static str>)> {
         ("-awp", vec!["1.0", "1,2", near, "3,4"]),
         ("-lmefp", vec!["100", "1,2", "3,4"]),
         ("-lmefpv2", vec!["100", "1,2"]),
+        // Ellipsoids: their rotation about the bond is relaxed inside, and its response counts.
+        (
+            "-aerp",
+            vec!["0.5", "1.3,1.1,1.2,1.0,1.4,1.2", "1.1", "1,2", "0"],
+        ),
+        (
+            "-aerpv2",
+            vec!["0.4", "0.9,0.7,1.2,0.8,1.0,0.6", "0.8", "2,1", "6"],
+        ),
+        // Soft bodies of two ligands: a site that is partly vacant, and one body on another.
+        (
+            "-softbody",
+            vec![
+                "1.5", "2.0", "3.0", "1.2", "0.8", "1.4", "1.3", "1,2", "6", "4", "0.7", "1.0", "0.5",
+                "0.9", "0.6", "0.8", "1.6", "3,5", "0", "0",
+            ],
+        ),
         // Artificial forces on coordinates: every written constant of every kind.
         (
             "-af",
@@ -409,7 +426,7 @@ fn the_constants_with_and_without_exact_derivatives_are_told_apart() {
         counts("-kdac", &["0.1", "2", "30", "1", "2", "3", "4"]),
         (2, 1)
     );
-    // A bias that is relaxed inside, one that keeps a history, one that follows the time.
+    // A bias that is relaxed inside without derivatives in its constants, one that keeps a history, one that follows the time.
     // The named parameters of an expression are constants; its bare numbers are not found.
     assert_eq!(
         counts(

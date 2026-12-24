@@ -248,6 +248,14 @@ fn table() -> Vec<(&'static str, Vec<&'static str>, Frame, History)> {
             Stateful,
         ),
         (
+            "-softbody",
+            vec![
+                "1.0", "1.0", "1.0", "1.0", "2.0", "1.3", "1.5", "1,2", "0", "4",
+            ],
+            Invariant,
+            Static,
+        ),
+        (
             "-nrp",
             vec!["0.5", "1.0", "1.5", "0.5", "1.0", "0.5"],
             Absolute,

@@ -16,6 +16,9 @@
 //! comes from central differences of the gradient, as in dftd4. Periodic systems need the Ewald
 //! form of the EEQ model and are not supported yet.
 //!
+//! Reference: the three-body term, Axilrod, Teller, J. Chem. Phys. 1943, 11, 299,
+//! doi:10.1063/1.1723844.
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs) (genuine DFT-D4; MultiOptPy's approximation is in
 //!  `legacy::*d4`).
 //!

@@ -30,7 +30,9 @@ use crate::error::{MoptError, MoptResult, ResultExt};
 use crate::io::xyz::read_xyz_trajectory_file;
 use crate::path::band::align::{centre_chain_at, free_shifts};
 use crate::path::band::path_lengths;
-use crate::path::band::redistribute::{by_spacing, equal_spacing, Curve};
+use crate::path::band::redistribute::{
+    by_spacing, chain_length, equal_spacing, refuse_endless, Curve,
+};
 use crate::path::band::ChainKind;
 use crate::path::interp::{images_between, FirstPath, PathFrame, PathSettings};
 
@@ -213,6 +215,31 @@ pub fn read_structures(inputs: &[PathBuf], spin: SpinCharge) -> MoptResult<Vec<M
     Ok(structures)
 }
 
+/// Lay every structure of `points` onto the one before it by a rigid motion that keeps the fixed
+/// atoms (`fixed`: their components) on their places, and turns the others about them for the
+/// best fit. Returns whether a structure was moved by more than 0.01 Bohr. With three fixed atoms
+/// that are not on a line and have their places already, nothing moves.
+///
+/// MultiOptPy: no counterpart (new in mopt-rs).
+pub fn turn_about_fixed_atoms(points: &mut [Col<f64>], fixed: &[usize]) -> bool {
+    /// Weight of a fixed atom against the others.
+    const HELD: f64 = 1e8;
+    let mut moved = false;
+    for k in 1..points.len() {
+        let atoms = points[k].nrows() / 3;
+        let weights: Vec<f64> = (0..atoms)
+            .map(|a| if fixed.contains(&(3 * a)) { HELD } else { 1.0 })
+            .collect();
+        let laid = crate::coord::alignment::superposed(&points[k], &points[k - 1], &weights);
+        let change = (0..laid.nrows()).fold(0.0_f64, |m, i| m.max((laid[i] - points[k][i]).abs()));
+        if change > 0.01 {
+            moved = true;
+            points[k] = laid;
+        }
+    }
+    moved
+}
+
 /// How the points that were read become the first chain.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FirstChain {
@@ -284,6 +311,7 @@ pub fn first_chain_in(
             let count = match (how.inserted, how.spacing) {
                 (0, Some(spacing)) if spacing > 0.0 => {
                     let apart = path_lengths(pair, kind)[1];
+                    refuse_endless(apart, spacing)?;
                     ((apart / spacing).ceil() as usize).saturating_sub(1)
                 }
                 (inserted, _) => inserted,
@@ -316,6 +344,7 @@ pub fn first_chain_in(
                 "the distance of the images must be positive, not {spacing}"
             )));
         }
+        refuse_endless(chain_length(&chain, kind), spacing)?;
         chain = by_spacing(&chain, spacing, kind);
     }
     if chain.len() < 3 {
@@ -343,6 +372,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn structures_are_turned_about_their_fixed_atoms() {
+        let first = col(&[1.0, 0.0, 0.0, 3.0, 0.0, 0.0, 1.0, 2.5, 0.0, 1.0, 0.0, 4.0]);
+        // The same structure turned by 90 degrees about z and shifted.
+        let turned = |x: &Col<f64>| {
+            Col::from_fn(12, |i| {
+                let a = 3 * (i / 3);
+                [-x[a + 1] + 5.0, x[a] - 2.0, x[a + 2] + 1.0][i % 3]
+            })
+        };
+        for fixed in [
+            vec![0, 1, 2],
+            vec![0, 1, 2, 6, 7, 8],
+            vec![0, 1, 2, 3, 4, 5, 6, 7, 8],
+        ] {
+            let mut points = vec![first.clone(), turned(&first)];
+            assert!(turn_about_fixed_atoms(&mut points, &fixed));
+            for i in 0..12 {
+                assert!((points[1][i] - first[i]).abs() < 1e-9, "{fixed:?} {i}");
+            }
+        }
+        // Another structure around one fixed atom: that atom is on its place.
+        let mut other = turned(&first);
+        other[11] += 0.7;
+        let mut points = vec![first.clone(), other];
+        turn_about_fixed_atoms(&mut points, &[0, 1, 2]);
+        assert!((0..3).all(|i| (points[1][i] - first[i]).abs() < 1e-6));
+        // Nothing to do.
+        let mut points = vec![first.clone(), first.clone()];
+        assert!(!turn_about_fixed_atoms(&mut points, &[0, 1, 2]));
     }
 
     fn water(shift: f64) -> String {

@@ -111,7 +111,7 @@ redistributions, `-ci`, `-cg`, `-lbfgs`) is refused with a message.
 
 ### The locally updated planes
 
-`-lup` relaxes the chain by the locally updated planes (R. Elber, I. Ulitsky, J. Chem.
+`-lup` relaxes the chain by the locally updated planes (A. Ulitsky, R. Elber, J. Chem.
 Phys. 1990, 92, 1510): every inner image moves in the hyperplane through it perpendicular to
 the path, down the true force across the path, with no spring force and no climbing image;
 the planes are taken anew in every iteration (`path::band::lup`). On the chain machinery this
@@ -157,6 +157,34 @@ chain, no springs). What they choose is the direction of the chain at an image:
 
 Both go with every other setting of the chain; neither is available with
 `form=multioptpy` (MultiOptPy's own step rule for them is not reproduced).
+
+**The chain relaxed on its quadratic models** (`-neb_opt quadratic=on|off`, from 2.6.0; the default
+with exact Hessians, `-fc N`, and off without them). The usual chain takes one short step per
+calculation, however good the Hessian of an image is. With this setting the energy, gradient and Hessian of the images are a model of
+the surface around the chain, and the whole chain is relaxed on it before the images are
+calculated again, as in the method of Burger and Yang. An image goes no further from the
+calculated chain than its model is trusted (`quadratic_trust=`, 0.2 Bohr at the start, between
+0.02 and 0.3): the radius grows when the predicted gradient across the chain was right and
+shrinks when it was not. Iterations until the largest force was below 3e-4 Hartree/Bohr, at most
+40 (`-ns 40`):
+
+| Path | exact Hessians every 5 (`-fc 5`): `quadratic=off` | `quadratic=on` (default) | model Hessians: `quadratic=off` (default) | `quadratic=on` |
+|---|---|---|---|---|
+| H2CO to H2 + CO, g-xTB | not in 40 | 23 | not in 40 | 29 |
+| exchange of F and Cl at methyl (SN2), g-xTB | 17 | 9 | 20 | 9 |
+| butadiene + ethylene, g-xTB | not in 40 | 29 | not in 40 | not in 40 |
+| HCN to HNC, g-xTB | 9 | 6 | 12 | 20 |
+| propyl isocyanide to cyanide, ONIOM (g-xTB : GFN1-xTB) | not in 40 | 39 | not in 40 | not in 40 |
+| vacancy hop in copper, fixed cell, EAM | 15 | 5 | 23 | not in 40 |
+| vacancy hop in copper, variable cell (`-vc`), EAM | 20 | 12 | 19 | 11 |
+
+With exact Hessians it needed fewer iterations on all seven. With model Hessians it helps
+some and holds others up, as the models are only as good as their Hessians. For a floppy chain
+(an aldol reaction, 17 images) neither converged in 60 iterations.
+
+With `-fc N` it is not taken by default, and the log says why, with `-qsm` (the projection atom by
+atom, which needed more iterations with it), `-qsmv2`, springs, `diis`, `global` or `sweep`,
+`form=multioptpy`, `-rrs`, and `-lup`.
 
 Measured on HCN to HNC (9 images, GFN0-xTB, tolerance 1e-4 Hartree/Bohr): the default
 direction comes to rest in 13 iterations and `-qsm` in 21, both with the highest image at
@@ -226,7 +254,7 @@ many structures that are nearer than that stays as it is):
 | `geodesic` (the default) | on the shortest path in scaled interatomic distances (Zhu, Thompson, Martinez 2019) |
 | `linear` | on the straight line (MultiOptPy's `-p`; the default with `form=multioptpy` and for plain variables) |
 | `lst` | linear synchronous transit (Halgren, Lipscomb 1977): every image fits the linearly interpolated distances |
-| `idpp` (also `-idpp`) | the straight line relaxed on the image dependent pair potential (Smidstrup et al. 2014) |
+| `idpp` (also `-idpp`) | the straight line relaxed on the image dependent pair potential (Smidstrup, Pedersen, Stokbro, Jonsson, J. Chem. Phys. 2014, 140, 214106) |
 | `sidpp` | sequential IDPP (Schmerwitz, Asgeirsson, Jonsson 2024): the images are put one after the other from both ends |
 | `fbenm` | the straight line relaxed on the flat-bottom elastic network model (Koda, Saito 2024): bonds that stay keep their lengths, atoms that are not bonded do not collide, planar groups stay planar |
 | `cfbenm` (also `-cfbenm`) | the same with the correlated term (Koda, Saito 2025): an atom that changes one bond for another is not far from both partners at once |
@@ -950,7 +978,7 @@ for molecular transition states was found.
 
 - `-lmm` (registry `lmm`): the local minimax method of Li and Zhou (SIAM J. Sci. Comput.
   2001, 23, 840), with the normalized Armijo rule and the trial steps of Barzilai and Borwein
-  as arXiv:2109.01865 restates them. From the minimum `A`, the peak of a direction `v` is
+  (IMA J. Numer. Anal. 1988, 8, 141) as W. Liu, Z. Xie, W. Yi, arXiv:2109.01865 restate them. From the minimum `A`, the peak of a direction `v` is
   the maximum of the energy along the ray `A + t v`; the directions descend on the unit
   sphere with the gradient at the peak (`v <- (v - a g) / |v - a g|`) until the peak meets
   the force thresholds. The first direction points to the second structure. mopt-rs adds
@@ -961,9 +989,10 @@ for molecular transition states was found.
   `translation`), with `dimer_rate_across` and `dimer_rate_along` (two step sizes across and
   along the axis): the translation of the dimer while its curvature is negative is a
   descent across the axis and an ascent along it; these replace the L-BFGS step by plain,
-  optimistic (`-(2 G_k - G_k-1)`), or extragradient steps (Korpelevich 1976; the look-ahead
-  costs one gradient per step), stabilizers of such descent-ascent problems from other
-  fields (their analysis, arXiv:1901.08511, is for convex-concave problems; applying it to a
+  optimistic (`-(2 G_k - G_k-1)`), or extragradient steps (G. M. Korpelevich,
+  Ekonomika i Matematicheskie Metody 1976, 12, 747; the look-ahead costs one gradient per
+  step), stabilizers of such descent-ascent problems from other fields (their analysis,
+  A. Mokhtari, A. Ozdaglar, S. Pattathil, arXiv:1901.08511, is for convex-concave problems; applying it to a
   saddle of order 1 is untested).
 
 Measured (GFN0-xTB; gradients, then the barrier of the saddle `optmain -order 1` reaches):
@@ -1423,3 +1452,24 @@ What else a step hands to the next, and how:
 | the followed electronic state (`-es`) | the setting of each step block; a difference between steps 2, 3 and 4 is named | the settings of the run |
 | SCC starting densities | not handed on (results do not depend on them) | not handed on |
 | the microiteration tolerances of ONIOM (`-oniom_opt`) | the settings of each step block; a difference is named (`the ONIOM setup`) | the settings of the run |
+
+## References
+
+Of the chains of images; the other methods are cited in their sections and in [irc.md](irc.md).
+
+- Nudged elastic band: H. Jónsson, G. Mills, K. W. Jacobsen, in *Classical and Quantum
+  Dynamics in Condensed Phase Simulations* (World Scientific, 1998), 385,
+  doi:10.1142/9789812839664_0016; the climbing image: G. Henkelman, B. P. Uberuaga, H.
+  Jónsson, *J. Chem. Phys.* 2000, 113, 9901, doi:10.1063/1.1329672; the tangents: G.
+  Henkelman, H. Jónsson, *J. Chem. Phys.* 2000, 113, 9978, doi:10.1063/1.1323224.
+- Quadratic string method: S. K. Burger, W. Yang, *J. Chem. Phys.* 2006, 124, 054109,
+  doi:10.1063/1.2163875.
+- Images added around the highest one: P. Maragakis, S. A. Andreev, Y. Brumer, D. R. Reichman,
+  E. Kaxiras, *J. Chem. Phys.* 2002, 117, 4651, doi:10.1063/1.1495401.
+- Locally updated planes: A. Ulitsky, R. Elber, *J. Chem. Phys.* 1990, 92, 1510,
+  doi:10.1063/1.458112.
+- Image-dependent pair potential: S. Smidstrup, A. Pedersen, K. Stokbro, H. Jónsson, *J. Chem.
+  Phys.* 2014, 140, 214106, doi:10.1063/1.4878664.
+- Bands on a Gaussian process: O.-P. Koistinen et al., *J. Chem. Phys.* 2017, 147, 152720,
+  doi:10.1063/1.4986787; J. A. Garrido Torres et al., *Phys. Rev. Lett.* 2019, 122, 156001,
+  doi:10.1103/PhysRevLett.122.156001.

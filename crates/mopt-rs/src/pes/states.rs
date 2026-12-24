@@ -171,9 +171,40 @@ impl StateCharacters {
     }
 }
 
+/// The warning for a conical intersection of the ground state (one of `roots` is 0) with an
+/// excited state of the same charge and multiplicity, by the name of the calculator: with the
+/// Tamm-Dancoff methods of the built-in GFN0-xTB and GFN1-xTB the ground state takes no part in the
+/// response, and the reference fails where the gap closes. `None` where there is nothing to say.
+pub fn ground_state_intersection_note(calculator: &str, roots: [usize; 2]) -> Option<String> {
+    let [low, high] = [roots[0].min(roots[1]), roots[0].max(roots[1])];
+    let name = calculator.to_ascii_lowercase();
+    (low == 0 && high > 0 && ["gfn0xtb", "gfn1xtb"].contains(&name.as_str())).then(|| {
+        format!(
+            "the excited states of {name} are of the Tamm-Dancoff type, in which the ground state takes \
+             no part: its crossing with excited state {high} is not a conical intersection, and the \
+             calculation can stop where the gap closes. Two excited states are treated alike; for the \
+             ground state use a spin-flip method (gxtb_rs with td_method=mrsf)."
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ground_state_of_a_tamm_dancoff_intersection_is_warned_of() {
+        for name in ["gfn1xtb", "gfn0xtb"] {
+            let note = ground_state_intersection_note(name, [1, 0]).unwrap();
+            assert!(
+                note.contains(name) && note.contains("excited state 1"),
+                "{note}"
+            );
+        }
+        assert_eq!(ground_state_intersection_note("gfn1xtb", [1, 2]), None);
+        assert_eq!(ground_state_intersection_note("gfn1xtb", [0, 0]), None);
+        assert_eq!(ground_state_intersection_note("pyscf", [0, 1]), None);
+    }
 
     /// Three orbitals (one occupied), rotated by `angle` between the two empty ones, with
     /// the two states the two excitations in the order `first`, `second`.

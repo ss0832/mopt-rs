@@ -14,7 +14,8 @@ algorithms come from and the licenses of its dependencies.
 - [PYDMF.md](PYDMF.md): the program whose definitions the flat-bottom elastic network
   model follows, and its licence (MIT).
 - [TWO_STRUCTURE_SEARCHES.md](TWO_STRUCTURE_SEARCHES.md): the publications behind the
-  searches of `ieipmain` (iEIP, dimer, spring pair, 2PSHS, ADDF, growing Newton trajectory).
+  searches of `ieipmain` and the string methods of `nebmain` (iEIP, dimer, spring pair, 2PSHS,
+  ADDF, growing Newton trajectory, growing and freezing string, DS-AFIR, local minimax).
 - [MOLECULAR_DYNAMICS.md](MOLECULAR_DYNAMICS.md): the publications behind the integrators,
   thermostats, barostats, and constraints of the molecular dynamics.
 - [CHEMISTRY_LAYER.md](CHEMISTRY_LAYER.md): what the chemistry layer (`crates/mopt-chem`:

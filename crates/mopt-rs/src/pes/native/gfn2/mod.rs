@@ -62,8 +62,6 @@ pub mod params;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Mutex;
-
 use faer::{Col, Mat};
 
 use self::dispersion::SelfConsistentD4;
@@ -75,10 +73,11 @@ use self::multipole::{
 use self::params::{
     Gfn2Element, BOLTZMANN_HARTREE_PER_K, ELECTRONIC_TEMPERATURE_K, THIRD_ORDER_SHELL,
 };
-use crate::domain::{EvalOutput, EvalRequest, MolecularSystem, OrbitalSet, Orbitals, Quantity};
+use crate::domain::{EvalOutput, EvalRequest, MolecularSystem, Orbitals, Quantity};
 use crate::error::{MoptError, MoptResult};
 use crate::pes::calculator::Calculator;
-use crate::pes::native::gfn0::basis::{overlap, pair_overlap_gradient, Basis};
+use crate::pes::native::earlier_charges::EarlierCharges;
+use crate::pes::native::gfn0::basis::{orbitals_over, overlap, pair_overlap_gradient, Basis};
 use crate::pes::native::gfn0::electronic::{
     lowdin_orthogonalizer, solve_at, solve_density_at, Electronic,
 };
@@ -194,9 +193,9 @@ pub struct Gfn2Xtb {
     pub charge_limit: f64,
     /// When the multipoles are also mixed by the modified Broyden method.
     pub broyden: SccBroyden,
-    /// The converged multipoles of the last structure, with its atomic numbers, charge and
-    /// multiplicity (the start of the next SCC with [`SccGuess::Previous`]).
-    last: Mutex<Option<(Vec<u8>, i32, u32, Vec<f64>)>>,
+    /// The converged multipoles of earlier structures (the start of the next SCC with
+    /// [`SccGuess::Previous`]).
+    last: EarlierCharges,
 }
 
 impl Clone for Gfn2Xtb {
@@ -214,7 +213,7 @@ impl Clone for Gfn2Xtb {
             diis_window: self.diis_window,
             charge_limit: self.charge_limit,
             broyden: self.broyden,
-            last: Mutex::new(None),
+            last: EarlierCharges::default(),
         }
     }
 }
@@ -234,7 +233,7 @@ impl Default for Gfn2Xtb {
             diis_window: DIIS_WINDOW,
             charge_limit: CHARGE_LIMIT,
             broyden: SccBroyden::Auto,
-            last: Mutex::new(None),
+            last: EarlierCharges::default(),
         }
     }
 }
@@ -604,18 +603,7 @@ impl Gfn2Xtb {
         let previous = match (seeded, self.guess) {
             (Some(v), _) => Some(v),
             (None, SccGuess::Sad) => None,
-            (None, SccGuess::Previous) => self
-                .last
-                .lock()
-                .ok()
-                .and_then(|g| g.clone())
-                .filter(|(z, c, m, v)| {
-                    *z == numbers
-                        && *c == charge
-                        && *m == sys.spin_charge.multiplicity
-                        && v.len() == len
-                })
-                .map(|(_, _, _, v)| v),
+            (None, SccGuess::Previous) => self.last.nearest(sys, &numbers, len),
         };
         let start = previous.unwrap_or(sad);
         let (electrons, unpaired, kt) = (model.electrons, model.unpaired, model.kt);
@@ -799,9 +787,7 @@ impl Gfn2Xtb {
             .sum();
         let entropy = elec.energy - band;
         if remember {
-            if let Ok(mut g) = self.last.lock() {
-                *g = Some((numbers, charge, sys.spin_charge.multiplicity, state.clone()));
-            }
+            self.last.keep(sys, numbers, state.clone());
         }
         Ok(Scc {
             unpaired: model.unpaired,
@@ -825,18 +811,8 @@ impl Gfn2Xtb {
     /// The orbitals of the converged SCC in the atomic orbitals.
     pub fn orbitals(&self, sys: &MolecularSystem) -> MoptResult<Orbitals> {
         let scc = self.scc(sys)?;
-        let atoms = scc.model.basis.atom_of_ao();
-        let elec = scc.elec;
-        let s = scc.model.s;
-        let [alpha, beta] = elec.spin_occupations;
-        if scc.unpaired == 0 {
-            let both: Vec<f64> = alpha.iter().zip(&beta).map(|(a, b)| a + b).collect();
-            let set = OrbitalSet::new(elec.coefficients, elec.eigenvalues, both)?;
-            return Orbitals::new(s, set, None)?.with_atoms(atoms);
-        }
-        let up = OrbitalSet::new(elec.coefficients.clone(), elec.eigenvalues.clone(), alpha)?;
-        let down = OrbitalSet::new(elec.coefficients, elec.eigenvalues, beta)?;
-        Orbitals::new(s, up, Some(down))?.with_atoms(atoms)
+        let model = &scc.model;
+        orbitals_over(&model.basis, sys, &model.s, scc.elec, scc.unpaired != 0)
     }
 
     /// The Hessian (Hartree/Bohr^2): analytic ([`Self::analytic_hessian_at`]), or central
@@ -1105,6 +1081,10 @@ impl Calculator for Gfn2Xtb {
 
     fn orbitals(&self, sys: &MolecularSystem) -> MoptResult<Option<Orbitals>> {
         Gfn2Xtb::orbitals(self, sys).map(Some)
+    }
+
+    fn orbital_basis(&self) -> bool {
+        true
     }
 
     fn uses_electrons(&self) -> bool {

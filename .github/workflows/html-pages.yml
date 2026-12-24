@@ -1,6 +1,7 @@
 # The HTML pages of mopt-rs in a headless browser: the reports of run_mapper and run_autots, the
 # editor of moledit and the page of run_bde, written from the quick-start examples, every control
-# worked in turn (crates/mopt-rs/tests/html_pages.rs with tools/html/check_pages.py). The
+# worked in turn (crates/mopt-rs/tests/html_pages.rs with tools/html/check_pages.py), then used and
+# compared with the stored lists of what they offer (tools/html/check_facts.py). The
 # runners of GitHub have Google Chrome.
 name: html-pages
 

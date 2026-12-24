@@ -128,7 +128,7 @@ impl NetworkStore for FileStore {
         let mut peaks = String::from(
             "id,label,level,energy_hartree,end_1,end_2,height_above_end_1_kcal_mol,\
              height_above_end_2_kcal_mol,method,points,path_converged,ts_searches,job,\
-             structure_file,path_file,joined_by\n",
+             structure_file,path_file,joined_by,stands_for_ts,upper_energy_hartree\n",
         );
         for p in &network.path_peaks {
             let file = super::peak::peak_structure_file(p.id, variables);
@@ -161,7 +161,7 @@ impl NetworkStore for FileStore {
             };
             let _ = writeln!(
                 peaks,
-                "{},{},{},{:.12},{},{},{},{},\"{}\",{},{},{},{},{},{},{}",
+                "{},{},{},{:.12},{},{},{},{},\"{}\",{},{},{},{},{},{},{},{},{}",
                 p.id,
                 p.label(),
                 p.level.number(),
@@ -177,7 +177,11 @@ impl NetworkStore for FileStore {
                 opt_text(p.job),
                 file,
                 super::peak::peak_path_file(p.id, variables),
-                joined.unwrap_or_default()
+                joined.unwrap_or_default(),
+                p.bound.as_ref().map_or("", |b| b.reason.name()),
+                p.bound
+                    .as_ref()
+                    .map_or_else(String::new, |b| format!("{:.12}", b.energy))
             );
         }
         if !network.path_peaks.is_empty() || dir.join(PATH_PEAKS_FILE).is_file() {
@@ -332,12 +336,18 @@ fn peak_of_file(name: &str) -> Option<usize> {
 }
 
 /// The number of the node a file of `structures/` or `paths/` is of (`EQ000012.xyz`,
-/// `TS000007_irc.xyz`).
+/// `TS000007_irc.xyz`, `TS000007_mode.molden`).
 fn node_of_file(name: &str) -> Option<usize> {
-    let stem = name.strip_suffix(".xyz")?;
+    let stem = name
+        .strip_suffix(".xyz")
+        .or_else(|| name.strip_suffix("_mode.molden"))?;
     let stem = stem.strip_suffix("_irc").unwrap_or(stem);
-    let digits = stem.len() - stem.trim_start_matches(|c: char| !c.is_ascii_digit()).len();
-    stem.get(digits..)?.parse().ok()
+    // The digits at the end: the kind can begin with one (`2SP000003`, `2SSP000001`).
+    let kind = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+    if kind.is_empty() {
+        return None;
+    }
+    stem.get(kind.len()..)?.parse().ok()
 }
 
 /// Remove what a run that was killed may have left beyond `network` in the run directory
@@ -668,6 +678,8 @@ mod tests {
         }
         assert_eq!(node_of_file("TS000012_irc.xyz"), Some(12));
         assert_eq!(node_of_file("MECP000004.xyz"), Some(4));
+        assert_eq!(node_of_file("2SP000003.xyz"), Some(3));
+        assert_eq!(node_of_file("2SSP000001_irc.xyz"), Some(1));
         assert_eq!(node_of_file("notes.txt"), None);
         // The network has no node: every structure and path goes, and every part file.
         assert_eq!(forget_beyond(&dir, &net).unwrap(), 4);

@@ -472,9 +472,10 @@ impl RelaxedEnvironment {
         f: impl Fn(usize, &RelaxedEnvironment) -> MoptResult<T> + Sync + Send,
     ) -> MoptResult<Vec<T>> {
         if self.replicas_in_parallel() {
+            let batch = crate::core_infra::batch::Batch::new();
             which
                 .par_iter()
-                .map(|&r| f(r, &self.replicas[r]))
+                .map(|&r| batch.run(|| f(r, &self.replicas[r])))
                 .collect::<Vec<MoptResult<T>>>()
                 .into_iter()
                 .collect()

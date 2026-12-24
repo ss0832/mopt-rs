@@ -212,6 +212,7 @@ def single_point(sandbox: Sandbox, policy: Policy, args: dict[str, Any]) -> dict
     if not isinstance(calculator, str):
         raise ToolError("give the calculator (see list_calculators)")
     policy.check_calculator(calculator)
+    policy.check_directory(sandbox.root, calculator)
     structure, xyz = args.get("structure"), args.get("xyz")
     if isinstance(structure, str) and xyz is None:
         text = read_structure(sandbox, structure)
@@ -229,6 +230,7 @@ def single_point(sandbox: Sandbox, policy: Policy, args: dict[str, Any]) -> dict
     settings = [
         (str(k), str(v).lower() if isinstance(v, bool) else str(v)) for k, v in settings_arg.items()
     ]
+    policy.check_basis_files(sandbox.root, dict(settings))
     for key, value in settings:
         token = f"{key}={value}"
         policy.check_option("calc_option", [token])

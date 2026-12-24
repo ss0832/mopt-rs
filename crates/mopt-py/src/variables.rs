@@ -175,7 +175,8 @@ impl PyVectorOptimizer {
             }
             None => None,
         };
-        let r = self.lock()?.tell(value, g, h).map_err(err)?;
+        let mut inner = self.lock()?;
+        let r = inner.tell(value, g, h).map_err(err)?;
         let d = PyDict::new(py);
         d.set_item("iteration", r.iteration)?;
         d.set_item("x", r.x.iter().copied().collect::<Vec<f64>>())?;
@@ -188,6 +189,8 @@ impl PyVectorOptimizer {
         d.set_item("step_norm", r.step_norm)?;
         d.set_item("trust_radius", r.trust_radius)?;
         d.set_item("notes", r.notes)?;
+        // The gradient turned the axis of a dimer: the iteration is still to come.
+        d.set_item("turning_axis", inner.turning_axis())?;
         Ok(d)
     }
 
@@ -241,9 +244,7 @@ fn evaluate_objective(
         .create(name, &opts)
         .map_err(err)?;
     let xc = Col::from_fn(x.len(), |i| x[i]);
-    let v = py
-        .allow_threads(|| obj.evaluate(&xc, need_hessian))
-        .map_err(err)?;
+    let v = py.detach(|| obj.evaluate(&xc, need_hessian)).map_err(err)?;
     let h = v.hessian.map(|h| {
         let n = h.nrows();
         (0..n * n).map(|k| h[(k / n, k % n)]).collect()

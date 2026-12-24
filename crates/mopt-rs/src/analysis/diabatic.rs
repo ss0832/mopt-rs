@@ -9,12 +9,12 @@
 //! ([`landau_zener_stay`]).
 //!
 //! [`from_overlaps`] is the propagative block-diagonalisation diabatisation (S. P.
-//! Neville, I. Seidu, M. S. Schuurman, arXiv:1912.09553, eqs. 13 and 14; the
-//! block-diagonalisation of T. Pacher, L. S. Cederbaum, H. Köppel) for any number of
-//! states. It needs the overlaps of the adiabatic states of neighbouring points only. With
-//! `A(n)` the adiabatic states of point `n` in the diabatic ones (the transpose of the
-//! `U` of the paper) and `O(n)` the overlaps of the adiabatic states of point `n` with
-//! those of point `n + 1`,
+//! Neville, I. Seidu, M. S. Schuurman, J. Chem. Phys. 2020, 152, 114110, eqs. 13 and 14 of
+//! arXiv:1912.09553; the block-diagonalisation of T. Pacher, L. S. Cederbaum, H. Köppel, Adv.
+//! Chem. Phys. 1993, 84, 293) for any number of states. It needs the overlaps of the adiabatic
+//! states of neighbouring points only. With `A(n)` the adiabatic states of point `n` in the
+//! diabatic ones (the transpose of the `U` of the paper) and `O(n)` the overlaps of the adiabatic
+//! states of point `n` with those of point `n + 1`,
 //!
 //! ```text
 //! S = A(n) O(n)        (the diabatic states of point n with the adiabatic ones of n + 1)
@@ -37,6 +37,9 @@
 //! away from the crossings); states outside the followed ones that mix in are seen as
 //! overlap that is lost; a crossing is looked at as one of two states (the Landau-Zener
 //! formula is for two).
+//!
+//! Reference: block diagonalization, Pacher, Cederbaum, Köppel, J. Chem. Phys. 1988, 89, 7367,
+//! doi:10.1063/1.455268.
 //!
 //! MultiOptPy: no counterpart (new in mopt-rs).
 //!

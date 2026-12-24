@@ -9,6 +9,9 @@
 //! MultiOptPy's own (older) values live in `parameters::multioptpy_tables` (`MOP_*`) and are
 //! used only by `legacy_` code paths and comparisons with MultiOptPy reference data.
 //!
+//! Reference: E. Tiesinga, P. J. Mohr, D. B. Newell, B. N. Taylor, Rev. Mod. Phys. 2021, 93,
+//! 025010 (CODATA 2018).
+//!
 //! MultiOptPy: `Parameters/unit_values.py:UnitValueLib` (same role, different values).
 //!
 //! This file is part of mopt-rs.

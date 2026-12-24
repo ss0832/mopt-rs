@@ -30,7 +30,7 @@ def _tool() -> ModuleType:
 def test_the_copies_in_the_package_are_the_sources() -> None:
     found = _tool().differences(ROOT)
     assert not found, (
-        "the documentation in the package differs from docs/source; run "
+        "copies in the packages differ from their sources; run "
         "`python -I tools/docs/sync_package_docs.py .`: " + "; ".join(found)
     )
 

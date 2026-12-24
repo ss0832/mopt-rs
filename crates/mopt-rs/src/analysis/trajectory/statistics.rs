@@ -6,8 +6,8 @@
 //! and over; the standard error of the blocks grows until the blocks are longer than the
 //! correlation time and then stays (within its own error `se / sqrt(2 (m - 1))` for `m`
 //! blocks). The level taken is the first one with `B^3 > 2 n (se_B / se_1)^4` (`B` the
-//! number of samples in a block), the criterion of Lee, Kim, Morales, Needs, and Rios
-//! (Phys. Rev. E 2011, 83, 066706, as in their program pyblock). The statistical
+//! number of samples in a block), the criterion of Lee, Conduit, Nemec, López Ríos, and
+//! Drummond (Phys. Rev. E 2011, 83, 066706, as in their program pyblock). The statistical
 //! inefficiency `g = (se_B / se_1)^2` is the number of steps between independent samples,
 //! the integrated correlation time `(g - 1) / 2` steps.
 //!

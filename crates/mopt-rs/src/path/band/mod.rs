@@ -30,6 +30,7 @@ pub mod images;
 pub mod lup;
 pub mod machine;
 pub mod peaks;
+pub mod quadratic;
 pub mod redistribute;
 pub mod rfo;
 pub mod ridge;

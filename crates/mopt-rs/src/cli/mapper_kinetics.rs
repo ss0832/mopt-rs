@@ -414,6 +414,7 @@ pub fn queue_populations_text(p: &PriorityPopulations) -> String {
         ("time_s", num(p.time)),
         ("temperature_K", num(p.temperature)),
         ("job", JsonValue::Number(p.job as f64)),
+        ("at_end", JsonValue::Bool(p.at_end)),
         ("jobs", JsonValue::Number(p.finished_jobs as f64)),
         ("states", JsonValue::Array(states)),
     ]);
@@ -441,8 +442,12 @@ fn read_queue(dir: &Path) -> Option<KineticPopulations> {
             .get("temperature_K")
             .and_then(JsonValue::as_f64)
             .unwrap_or(f64::NAN),
-        run: KineticRun::Queue {
-            job: doc.get("job").and_then(JsonValue::as_usize).unwrap_or(0),
+        run: if doc.get("at_end").and_then(JsonValue::as_bool) == Some(true) {
+            KineticRun::QueueEnd
+        } else {
+            KineticRun::Queue {
+                job: doc.get("job").and_then(JsonValue::as_usize).unwrap_or(0),
+            }
         },
         jobs: doc.get("jobs").and_then(JsonValue::as_usize),
     })

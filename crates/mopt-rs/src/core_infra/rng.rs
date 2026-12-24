@@ -1,5 +1,10 @@
 //! Deterministic pseudo-random number generator (`SplitMix64` + `Xoshiro256**` + Box-Muller).
 //!
+//! References: G. L. Steele, D. Lea, C. H. Flood, ACM SIGPLAN Not. 2014, 49, 453 (SplitMix64); D.
+//! Blackman, S. Vigna, ACM Trans. Math. Softw. 2021, 47, 36 (xoshiro256**); G. E. P. Box, M. E.
+//! Muller, Ann. Math. Stat. 1958, 29, 610; K. Shoemake, in Graphics Gems III (Academic Press,
+//! 1992), p. 124 (random rotations).
+//!
 //! MultiOptPy: no counterpart (new in mopt-rs) (MultiOptPy uses `numpy.random`).
 //!
 //! This file is part of mopt-rs.
